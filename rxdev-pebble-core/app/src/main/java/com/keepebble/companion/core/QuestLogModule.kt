@@ -1,0 +1,679 @@
+package com.keepebble.companion.core
+
+import android.content.Context
+import android.content.Intent
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.util.Log
+import com.keepebble.companion.clairvoyance.BluetoothParkingReceiver
+import com.keepebble.companion.data.CredentialStore
+import com.keepebble.companion.pebble.EmulatorBridgeClient
+import com.keepebble.companion.pebble.WatchMessageProcessor.Companion.getUInt
+import com.keepebble.companion.questlog.CalendarProviderClient
+import com.keepebble.companion.questlog.QuestLogPreferences
+import com.keepebble.companion.questlog.QuestLogSettings
+import com.keepebble.companion.questlog.StoredManualQuest
+import com.keepebble.companion.ui.MainActivity
+import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
+import com.keepebble.core.clairvoyance.OsmPlacesClient
+import com.keepebble.core.questlog.LearnedLocationRule
+import com.keepebble.core.questlog.QuestLocationMatcher
+import com.keepebble.core.questlog.QuestLogProtocol
+import com.keepebble.core.questlog.TodoIntegrationsClient
+import io.rebble.pebblekit2.client.DefaultPebbleSender
+import io.rebble.pebblekit2.common.model.PebbleDictionary
+import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
+import io.rebble.pebblekit2.common.model.TransmissionResult
+import io.rebble.pebblekit2.common.model.WatchIdentifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Locale
+import java.util.UUID
+
+data class QuestLogUiState(
+    val settings: QuestLogSettings = QuestLogSettings(),
+    val watchActive: Boolean = false,
+    val syncing: Boolean = false,
+    val hasCalendarPermission: Boolean = false,
+    val hasTodoistToken: Boolean = false,
+    val hasTickTickToken: Boolean = false,
+    val hasGoogleTasksToken: Boolean = false,
+    val quests: List<QuestLogProtocol.QuestItem> = emptyList(),
+    val pendingAssignQuest: QuestLogProtocol.QuestItem? = null,
+    val lastSyncStatus: String = "Ready",
+    val lastError: String? = null,
+)
+
+/**
+ * Quest Log module hosted inside RxDev Pebble Core.
+ * Aggregates Android Calendar, Todoist, TickTick, Google Tasks, and custom quests
+ * in chronological order, learns location assignments for similar future quests,
+ * sets Google Maps destinations in Clairvoyance, and launches Clairvoyance on Pebble.
+ */
+class QuestLogModule(
+    context: Context,
+    private val prefs: QuestLogPreferences,
+    private val credentialStore: CredentialStore,
+    private val clairvoyanceModule: ClairvoyanceModule,
+    private val emulatorBridgeClient: EmulatorBridgeClient?,
+    private val scope: CoroutineScope,
+    private val integrationsClient: TodoIntegrationsClient = TodoIntegrationsClient(),
+    private val osmClient: OsmPlacesClient = OsmPlacesClient(),
+) : PebbleAppModule {
+
+    private val appContext = context.applicationContext
+    private val sendMutex = Mutex()
+    private val syncMutex = Mutex()
+
+    override val id: String = MODULE_ID
+    override val watchappUuid: UUID = QuestLogProtocol.WATCHAPP_UUID
+
+    private val _uiState = MutableStateFlow(
+        QuestLogUiState(
+            settings = prefs.load(),
+            hasCalendarPermission = CalendarProviderClient.hasCalendarPermission(appContext),
+            hasTodoistToken = !credentialStore.getQuestSourceToken(TOKEN_TODOIST).isNullOrBlank(),
+            hasTickTickToken = !credentialStore.getQuestSourceToken(TOKEN_TICKTICK).isNullOrBlank(),
+            hasGoogleTasksToken = !credentialStore.getQuestSourceToken(TOKEN_GTASKS).isNullOrBlank(),
+        ),
+    )
+    val uiState: StateFlow<QuestLogUiState> = _uiState.asStateFlow()
+
+    private val _summaryFlow = MutableStateFlow(buildSummary(_uiState.value))
+    override val summaryFlow: StateFlow<PebbleModuleSummary> = _summaryFlow.asStateFlow()
+
+    @Volatile
+    private var activeWatch: WatchIdentifier? = null
+    @Volatile
+    private var watchOpen = false
+    @Volatile
+    private var lastStreamedQuests: List<QuestLogProtocol.QuestItem> = emptyList()
+    private var persistentSender: DefaultPebbleSender? = null
+
+    init {
+        scope.launch {
+            uiState.collect { st ->
+                _summaryFlow.value = buildSummary(st)
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            refreshQuests(pushToWatch = false)
+        }
+    }
+
+    override fun isReadyForWatch(): Boolean = prefs.load().enabled
+
+    fun refreshStateFromPrefs() {
+        _uiState.update {
+            it.copy(
+                settings = prefs.load(),
+                hasCalendarPermission = CalendarProviderClient.hasCalendarPermission(appContext),
+                hasTodoistToken = !credentialStore.getQuestSourceToken(TOKEN_TODOIST).isNullOrBlank(),
+                hasTickTickToken = !credentialStore.getQuestSourceToken(TOKEN_TICKTICK).isNullOrBlank(),
+                hasGoogleTasksToken = !credentialStore.getQuestSourceToken(TOKEN_GTASKS).isNullOrBlank(),
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            refreshQuests(pushToWatch = watchOpen)
+        }
+    }
+
+    fun updateSettings(transform: (QuestLogSettings) -> QuestLogSettings) {
+        val next = prefs.update(transform)
+        _uiState.update { it.copy(settings = next) }
+        scope.launch(Dispatchers.IO) {
+            refreshQuests(pushToWatch = watchOpen)
+        }
+    }
+
+    fun saveSourceToken(sourceKey: String, token: String?) {
+        credentialStore.saveQuestSourceToken(sourceKey, token)
+        refreshStateFromPrefs()
+    }
+
+    fun addManualQuest(title: String, description: String = "", dueEpochMs: Long? = null) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        val (dueLabel, _) = TodoIntegrationsClient.formatDueLabel(dueEpochMs)
+        val newItem = StoredManualQuest(
+            id = "manual_${System.currentTimeMillis()}",
+            title = clean,
+            description = description.trim(),
+            dueEpochMs = dueEpochMs,
+            dueLabel = dueLabel,
+        )
+        updateSettings { st -> st.copy(manualQuests = listOf(newItem) + st.manualQuests) }
+    }
+
+    fun setHomeLocation(label: String, lat: Double, lon: Double) {
+        val loc = QuestLogProtocol.QuestLocation(
+            label = label.trim().ifEmpty { "Home" },
+            lat = lat,
+            lon = lon,
+            isHome = true,
+        )
+        updateSettings { it.copy(homeLocation = loc) }
+    }
+
+    fun setHomeFromCurrentGps() {
+        scope.launch(Dispatchers.IO) {
+            val loc = BluetoothParkingReceiver.captureBestParkingLocation(appContext, timeoutMs = 8_000L, minSampleMs = 1_000L)
+                ?: getBestLastKnownLocation()
+            if (loc != null) {
+                setHomeLocation("Home", loc.latitude, loc.longitude)
+            } else {
+                _uiState.update { it.copy(lastError = "No GPS fix available to set Home") }
+            }
+        }
+    }
+
+    fun assignLocationToQuest(
+        quest: QuestLogProtocol.QuestItem,
+        location: QuestLogProtocol.QuestLocation,
+        learnForSimilar: Boolean = true,
+    ) {
+        val patternKey = QuestLocationMatcher.extractPatternKey(quest.title)
+        prefs.update { st ->
+            val nextExplicit = st.explicitLocations.toMutableMap().apply {
+                put(quest.id, location)
+            }
+            val nextRules = if (learnForSimilar && patternKey.length >= 3) {
+                val filtered = st.learnedRules.filterNot { it.patternKey == patternKey }
+                listOf(
+                    LearnedLocationRule(
+                        patternKey = patternKey,
+                        label = location.label,
+                        lat = location.lat,
+                        lon = location.lon,
+                        isHome = location.isHome,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                ) + filtered
+            } else {
+                st.learnedRules
+            }
+            st.copy(
+                explicitLocations = nextExplicit,
+                learnedRules = nextRules,
+            )
+        }
+        _uiState.update { it.copy(pendingAssignQuest = null, settings = prefs.load()) }
+        scope.launch(Dispatchers.IO) {
+            refreshQuests(pushToWatch = watchOpen)
+        }
+    }
+
+    fun removeLearnedRule(patternKey: String) {
+        updateSettings { st ->
+            st.copy(learnedRules = st.learnedRules.filterNot { it.patternKey == patternKey })
+        }
+    }
+
+    fun dismissAssignLocationPrompt() {
+        _uiState.update { it.copy(pendingAssignQuest = null) }
+    }
+
+    fun openAssignLocationForQuest(quest: QuestLogProtocol.QuestItem) {
+        _uiState.update { it.copy(pendingAssignQuest = quest) }
+    }
+
+    fun triggerSyncNow() {
+        scope.launch(Dispatchers.IO) {
+            refreshQuests(pushToWatch = watchOpen)
+        }
+    }
+
+    fun activateQuestFromPhone(quest: QuestLogProtocol.QuestItem, launchWatchClairvoyance: Boolean = true) {
+        scope.launch(Dispatchers.IO) {
+            activateQuestInternal(quest, launchWatchClairvoyance)
+        }
+    }
+
+    suspend fun launchWatchapp(): Boolean {
+        if (emulatorBridgeClient?.isEnabled == true) {
+            return emulatorBridgeClient.connectedWatchName.value != null
+        }
+        val sender = runCatching { DefaultPebbleSender(appContext) }.getOrNull() ?: return false
+        return try {
+            val res = sender.startAppOnTheWatch(watchappUuid, null)
+            res != null && res.values.any { it is TransmissionResult.Success }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to launch Quest Log on watch", t)
+            false
+        } finally {
+            runCatching { sender.close() }
+        }
+    }
+
+    override suspend fun onWatchAppOpened(watch: WatchIdentifier) {
+        if (!isReadyForWatch()) return
+        activeWatch = watch
+        watchOpen = true
+        _uiState.update { it.copy(watchActive = true) }
+        if (lastStreamedQuests.isNotEmpty()) {
+            sendQuestBatchToWatch(lastStreamedQuests)
+        } else {
+            sendStatus(QuestLogProtocol.STATUS_SYNCING, "Loading quests...")
+        }
+        refreshQuests(pushToWatch = true)
+    }
+
+    override suspend fun onWatchAppClosed(watch: WatchIdentifier) {
+        watchOpen = false
+        _uiState.update { it.copy(watchActive = false) }
+    }
+
+    override suspend fun onWatchMessage(data: PebbleDictionary, watch: WatchIdentifier?) {
+        if (!isReadyForWatch()) return
+        if (watch != null) activeWatch = watch
+
+        val msgType = data.getUInt(QuestLogProtocol.KEY_MSG_TYPE)?.toUByte() ?: return
+        if (msgType != QuestLogProtocol.MSG_W2P_STOP) {
+            watchOpen = true
+            _uiState.update { it.copy(watchActive = true) }
+        }
+
+        when (msgType) {
+            QuestLogProtocol.MSG_W2P_START,
+            QuestLogProtocol.MSG_W2P_REFRESH -> {
+                if (lastStreamedQuests.isNotEmpty() && msgType == QuestLogProtocol.MSG_W2P_START) {
+                    sendQuestBatchToWatch(lastStreamedQuests)
+                } else {
+                    sendStatus(QuestLogProtocol.STATUS_SYNCING, "Syncing quests...")
+                }
+                refreshQuests(pushToWatch = true)
+            }
+            QuestLogProtocol.MSG_W2P_STOP -> {
+                watchOpen = false
+                _uiState.update { it.copy(watchActive = false) }
+            }
+            QuestLogProtocol.MSG_W2P_REQUEST_DETAIL -> {
+                val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: return
+                val q = lastStreamedQuests.getOrNull(idx) ?: return
+                sendQuestDetailToWatch(idx, q)
+            }
+            QuestLogProtocol.MSG_W2P_SET_ACTIVE_QUEST -> {
+                val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: return
+                val q = lastStreamedQuests.getOrNull(idx) ?: return
+                activateQuestInternal(q, launchWatchClairvoyance = true)
+            }
+            QuestLogProtocol.MSG_W2P_ASSIGN_LOCATION -> {
+                val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: return
+                val q = lastStreamedQuests.getOrNull(idx) ?: return
+                _uiState.update { it.copy(pendingAssignQuest = q) }
+                val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+                    putExtra(EXTRA_ROUTE, ROUTE_QUESTLOG)
+                    putExtra(EXTRA_ASSIGN_QUEST_ID, q.id)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                runCatching { appContext.startActivity(launchIntent) }
+            }
+            QuestLogProtocol.MSG_W2P_COMPLETE_QUEST -> {
+                val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: return
+                val q = lastStreamedQuests.getOrNull(idx) ?: return
+                completeQuestInternal(q)
+            }
+        }
+    }
+
+    private suspend fun refreshQuests(pushToWatch: Boolean) = syncMutex.withLock {
+        _uiState.update { it.copy(syncing = true, lastError = null) }
+        val st = prefs.load()
+        val nowMs = System.currentTimeMillis()
+        val errors = ArrayList<String>()
+
+        val todoistToken = credentialStore.getQuestSourceToken(TOKEN_TODOIST)
+        val ticktickToken = credentialStore.getQuestSourceToken(TOKEN_TICKTICK)
+        val gtasksToken = credentialStore.getQuestSourceToken(TOKEN_GTASKS)
+
+        val rawList = coroutineScope {
+            val calJob = async {
+                if (st.calendarEnabled && CalendarProviderClient.hasCalendarPermission(appContext)) {
+                    CalendarProviderClient.fetchUpcomingEvents(appContext, nowMs = nowMs)
+                } else {
+                    emptyList()
+                }
+            }
+            val todoistJob = async {
+                if (st.todoistEnabled && !todoistToken.isNullOrBlank()) {
+                    val res = integrationsClient.fetchTodoistTasks(todoistToken, nowMs)
+                    if (res.isFailure) errors.add("Todoist: ${res.exceptionOrNull()?.message}")
+                    res.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val tickJob = async {
+                if (st.ticktickEnabled && !ticktickToken.isNullOrBlank()) {
+                    val res = integrationsClient.fetchTickTickTasks(ticktickToken, nowMs)
+                    if (res.isFailure) errors.add("TickTick: ${res.exceptionOrNull()?.message}")
+                    res.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val gtasksJob = async {
+                if (st.googleTasksEnabled && !gtasksToken.isNullOrBlank()) {
+                    val res = integrationsClient.fetchGoogleTasks(gtasksToken, nowMs)
+                    if (res.isFailure) errors.add("Tasks: ${res.exceptionOrNull()?.message}")
+                    res.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val manualList = st.manualQuests.map { mq ->
+                val (dueLabel, overdue) = TodoIntegrationsClient.formatDueLabel(mq.dueEpochMs, nowMs)
+                QuestLogProtocol.QuestItem(
+                    id = mq.id,
+                    title = mq.title,
+                    description = mq.description,
+                    source = QuestLogProtocol.QuestSource.MANUAL,
+                    dueEpochMs = mq.dueEpochMs,
+                    dueLabel = dueLabel,
+                    isOverdue = overdue,
+                )
+            }
+
+            calJob.await() + todoistJob.await() + tickJob.await() + gtasksJob.await() + manualList
+        }
+
+        val resolved = rawList
+            .filter { it.id !in st.dismissedQuestIds }
+            .map { q ->
+                val resolvedLoc = QuestLocationMatcher.resolveQuestLocation(
+                    quest = q,
+                    explicitOverride = st.explicitLocations[q.id],
+                    learnedRules = st.learnedRules,
+                    homeLocation = st.homeLocation,
+                )
+                q.copy(
+                    isActive = (q.id == st.activeQuestId),
+                    location = resolvedLoc,
+                )
+            }
+
+        val sorted = QuestLogProtocol.sortChronological(resolved).take(QuestLogProtocol.MAX_QUESTS)
+        lastStreamedQuests = sorted
+        _uiState.update {
+            it.copy(
+                settings = st,
+                syncing = false,
+                quests = sorted,
+                hasCalendarPermission = CalendarProviderClient.hasCalendarPermission(appContext),
+                lastSyncStatus = "${sorted.size} quests synced",
+                lastError = errors.firstOrNull(),
+            )
+        }
+
+        if (pushToWatch && watchOpen) {
+            sendQuestBatchToWatch(sorted)
+        }
+    }
+
+    private suspend fun activateQuestInternal(
+        quest: QuestLogProtocol.QuestItem,
+        launchWatchClairvoyance: Boolean,
+    ) {
+        val updatedSettings = prefs.update { it.copy(activeQuestId = quest.id) }
+        val updatedQuests = lastStreamedQuests.map { it.copy(isActive = (it.id == quest.id)) }
+        lastStreamedQuests = updatedQuests
+        _uiState.update {
+            it.copy(
+                settings = updatedSettings,
+                quests = updatedQuests,
+            )
+        }
+
+        // Resolve location coordinates if we only had a raw hint string (e.g., Calendar eventLocation)
+        var targetLoc = quest.location
+        val hint = quest.rawLocationHint
+        if (targetLoc == null && !hint.isNullOrBlank()) {
+            targetLoc = resolveHintCoordinates(hint)
+            if (targetLoc != null) {
+                assignLocationToQuest(quest, targetLoc, learnForSimilar = false)
+            }
+        }
+        if (targetLoc == null) {
+            targetLoc = updatedSettings.homeLocation
+        }
+
+        if (watchOpen) {
+            sendActivatedAck(targetLoc?.label ?: quest.title)
+        }
+
+        if (targetLoc != null) {
+            clairvoyanceModule.setDestination(
+                name = targetLoc.label.ifBlank { quest.title },
+                lat = targetLoc.lat,
+                lon = targetLoc.lon,
+                iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER,
+                sourcePoiId = "quest_${quest.id}",
+                isParking = false,
+                launchMaps = true,
+            )
+        }
+
+        if (launchWatchClairvoyance) {
+            delay(550L) // Brief beat so the watch's "QUEST STARTED!" animation completes before switching watchapps
+            clairvoyanceModule.launchWatchapp()
+        }
+    }
+
+    private suspend fun completeQuestInternal(quest: QuestLogProtocol.QuestItem) {
+        when (quest.source) {
+            QuestLogProtocol.QuestSource.TODOIST -> {
+                credentialStore.getQuestSourceToken(TOKEN_TODOIST)?.let { tok ->
+                    integrationsClient.completeTodoistTask(tok, quest.id)
+                }
+            }
+            QuestLogProtocol.QuestSource.TICKTICK -> {
+                val tok = credentialStore.getQuestSourceToken(TOKEN_TICKTICK)
+                val projId = quest.externalProjectId
+                if (!tok.isNullOrBlank() && !projId.isNullOrBlank()) {
+                    integrationsClient.completeTickTickTask(tok, projId, quest.id)
+                }
+            }
+            QuestLogProtocol.QuestSource.GOOGLE_TASKS -> {
+                val tok = credentialStore.getQuestSourceToken(TOKEN_GTASKS)
+                val listId = quest.externalListId
+                if (!tok.isNullOrBlank() && !listId.isNullOrBlank()) {
+                    integrationsClient.completeGoogleTask(tok, listId, quest.id)
+                }
+            }
+            QuestLogProtocol.QuestSource.MANUAL -> {
+                prefs.update { st ->
+                    st.copy(
+                        manualQuests = st.manualQuests.filterNot { it.id == quest.id },
+                        activeQuestId = if (st.activeQuestId == quest.id) null else st.activeQuestId,
+                    )
+                }
+            }
+            QuestLogProtocol.QuestSource.CALENDAR -> {
+                prefs.update { st ->
+                    st.copy(
+                        dismissedQuestIds = st.dismissedQuestIds + quest.id,
+                        activeQuestId = if (st.activeQuestId == quest.id) null else st.activeQuestId,
+                    )
+                }
+            }
+        }
+        prefs.update { st ->
+            st.copy(
+                dismissedQuestIds = st.dismissedQuestIds + quest.id,
+                activeQuestId = if (st.activeQuestId == quest.id) null else st.activeQuestId,
+            )
+        }
+        refreshQuests(pushToWatch = watchOpen)
+    }
+
+    private suspend fun resolveHintCoordinates(hint: String): QuestLogProtocol.QuestLocation? {
+        val loc = getBestLastKnownLocation()
+        if (loc != null) {
+            val photon = osmClient.searchTextPhotonOsm(hint, loc.latitude, loc.longitude, limit = 1)
+                .getOrNull()?.firstOrNull()
+            if (photon != null) {
+                return QuestLogProtocol.QuestLocation(
+                    label = photon.name.ifBlank { hint },
+                    lat = photon.lat,
+                    lon = photon.lon,
+                    isHome = false,
+                )
+            }
+        }
+        if (Geocoder.isPresent()) {
+            @Suppress("DEPRECATION")
+            val match = runCatching {
+                Geocoder(appContext, Locale.getDefault()).getFromLocationName(hint, 1)
+            }.getOrNull()?.firstOrNull()
+            if (match != null) {
+                return QuestLogProtocol.QuestLocation(
+                    label = hint,
+                    lat = match.latitude,
+                    lon = match.longitude,
+                    isHome = false,
+                )
+            }
+        }
+        return null
+    }
+
+    private fun getBestLastKnownLocation(): Location? {
+        val lm = appContext.getSystemService(LocationManager::class.java) ?: return null
+        return runCatching {
+            listOfNotNull(
+                lm.getLastKnownLocation(LocationManager.GPS_PROVIDER),
+                lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER),
+                lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER),
+            ).maxByOrNull { it.time }
+        }.getOrNull()
+    }
+
+    private suspend fun sendQuestBatchToWatch(quests: List<QuestLogProtocol.QuestItem>) {
+        lastStreamedQuests = quests
+        val chunks = QuestLogProtocol.packQuestBatches(quests)
+        for ((idx, bytes) in chunks.withIndex()) {
+            val dict: PebbleDictionary = mapOf(
+                QuestLogProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(QuestLogProtocol.MSG_P2W_QUEST_BATCH),
+                QuestLogProtocol.KEY_BATCH_APPEND to PebbleDictionaryItem.UInt8(if (idx == 0) 0u else 1u),
+                QuestLogProtocol.KEY_QUEST_BATCH to PebbleDictionaryItem.Bytes(bytes),
+            )
+            sendDictionary(dict)
+            if (idx + 1 < chunks.size) delay(40L)
+        }
+    }
+
+    private suspend fun sendQuestDetailToWatch(index: Int, q: QuestLogProtocol.QuestItem) {
+        val flags = (if (q.isActive) QuestLogProtocol.FLAG_ACTIVE else 0) or
+            (if (q.location != null) QuestLogProtocol.FLAG_HAS_LOCATION else 0) or
+            (if (q.location?.isHome == true) QuestLogProtocol.FLAG_IS_HOME else 0) or
+            (if (q.isOverdue) QuestLogProtocol.FLAG_IS_OVERDUE else 0)
+        val locText = q.location?.label ?: q.rawLocationHint ?: "Unassigned"
+        val notes = q.description.trim().ifEmpty { "Source: ${q.source.label}" }
+
+        val dict: PebbleDictionary = mapOf(
+            QuestLogProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(QuestLogProtocol.MSG_P2W_QUEST_DETAIL),
+            QuestLogProtocol.KEY_QUEST_INDEX to PebbleDictionaryItem.UInt8(index.coerceIn(0, 255).toUByte()),
+            QuestLogProtocol.KEY_QUEST_TITLE to PebbleDictionaryItem.Text(q.title.take(80)),
+            QuestLogProtocol.KEY_QUEST_DUE to PebbleDictionaryItem.Text(q.dueLabel.take(28)),
+            QuestLogProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text(locText.take(40)),
+            QuestLogProtocol.KEY_QUEST_SOURCE to PebbleDictionaryItem.Text(q.source.label),
+            QuestLogProtocol.KEY_TEXT to PebbleDictionaryItem.Text(notes.take(140)),
+            QuestLogProtocol.KEY_QUEST_FLAGS to PebbleDictionaryItem.UInt8(flags.toUByte()),
+        )
+        sendDictionary(dict)
+    }
+
+    private suspend fun sendActivatedAck(locationLabel: String) {
+        val dict: PebbleDictionary = mapOf(
+            QuestLogProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(QuestLogProtocol.MSG_P2W_ACTIVATED),
+            QuestLogProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text(locationLabel.take(36)),
+        )
+        sendDictionary(dict)
+    }
+
+    private suspend fun sendStatus(status: UByte, message: String) {
+        val dict: PebbleDictionary = mapOf(
+            QuestLogProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(QuestLogProtocol.MSG_P2W_STATUS),
+            QuestLogProtocol.KEY_STATUS to PebbleDictionaryItem.UInt8(status),
+            QuestLogProtocol.KEY_TEXT to PebbleDictionaryItem.Text(message.take(36)),
+        )
+        sendDictionary(dict)
+    }
+
+    private suspend fun sendDictionary(data: PebbleDictionary): Boolean {
+        if (emulatorBridgeClient?.isEnabled == true) {
+            return emulatorBridgeClient.sendDictionary(watchappUuid, data)
+        }
+        return sendMutex.withLock {
+            val sender = persistentSender ?: runCatching { DefaultPebbleSender(appContext) }.getOrNull()
+                ?.also { persistentSender = it } ?: return@withLock false
+            val watches = activeWatch?.let { listOf(it) }
+            try {
+                val res = sender.sendDataToPebble(watchappUuid, data, watches)
+                res != null && res.values.any { it is TransmissionResult.Success }
+            } catch (t: Throwable) {
+                Log.w(TAG, "QuestLog AppMessage send failed", t)
+                runCatching { persistentSender?.close() }
+                persistentSender = null
+                false
+            }
+        }
+    }
+
+    private fun buildSummary(state: QuestLogUiState): PebbleModuleSummary {
+        val hasAnySource = state.hasCalendarPermission ||
+            state.hasTodoistToken ||
+            state.hasTickTickToken ||
+            state.hasGoogleTasksToken ||
+            state.quests.isNotEmpty()
+
+        val (status, label) = when {
+            !state.settings.enabled -> ModuleStatus.PAUSED to "Paused"
+            state.watchActive -> ModuleStatus.SYNCING to "On Watch"
+            !hasAnySource -> ModuleStatus.SETUP_REQUIRED to "Setup Needed"
+            else -> ModuleStatus.ACTIVE to "Active"
+        }
+
+        val activeTitle = state.quests.firstOrNull { it.isActive }?.title
+        val metric = when {
+            !state.settings.enabled -> "Watch sync paused in Core"
+            !hasAnySource -> "Connect Calendar, Todoist, TickTick, or Tasks"
+            activeTitle != null -> "Current: $activeTitle"
+            else -> "${state.quests.size} active quest(s)"
+        }
+
+        return PebbleModuleSummary(
+            id = MODULE_ID,
+            name = "Quest Log",
+            subtitle = "Skyrim Timeline for Tasks & Calendar",
+            watchappUuid = watchappUuid,
+            status = status,
+            statusLabel = label,
+            detailMetric = metric,
+            isEnabled = state.settings.enabled,
+            isPlaceholder = false,
+        )
+    }
+
+    companion object {
+        const val MODULE_ID = "questlog"
+        private const val TAG = "QuestLogModule"
+        const val TOKEN_TODOIST = "todoist"
+        const val TOKEN_TICKTICK = "ticktick"
+        const val TOKEN_GTASKS = "gtasks"
+        const val EXTRA_ROUTE = "route"
+        const val ROUTE_QUESTLOG = "questlog"
+        const val EXTRA_ASSIGN_QUEST_ID = "assign_quest_id"
+    }
+}

@@ -205,6 +205,23 @@ class CredentialStore(context: Context) {
         }
     }
 
+    fun getQuestSourceToken(sourceKey: String): String? {
+        return getEncryptedPrefsOrNull()
+            ?.getString("quest_token_$sourceKey", null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    fun saveQuestSourceToken(sourceKey: String, token: String?) {
+        val cleaned = token?.trim().orEmpty()
+        val editor = getEncryptedPrefsOrNull()?.edit() ?: return
+        if (cleaned.isEmpty()) {
+            editor.remove("quest_token_$sourceKey").apply()
+        } else {
+            editor.putString("quest_token_$sourceKey", cleaned).apply()
+        }
+    }
+
     fun getWatchPreferences(): WatchPreferences {
         val placementName = settingsPrefs.getString(KEY_NEW_ITEM_PLACEMENT, NewItemPlacement.TOP.name)
         val placement = runCatching { NewItemPlacement.valueOf(placementName ?: "TOP") }

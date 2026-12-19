@@ -1,0 +1,10 @@
+argv = ['/root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/waf', 'configure']
+config_cmd = 'configure'
+environ = {'PATH': '/var/tmp/pebble-sdk/SDKs/4.44/toolchain/moddable-tools:/root/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin:/root/.local/share/uv/tools/pebble-tool/lib/python3.13/site-packages/pebble_tool/commands/sdk:/root/.local/share/pebble-sdk/SDKs/4.44/toolchain/bin:/root/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOSTNAME': 'b191c7f3f650', 'LANG': 'C.UTF-8', 'GPG_KEY': '7169605F62C751356D054A26A821E680E5FA6305', 'PYTHON_VERSION': '3.13.18', 'PYTHON_SHA256': 'abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68', 'HOME': '/root', 'MODDABLE': '/var/tmp/pebble-sdk/SDKs/4.44/toolchain/moddable', 'PYTHONHOME': '/root/.local/share/pebble-sdk/SDKs/current/.venv', 'PYTHONPATH': '/root/.local/share/uv/tools/pebble-tool/bin:/usr/local/lib/python313.zip:/usr/local/lib/python3.13:/usr/local/lib/python3.13/lib-dynload:/root/.local/share/uv/tools/pebble-tool/lib/python3.13/site-packages', 'NODE_PATH': '/root/.local/share/pebble-sdk/SDKs/current/sdk-core/../node_modules', 'NOCLIMB': '1'}
+files = ['/app/wscript']
+hash = b'\x7f/\x0cJ\xbd\x8b^JgI\x9fw\xd1\xc9P '
+launch_dir = '/app'
+options = {'colors': 'auto', 'jobs': 16, 'keep': 0, 'verbose': 0, 'zones': '', 'profile': 0, 'pdb': 0, 'whelp': 0, 'version': False, 'out': '', 'top': '', 'no_lock_in_run': '', 'no_lock_in_out': '', 'no_lock_in_top': '', 'prefix': '/usr/local', 'bindir': None, 'libdir': None, 'progress_bar': 0, 'targets': '', 'files': '', 'destdir': '', 'force': False, 'distcheck_args': None, 'clangdb_platform': None, 'debug': False, 'no_groups': False, 'sandbox': False, 'timestamp': None}
+out_dir = '/app/build'
+run_dir = '/app'
+top_dir = '/app'

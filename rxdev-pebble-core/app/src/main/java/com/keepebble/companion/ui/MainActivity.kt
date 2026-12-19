@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
@@ -117,6 +118,7 @@ import com.keepebble.companion.core.ModuleStatus
 import com.keepebble.companion.core.PairedBluetoothDevice
 import com.keepebble.companion.core.PebbleCoreRouter
 import com.keepebble.companion.core.PebbleModuleSummary
+import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.ShutterbeamModule
 import com.keepebble.companion.core.ShutterbeamUiState
 import com.keepebble.companion.data.KeepRepository
@@ -155,6 +157,7 @@ private enum class CoreRoute {
     KEEPEBBLE,
     SHUTTERBEAM,
     CLAIRVOYANCE,
+    QUESTLOG,
     WATCH_CONNECTION,
     BACKGROUND_SETTINGS,
     UPDATES,
@@ -164,8 +167,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeepebbleApplication
-        val initialRoute = when (intent?.getStringExtra(EXTRA_OPEN_ROUTE)) {
-            ROUTE_UPDATES -> CoreRoute.UPDATES
+        val initialRoute = when {
+            intent?.getStringExtra(EXTRA_OPEN_ROUTE) == ROUTE_UPDATES -> CoreRoute.UPDATES
+            intent?.getStringExtra(QuestLogModule.EXTRA_ROUTE) == QuestLogModule.ROUTE_QUESTLOG -> CoreRoute.QUESTLOG
             else -> CoreRoute.DASHBOARD
         }
 
@@ -177,12 +181,18 @@ class MainActivity : ComponentActivity() {
                     repository = app.keepRepository,
                     shutterbeamModule = app.shutterbeamModule,
                     clairvoyanceModule = app.clairvoyanceModule,
+                    questLogModule = app.questLogModule,
                     dispatcher = app.watchSyncDispatcher,
                     bridgeClient = app.emulatorBridgeClient,
                     updateManager = app.updateManager,
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     companion object {
@@ -198,6 +208,7 @@ private fun RxDevPebbleCoreApp(
     repository: KeepRepository,
     shutterbeamModule: ShutterbeamModule,
     clairvoyanceModule: ClairvoyanceModule,
+    questLogModule: QuestLogModule,
     dispatcher: WatchSyncDispatcher,
     bridgeClient: EmulatorBridgeClient,
     updateManager: UpdateManager,
@@ -215,6 +226,7 @@ private fun RxDevPebbleCoreApp(
     val uiState by repository.uiState.collectAsStateWithLifecycle()
     val shutterState by shutterbeamModule.uiState.collectAsStateWithLifecycle()
     val clairvoyanceState by clairvoyanceModule.uiState.collectAsStateWithLifecycle()
+    val questLogState by questLogModule.uiState.collectAsStateWithLifecycle()
     val a11yConnected by RxShutterAccessibilityService.isConnected.collectAsStateWithLifecycle()
     val projectionRunning by ShutterbeamMediaProjectionService.isRunning.collectAsStateWithLifecycle()
     val bridgeEnabled by bridgeClient.enabled.collectAsStateWithLifecycle()
@@ -245,10 +257,23 @@ private fun RxDevPebbleCoreApp(
                 batteryUnrestricted = BackgroundReliabilityHelper.isIgnoringBatteryOptimizations(context)
                 updateManager.refreshPermissionState()
                 clairvoyanceModule.refreshStateFromPrefs()
+                questLogModule.refreshStateFromPrefs()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val calendarPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        questLogModule.refreshStateFromPrefs()
+    }
+
+    LaunchedEffect(questLogState.pendingAssignQuest) {
+        if (questLogState.pendingAssignQuest != null) {
+            currentRoute = CoreRoute.QUESTLOG
+        }
     }
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -338,6 +363,7 @@ private fun RxDevPebbleCoreApp(
     val keepebbleSummary = modules.firstOrNull { it.id == KeepebbleModule.MODULE_ID }
     val shutterSummary = modules.firstOrNull { it.id == ShutterbeamModule.MODULE_ID }
     val clairvoyanceSummary = modules.firstOrNull { it.id == ClairvoyanceModule.MODULE_ID }
+    val questLogSummary = modules.firstOrNull { it.id == QuestLogModule.MODULE_ID }
 
     when (currentRoute) {
         CoreRoute.DASHBOARD -> {
@@ -353,6 +379,7 @@ private fun RxDevPebbleCoreApp(
                         KeepebbleModule.MODULE_ID -> currentRoute = CoreRoute.KEEPEBBLE
                         ShutterbeamModule.MODULE_ID -> currentRoute = CoreRoute.SHUTTERBEAM
                         ClairvoyanceModule.MODULE_ID -> currentRoute = CoreRoute.CLAIRVOYANCE
+                        QuestLogModule.MODULE_ID -> currentRoute = CoreRoute.QUESTLOG
                     }
                 },
                 onOpenWatchConnection = { currentRoute = CoreRoute.WATCH_CONNECTION },
@@ -680,6 +707,45 @@ private fun RxDevPebbleCoreApp(
                 },
             )
         }
+
+        CoreRoute.QUESTLOG -> {
+            QuestLogScreen(
+                summary = questLogSummary,
+                state = questLogState,
+                onBack = { currentRoute = CoreRoute.DASHBOARD },
+                onToggleEnabled = { enabled ->
+                    questLogModule.updateSettings { it.copy(enabled = enabled) }
+                },
+                onLaunchWatch = { scope.launch { questLogModule.launchWatchapp() } },
+                onSyncNow = { questLogModule.triggerSyncNow() },
+                onRequestCalendarPermission = {
+                    calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
+                },
+                onToggleSource = { cal, tod, tick, gtasks ->
+                    questLogModule.updateSettings { cur ->
+                        cur.copy(
+                            calendarEnabled = cal ?: cur.calendarEnabled,
+                            todoistEnabled = tod ?: cur.todoistEnabled,
+                            ticktickEnabled = tick ?: cur.ticktickEnabled,
+                            googleTasksEnabled = gtasks ?: cur.googleTasksEnabled,
+                        )
+                    }
+                },
+                onSaveSourceToken = { key, tok ->
+                    questLogModule.saveSourceToken(key, tok)
+                },
+                onSetHomeLocation = { label, lat, lon ->
+                    questLogModule.setHomeLocation(label, lat, lon)
+                },
+                onSetHomeFromGps = { questLogModule.setHomeFromCurrentGps() },
+                onAddManualQuest = { title -> questLogModule.addManualQuest(title) },
+                onActivateQuest = { q -> questLogModule.activateQuestFromPhone(q, launchWatchClairvoyance = true) },
+                onOpenAssignLocation = { q -> questLogModule.openAssignLocationForQuest(q) },
+                onDismissAssignLocation = { questLogModule.dismissAssignLocationPrompt() },
+                onAssignLocation = { q, loc, learn -> questLogModule.assignLocationToQuest(q, loc, learn) },
+                onRemoveLearnedRule = { key -> questLogModule.removeLearnedRule(key) },
+            )
+        }
     }
 }
 
@@ -998,6 +1064,7 @@ private fun ModuleMenuCard(
                         KeepebbleModule.MODULE_ID -> Icons.Default.Lightbulb
                         ShutterbeamModule.MODULE_ID -> Icons.Default.CameraAlt
                         ClairvoyanceModule.MODULE_ID -> Icons.Default.Explore
+                        QuestLogModule.MODULE_ID -> Icons.Default.FormatListBulleted
                         else -> Icons.Default.Extension
                     },
                     contentDescription = null,

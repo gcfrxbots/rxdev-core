@@ -6,6 +6,7 @@ import com.keepebble.companion.clairvoyance.ClairvoyancePreferences
 import com.keepebble.companion.core.ClairvoyanceModule
 import com.keepebble.companion.core.KeepebbleModule
 import com.keepebble.companion.core.PebbleCoreRouter
+import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.ShutterbeamModule
 import com.keepebble.companion.data.CredentialStore
 import com.keepebble.companion.data.KeepRepository
@@ -14,6 +15,7 @@ import com.keepebble.companion.pebble.KeepPeriodicSyncWorker
 import com.keepebble.companion.pebble.KeepSyncForegroundService
 import com.keepebble.companion.pebble.WatchMessageProcessor
 import com.keepebble.companion.pebble.WatchSyncDispatcher
+import com.keepebble.companion.questlog.QuestLogPreferences
 import com.keepebble.companion.shutterbeam.ShutterbeamPreferences
 import com.keepebble.companion.update.UpdateCheckWorker
 import com.keepebble.companion.update.UpdateManager
@@ -41,6 +43,9 @@ class KeepebbleApplication : Application() {
     lateinit var clairvoyancePreferences: ClairvoyancePreferences
         private set
 
+    lateinit var questLogPreferences: QuestLogPreferences
+        private set
+
     lateinit var emulatorBridgeClient: EmulatorBridgeClient
         private set
 
@@ -59,6 +64,9 @@ class KeepebbleApplication : Application() {
     lateinit var clairvoyanceModule: ClairvoyanceModule
         private set
 
+    lateinit var questLogModule: QuestLogModule
+        private set
+
     lateinit var pebbleCoreRouter: PebbleCoreRouter
         private set
 
@@ -70,6 +78,7 @@ class KeepebbleApplication : Application() {
         credentialStore = CredentialStore(this)
         shutterbeamPreferences = ShutterbeamPreferences(this)
         clairvoyancePreferences = ClairvoyancePreferences(this)
+        questLogPreferences = QuestLogPreferences(this)
         keepRepository = KeepRepository(
             store = credentialStore,
             externalScope = applicationScope,
@@ -122,10 +131,19 @@ class KeepebbleApplication : Application() {
             emulatorBridgeClient = emulatorBridgeClient,
             scope = applicationScope,
         )
+        questLogModule = QuestLogModule(
+            context = this,
+            prefs = questLogPreferences,
+            credentialStore = credentialStore,
+            clairvoyanceModule = clairvoyanceModule,
+            emulatorBridgeClient = emulatorBridgeClient,
+            scope = applicationScope,
+        )
 
         pebbleCoreRouter.registerModule(keepebbleModule)
         pebbleCoreRouter.registerModule(shutterbeamModule)
         pebbleCoreRouter.registerModule(clairvoyanceModule)
+        pebbleCoreRouter.registerModule(questLogModule)
 
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)
         emulatorBridgeClient.attachRouter(pebbleCoreRouter)
