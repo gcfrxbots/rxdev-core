@@ -1,13 +1,14 @@
 package com.keepebble.companion.ui
 
 import android.annotation.SuppressLint
+import android.graphics.BitmapFactory
 import android.location.LocationManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,22 +64,36 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.keepebble.companion.core.PebbleModuleSummary
@@ -88,8 +103,22 @@ import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
 import com.keepebble.core.questlog.QuestLocationMatcher
 import com.keepebble.core.questlog.QuestLogProtocol
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.tan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -720,17 +749,20 @@ fun OsmLocationPickerDialog(
     var label by remember { mutableStateOf(initialLabel) }
     var pickedLat by remember { mutableDoubleStateOf(initialLat) }
     var pickedLon by remember { mutableDoubleStateOf(initialLon) }
+    var centerLat by remember { mutableDoubleStateOf(initialLat) }
+    var centerLon by remember { mutableDoubleStateOf(initialLon) }
+    var zoom by remember { mutableIntStateOf(15) }
     var learnSimilar by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf<List<ClairvoyanceProtocol.NearbyPoi>>(emptyList()) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun moveMapPin(lat: Double, lon: Double, newLabel: String? = null) {
         pickedLat = lat
         pickedLon = lon
+        centerLat = lat
+        centerLon = lon
         if (!newLabel.isNullOrBlank()) label = newLabel
-        webViewRef?.evaluateJavascript("setPin($lat, $lon);", null)
     }
 
     Dialog(
@@ -823,199 +855,29 @@ fun OsmLocationPickerDialog(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Self-contained HTML5 Slippy Tile Map (zero external CDN dependency)
+                    // Native Compose Slippy Tile Map (zero WebView quirks, reliable OkHttp tile loading)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(220.dp)
-                            .clip(RoundedCornerShape(12.dp)),
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF252525)),
                     ) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    webViewRef = this
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.userAgentString = "RxDevPebbleCore/1.12 (Android)"
-                                    webViewClient = WebViewClient()
-                                    addJavascriptInterface(
-                                        object {
-                                            @JavascriptInterface
-                                            fun onMapTap(lat: Double, lon: Double) {
-                                                post {
-                                                    pickedLat = lat
-                                                    pickedLon = lon
-                                                }
-                                            }
-                                        },
-                                        "AndroidBridge",
-                                    )
-                                    val html = """
-                                        <!doctype html>
-                                        <html>
-                                        <head>
-                                          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-                                          <style>
-                                            html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#252525; touch-action:none; }
-                                            canvas { display:block; width:100%; height:100%; }
-                                          </style>
-                                        </head>
-                                        <body>
-                                          <canvas id="c"></canvas>
-                                          <script>
-                                            var canvas = document.getElementById('c');
-                                            var ctx = canvas.getContext('2d');
-                                            var zoom = 15;
-                                            var centerLat = $initialLat;
-                                            var centerLon = $initialLon;
-                                            var pinLat = $initialLat;
-                                            var pinLon = $initialLon;
-                                            var tileCache = {};
-
-                                            function resize() {
-                                              var dpr = window.devicePixelRatio || 1;
-                                              canvas.width = Math.max(1, canvas.clientWidth * dpr);
-                                              canvas.height = Math.max(1, canvas.clientHeight * dpr);
-                                              draw();
-                                            }
-                                            window.addEventListener('resize', resize);
-
-                                            function lat2y(lat, z) {
-                                              var rad = lat * Math.PI / 180;
-                                              return (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * Math.pow(2, z);
-                                            }
-                                            function lon2x(lon, z) {
-                                              return (lon + 180) / 360 * Math.pow(2, z);
-                                            }
-                                            function y2lat(y, z) {
-                                              var n = Math.PI - 2 * Math.PI * y / Math.pow(2, z);
-                                              return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
-                                            }
-                                            function x2lon(x, z) {
-                                              return x / Math.pow(2, z) * 360 - 180;
-                                            }
-
-                                            function getTile(z, tx, ty) {
-                                              var key = z + '/' + tx + '/' + ty;
-                                              if (tileCache[key]) return tileCache[key];
-                                              var img = new Image();
-                                              img.crossOrigin = 'anonymous';
-                                              img.onload = function() { draw(); };
-                                              img.onerror = function() {
-                                                if (!img._fb) {
-                                                  img._fb = true;
-                                                  img.src = 'https://tile.openstreetmap.org/' + z + '/' + tx + '/' + ty + '.png';
-                                                }
-                                              };
-                                              img.src = 'https://a.basemaps.cartocdn.com/rastertiles/voyager/' + z + '/' + tx + '/' + ty + '.png';
-                                              tileCache[key] = img;
-                                              return img;
-                                            }
-
-                                            function draw() {
-                                              var w = canvas.width, h = canvas.height;
-                                              var dpr = window.devicePixelRatio || 1;
-                                              var ts = 256 * dpr;
-                                              ctx.fillStyle = '#2b2b2b';
-                                              ctx.fillRect(0, 0, w, h);
-
-                                              var cx = lon2x(centerLon, zoom);
-                                              var cy = lat2y(centerLat, zoom);
-                                              var halfW = w / 2, halfH = h / 2;
-                                              var minTx = Math.floor(cx - halfW / ts) - 1;
-                                              var maxTx = Math.floor(cx + halfW / ts) + 1;
-                                              var minTy = Math.floor(cy - halfH / ts) - 1;
-                                              var maxTy = Math.floor(cy + halfH / ts) + 1;
-                                              var n = Math.pow(2, zoom);
-
-                                              for (var tx = minTx; tx <= maxTx; tx++) {
-                                                for (var ty = minTy; ty <= maxTy; ty++) {
-                                                  if (ty < 0 || ty >= n) continue;
-                                                  var wrapTx = ((tx % n) + n) % n;
-                                                  var dx = halfW + (tx - cx) * ts;
-                                                  var dy = halfH + (ty - cy) * ts;
-                                                  var img = getTile(zoom, wrapTx, ty);
-                                                  if (img.complete && img.naturalWidth > 0) {
-                                                    ctx.drawImage(img, dx, dy, ts, ts);
-                                                  } else {
-                                                    ctx.strokeStyle = '#3a3a3a';
-                                                    ctx.strokeRect(dx, dy, ts, ts);
-                                                  }
-                                                }
-                                              }
-
-                                              var px = halfW + (lon2x(pinLon, zoom) - cx) * ts;
-                                              var py = halfH + (lat2y(pinLat, zoom) - cy) * ts;
-                                              ctx.save();
-                                              ctx.translate(px, py);
-                                              ctx.fillStyle = 'rgba(0,0,0,0.35)';
-                                              ctx.beginPath();
-                                              ctx.ellipse(0, 2 * dpr, 7 * dpr, 3 * dpr, 0, 0, Math.PI * 2);
-                                              ctx.fill();
-                                              ctx.fillStyle = '#c62828';
-                                              ctx.strokeStyle = '#ffffff';
-                                              ctx.lineWidth = 2.5 * dpr;
-                                              ctx.beginPath();
-                                              ctx.arc(0, -14 * dpr, 9 * dpr, 0, Math.PI * 2);
-                                              ctx.fill();
-                                              ctx.stroke();
-                                              ctx.beginPath();
-                                              ctx.moveTo(-5 * dpr, -8 * dpr);
-                                              ctx.lineTo(0, 0);
-                                              ctx.lineTo(5 * dpr, -8 * dpr);
-                                              ctx.fill();
-                                              ctx.restore();
-                                            }
-
-                                            var downX = 0, downY = 0, startCx = 0, startCy = 0, dragging = false;
-                                            canvas.addEventListener('pointerdown', function(e) {
-                                              downX = e.clientX; downY = e.clientY;
-                                              startCx = lon2x(centerLon, zoom);
-                                              startCy = lat2y(centerLat, zoom);
-                                              dragging = false;
-                                              canvas.setPointerCapture(e.pointerId);
-                                            });
-                                            canvas.addEventListener('pointermove', function(e) {
-                                              if (!canvas.hasPointerCapture(e.pointerId)) return;
-                                              var dx = e.clientX - downX, dy = e.clientY - downY;
-                                              if (Math.abs(dx) > 6 || Math.abs(dy) > 6) dragging = true;
-                                              if (dragging) {
-                                                centerLon = x2lon(startCx - dx / 256, zoom);
-                                                centerLat = Math.max(-85, Math.min(85, y2lat(startCy - dy / 256, zoom)));
-                                                draw();
-                                              }
-                                            });
-                                            canvas.addEventListener('pointerup', function(e) {
-                                              if (!dragging) {
-                                                var rect = canvas.getBoundingClientRect();
-                                                var dx = (e.clientX - rect.left - rect.width / 2) / 256;
-                                                var dy = (e.clientY - rect.top - rect.height / 2) / 256;
-                                                pinLon = x2lon(lon2x(centerLon, zoom) + dx, zoom);
-                                                pinLat = Math.max(-85, Math.min(85, y2lat(lat2y(centerLat, zoom) + dy, zoom)));
-                                                draw();
-                                                AndroidBridge.onMapTap(pinLat, pinLon);
-                                              }
-                                              dragging = false;
-                                            });
-
-                                            function setPin(lat, lon) {
-                                              pinLat = lat; pinLon = lon;
-                                              centerLat = lat; centerLon = lon;
-                                              draw();
-                                            }
-                                            function changeZoom(delta) {
-                                              zoom = Math.max(3, Math.min(18, zoom + delta));
-                                              draw();
-                                            }
-                                            setTimeout(resize, 40);
-                                          </script>
-                                        </body>
-                                        </html>
-                                    """.trimIndent()
-                                    loadDataWithBaseURL("https://basemaps.cartocdn.com/", html, "text/html", "UTF-8", null)
-                                }
+                        NativeOsmTileMap(
+                            centerLat = centerLat,
+                            centerLon = centerLon,
+                            pinLat = pickedLat,
+                            pinLon = pickedLon,
+                            zoom = zoom,
+                            onPanCenter = { newLat, newLon ->
+                                centerLat = newLat
+                                centerLon = newLon
                             },
+                            onTapPin = { lat, lon ->
+                                pickedLat = lat
+                                pickedLon = lon
+                            },
+                            modifier = Modifier.fillMaxSize(),
                         )
 
                         // Map Zoom Controls overlay
@@ -1027,14 +889,14 @@ fun OsmLocationPickerDialog(
                                 .background(RxCharcoal.copy(alpha = 0.88f)),
                         ) {
                             IconButton(
-                                onClick = { webViewRef?.evaluateJavascript("changeZoom(1);", null) },
+                                onClick = { zoom = (zoom + 1).coerceIn(3, 18) },
                                 modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = "Zoom in", tint = RxTextPrimary, modifier = Modifier.size(18.dp))
                             }
                             HorizontalDivider(color = RxBorder, modifier = Modifier.width(34.dp))
                             IconButton(
-                                onClick = { webViewRef?.evaluateJavascript("changeZoom(-1);", null) },
+                                onClick = { zoom = (zoom - 1).coerceIn(3, 18) },
                                 modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(Icons.Default.Remove, contentDescription = "Zoom out", tint = RxTextPrimary, modifier = Modifier.size(18.dp))
@@ -1122,6 +984,237 @@ fun OsmLocationPickerDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+
+private val mapTileClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+}
+
+private fun lonToTileX(lon: Double, zoom: Int): Double =
+    (lon + 180.0) / 360.0 * 2.0.pow(zoom)
+
+private fun latToTileY(lat: Double, zoom: Int): Double {
+    val rad = Math.toRadians(lat.coerceIn(-85.0511, 85.0511))
+    return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / PI) / 2.0 * 2.0.pow(zoom)
+}
+
+private fun tileXToLon(x: Double, zoom: Int): Double =
+    x / 2.0.pow(zoom) * 360.0 - 180.0
+
+private fun tileYToLat(y: Double, zoom: Int): Double {
+    val n = PI - 2.0 * PI * y / 2.0.pow(zoom)
+    return Math.toDegrees(atan(0.5 * (exp(n) - exp(-n))))
+}
+
+private suspend fun fetchOsmTileBitmap(z: Int, x: Int, y: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+    val urls = listOf(
+        "https://a.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png",
+        "https://tile.openstreetmap.org/$z/$x/$y.png",
+    )
+    for (url in urls) {
+        try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "RxDevPebbleCore/1.13 (Android)")
+                .build()
+            mapTileClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val bytes = resp.body?.bytes()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bmp != null) return@withContext bmp.asImageBitmap()
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+    null
+}
+
+@Composable
+private fun NativeOsmTileMap(
+    centerLat: Double,
+    centerLon: Double,
+    pinLat: Double,
+    pinLon: Double,
+    zoom: Int,
+    onPanCenter: (Double, Double) -> Unit,
+    onTapPin: (Double, Double) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val tilePx = with(density) { 256.dp.toPx() }
+    val tiles = remember { mutableStateMapOf<String, ImageBitmap>() }
+    val inFlight = remember { mutableStateOf(emptySet<String>()) }
+    var failedTiles by remember { mutableIntStateOf(0) }
+    var boxW by remember { mutableIntStateOf(0) }
+    var boxH by remember { mutableIntStateOf(0) }
+    val latestCenterLat by rememberUpdatedState(centerLat)
+    val latestCenterLon by rememberUpdatedState(centerLon)
+    val scope = rememberCoroutineScope()
+
+    val cx = lonToTileX(centerLon, zoom)
+    val cy = latToTileY(centerLat, zoom)
+    val halfW = boxW / 2f
+    val halfH = boxH / 2f
+    val minTx = floor(cx - halfW / tilePx).toInt() - 1
+    val maxTx = floor(cx + halfW / tilePx).toInt() + 1
+    val minTy = floor(cy - halfH / tilePx).toInt() - 1
+    val maxTy = floor(cy + halfH / tilePx).toInt() + 1
+    val n = 1 shl zoom
+
+    LaunchedEffect(zoom, minTx, maxTx, minTy, maxTy, boxW, boxH) {
+        if (boxW <= 0 || boxH <= 0) return@LaunchedEffect
+        for (tx in minTx..maxTx) {
+            for (ty in minTy..maxTy) {
+                if (ty < 0 || ty >= n) continue
+                val wrapTx = ((tx % n) + n) % n
+                val key = "$zoom/$wrapTx/$ty"
+                if (tiles.containsKey(key) || inFlight.value.contains(key)) continue
+                inFlight.value = inFlight.value + key
+                scope.launch {
+                    val bmp = fetchOsmTileBitmap(zoom, wrapTx, ty)
+                    if (bmp != null) {
+                        if (tiles.size > 96) {
+                            tiles.keys.firstOrNull()?.let { tiles.remove(it) }
+                        }
+                        tiles[key] = bmp
+                    } else {
+                        failedTiles++
+                    }
+                    inFlight.value = inFlight.value - key
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier.clipToBounds()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(zoom, centerLat, centerLon, tilePx) {
+                    detectTapGestures { offset ->
+                        val dx = (offset.x - size.width / 2f) / tilePx
+                        val dy = (offset.y - size.height / 2f) / tilePx
+                        val tapLon = tileXToLon(lonToTileX(centerLon, zoom) + dx, zoom)
+                        val tapLat = tileYToLat(latToTileY(centerLat, zoom) + dy, zoom).coerceIn(-85.0, 85.0)
+                        onTapPin(tapLat, tapLon)
+                    }
+                }
+                .pointerInput(zoom, tilePx) {
+                    var curLat = latestCenterLat
+                    var curLon = latestCenterLon
+                    detectDragGestures(
+                        onDragStart = {
+                            curLat = latestCenterLat
+                            curLon = latestCenterLon
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val nextLon = tileXToLon(lonToTileX(curLon, zoom) - dragAmount.x / tilePx, zoom)
+                            val nextLat = tileYToLat(latToTileY(curLat, zoom) - dragAmount.y / tilePx, zoom).coerceIn(-85.0, 85.0)
+                            curLat = nextLat
+                            curLon = nextLon
+                            onPanCenter(nextLat, nextLon)
+                        },
+                    )
+                },
+        ) {
+            boxW = size.width.roundToInt()
+            boxH = size.height.roundToInt()
+            val cX = lonToTileX(centerLon, zoom)
+            val cY = latToTileY(centerLat, zoom)
+            val hW = size.width / 2f
+            val hH = size.height / 2f
+            val tSize = tilePx.roundToInt() + 1
+
+            drawRect(color = Color(0xFF2B2B2B))
+
+            for (tx in minTx..maxTx) {
+                for (ty in minTy..maxTy) {
+                    if (ty < 0 || ty >= n) continue
+                    val wrapTx = ((tx % n) + n) % n
+                    val dx = (hW + (tx - cX) * tilePx).roundToInt()
+                    val dy = (hH + (ty - cY) * tilePx).roundToInt()
+                    val bmp = tiles["$zoom/$wrapTx/$ty"]
+                    if (bmp != null) {
+                        drawImage(
+                            image = bmp,
+                            dstOffset = IntOffset(dx, dy),
+                            dstSize = IntSize(tSize, tSize),
+                        )
+                    } else {
+                        drawRect(
+                            color = Color(0xFF3A3A3A),
+                            topLeft = Offset(dx.toFloat(), dy.toFloat()),
+                            size = Size(tilePx, tilePx),
+                            style = Stroke(width = 1f),
+                        )
+                    }
+                }
+            }
+
+            // Draw red map pin at (pinLat, pinLon)
+            val px = (hW + (lonToTileX(pinLon, zoom) - cX) * tilePx).toFloat()
+            val py = (hH + (latToTileY(pinLat, zoom) - cY) * tilePx).toFloat()
+            val pinRadius = 9.dp.toPx()
+            val pinLift = 14.dp.toPx()
+            drawOval(
+                color = Color.Black.copy(alpha = 0.35f),
+                topLeft = Offset(px - 7.dp.toPx(), py - 1.dp.toPx()),
+                size = Size(14.dp.toPx(), 6.dp.toPx()),
+            )
+            val tipPath = Path().apply {
+                moveTo(px - 5.dp.toPx(), py - 9.dp.toPx())
+                lineTo(px, py)
+                lineTo(px + 5.dp.toPx(), py - 9.dp.toPx())
+                close()
+            }
+            drawPath(path = tipPath, color = Color(0xFFC62828))
+            drawCircle(
+                color = Color(0xFFC62828),
+                radius = pinRadius,
+                center = Offset(px, py - pinLift),
+            )
+            drawCircle(
+                color = Color.White,
+                radius = pinRadius,
+                center = Offset(px, py - pinLift),
+                style = Stroke(width = 2.5.dp.toPx()),
+            )
+        }
+
+        if (tiles.isEmpty() && inFlight.value.isNotEmpty()) {
+            Text(
+                text = "Loading map tiles...",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        } else if (tiles.isEmpty() && failedTiles > 0) {
+            Text(
+                text = "Map tiles unavailable (tap to pin)",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFFB4AB),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }
