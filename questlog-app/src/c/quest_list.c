@@ -6,14 +6,15 @@
 
 #define EMERY_W       200
 #define EMERY_H       228
-#define VIEW_TOP      36
-#define VIEW_BOTTOM   216
+#define VIEW_TOP      38
+#define VIEW_BOTTOM   218
 #define VIEW_H        (VIEW_BOTTOM - VIEW_TOP)
-#define CARD_X        22
-#define CARD_W        166
-#define CARD_H        48
-#define CARD_STRIDE   54
-#define CONTENT_PAD   6
+#define GUTTER_X      21
+#define CARD_X        42
+#define CARD_W        148
+#define CARD_H        52
+#define CARD_STRIDE   58
+#define CONTENT_PAD   8
 
 static Window *s_win = NULL;
 static Layer *s_layer = NULL;
@@ -26,6 +27,7 @@ static int s_selected_idx = 0;
 static int16_t s_scroll_y = 0;
 static int16_t s_target_scroll_y = 0;
 static uint8_t s_pulse_tick = 0;
+static uint8_t s_intro_step = 0;
 
 #ifdef PBL_PLATFORM_EMERY
 #define TOUCH_DRAG_SLOP_PX 8
@@ -43,7 +45,7 @@ static void soft_tick_vibe(void) {
 
 static int total_rows(void) {
   const QuestLogState *st = quest_store_get();
-  return (int)st->quest_count + 1; // +1 for bottom "Refresh Quests" row
+  return (int)st->quest_count + 1;
 }
 
 static int16_t max_scroll_y(void) {
@@ -64,6 +66,9 @@ static void anim_timer_cb(void *ctx) {
   (void)ctx;
   s_anim_timer = NULL;
   s_pulse_tick = (uint8_t)((s_pulse_tick + 1) % 36);
+  if (s_intro_step < 12) {
+    s_intro_step++;
+  }
 
   int16_t diff = (int16_t)(s_target_scroll_y - s_scroll_y);
   if (diff >= -2 && diff <= 2) {
@@ -74,7 +79,6 @@ static void anim_timer_cb(void *ctx) {
     s_scroll_y = (int16_t)(s_scroll_y + step);
   }
 
-  // Keep subtle Skyrim diamond pulse running while syncing or on Current Quest
   const QuestLogState *st = quest_store_get();
   bool has_active = false;
   for (uint8_t i = 0; i < st->quest_count; i++) {
@@ -83,15 +87,16 @@ static void anim_timer_cb(void *ctx) {
       break;
     }
   }
-  if (s_scroll_y != s_target_scroll_y || st->status_code == STATUS_SYNCING || has_active) {
-    s_anim_timer = app_timer_register(45, anim_timer_cb, NULL);
+  if (s_intro_step < 12 || s_scroll_y != s_target_scroll_y ||
+      st->status_code == STATUS_SYNCING || has_active) {
+    s_anim_timer = app_timer_register(33, anim_timer_cb, NULL);
   }
   if (s_layer) layer_mark_dirty(s_layer);
 }
 
 static void ensure_timer_running(void) {
   if (!s_anim_timer) {
-    s_anim_timer = app_timer_register(45, anim_timer_cb, NULL);
+    s_anim_timer = app_timer_register(33, anim_timer_cb, NULL);
   }
 }
 
@@ -129,6 +134,52 @@ static void draw_diamond(GContext *ctx, int16_t cx, int16_t cy, int16_t r, GColo
   }
 }
 
+static void draw_timeline_badge(GContext *ctx, int16_t cx, int16_t cy,
+                                uint8_t source, uint8_t flags, bool sel, uint8_t pulse_tick) {
+  bool is_active = (flags & FLAG_ACTIVE) != 0;
+  bool is_overdue = (flags & FLAG_IS_OVERDUE) != 0;
+  bool is_home = (flags & FLAG_IS_HOME) != 0;
+
+  GColor crimson = GColorFromRGB(0xAA, 0x00, 0x00);
+  GColor gold = GColorFromRGB(0xAA, 0x55, 0x00);
+  GColor teal = GColorFromRGB(0x00, 0x55, 0xAA);
+  GColor bg = is_active ? crimson : (is_overdue ? crimson : (sel ? GColorBlack : GColorWhite));
+  GColor stroke = is_active ? GColorBlack : (sel ? crimson : gold);
+
+  int16_t r = is_active ? (int16_t)((pulse_tick % 16) < 8 ? 13 : 12) : 11;
+  graphics_context_set_fill_color(ctx, bg);
+  graphics_fill_circle(ctx, GPoint(cx, cy), r);
+  graphics_context_set_stroke_color(ctx, stroke);
+  graphics_context_set_stroke_width(ctx, is_active ? 2 : 1);
+  graphics_draw_circle(ctx, GPoint(cx, cy), r);
+
+  GColor fg = (is_active || is_overdue || sel) ? GColorWhite : teal;
+  if (is_active) {
+    // Skyrim quest diamond inside badge
+    draw_diamond(ctx, cx, cy, 6, GColorWhite);
+    draw_diamond(ctx, cx, cy, 3, crimson);
+  } else if (is_home) {
+    // Cute mini house silhouette
+    graphics_context_set_fill_color(ctx, fg);
+    graphics_fill_rect(ctx, GRect(cx - 4, cy - 1, 8, 5), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(cx - 5, cy - 3, 10, 2), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(cx - 3, cy - 5, 6, 2), 0, GCornerNone);
+  } else if (source == SRC_CALENDAR) {
+    // Mini calendar page
+    graphics_context_set_stroke_color(ctx, fg);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_rect(ctx, GRect(cx - 5, cy - 5, 10, 10));
+    graphics_context_set_fill_color(ctx, fg);
+    graphics_fill_rect(ctx, GRect(cx - 5, cy - 5, 10, 3), 0, GCornerNone);
+  } else {
+    // Cute task checkmark
+    graphics_context_set_stroke_color(ctx, fg);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(cx - 4, cy), GPoint(cx - 1, cy + 3));
+    graphics_draw_line(ctx, GPoint(cx - 1, cy + 3), GPoint(cx + 5, cy - 3));
+  }
+}
+
 static void list_draw(Layer *layer, GContext *ctx) {
   (void)layer;
   GColor bg = GColorFromRGB(0xFF, 0xFF, 0xAA);
@@ -137,6 +188,7 @@ static void list_draw(Layer *layer, GContext *ctx) {
   GColor crimson = GColorFromRGB(0xAA, 0x00, 0x00);
   GColor dim = GColorFromRGB(0xAA, 0xAA, 0x55);
   GColor muted = GColorFromRGB(0x55, 0x55, 0x55);
+  GColor teal = GColorFromRGB(0x00, 0x55, 0xAA);
 
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
@@ -146,31 +198,49 @@ static void list_draw(Layer *layer, GContext *ctx) {
   if (s_selected_idx >= rows) s_selected_idx = rows - 1;
   if (s_selected_idx < 0) s_selected_idx = 0;
 
-  // Vertical timeline spine on the left
-  graphics_context_set_stroke_color(ctx, dim);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, GPoint(11, VIEW_TOP), GPoint(11, VIEW_BOTTOM));
+  // Pebble Timeline dotted/solid vertical spine in the left gutter
+  for (int16_t ty = VIEW_TOP + 2; ty < VIEW_BOTTOM; ty += 8) {
+    graphics_context_set_fill_color(ctx, dim);
+    graphics_fill_rect(ctx, GRect(GUTTER_X - 1, ty, 3, 5), 1, GCornersAll);
+  }
 
   for (int i = 0; i < rows; i++) {
+    int16_t slide_off = 0;
+    if (s_intro_step < 12) {
+      int16_t delay = (int16_t)(i * 2);
+      int16_t prog = (int16_t)(s_intro_step - delay);
+      if (prog < 0) prog = 0;
+      if (prog > 6) prog = 6;
+      slide_off = (int16_t)((6 - prog) * 14);
+    }
+
     int16_t y = (int16_t)(VIEW_TOP + CONTENT_PAD + i * CARD_STRIDE - s_scroll_y);
     if (y + CARD_H + 2 < VIEW_TOP || y > VIEW_BOTTOM) continue;
 
     bool sel = (i == s_selected_idx);
     bool is_refresh = (i == (int)st->quest_count);
+    int16_t cx = (int16_t)(CARD_X + slide_off);
+    int16_t badge_y = (int16_t)(y + CARD_H / 2);
 
     if (is_refresh) {
-      draw_diamond(ctx, 11, (int16_t)(y + CARD_H / 2), 4, sel ? crimson : dim);
-      graphics_context_set_fill_color(ctx, sel ? ink : dim);
-      graphics_fill_rect(ctx, GRect(CARD_X + 2, y + 2, CARD_W, CARD_H), 6, GCornersAll);
       graphics_context_set_fill_color(ctx, sel ? crimson : GColorWhite);
-      graphics_fill_rect(ctx, GRect(CARD_X, y, CARD_W, CARD_H), 6, GCornersAll);
+      graphics_fill_circle(ctx, GPoint(GUTTER_X, badge_y), 10);
+      graphics_context_set_stroke_color(ctx, sel ? ink : dim);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_circle(ctx, GPoint(GUTTER_X, badge_y), 10);
+      draw_diamond(ctx, GUTTER_X, badge_y, 4, sel ? GColorWhite : gold);
+
+      graphics_context_set_fill_color(ctx, sel ? ink : dim);
+      graphics_fill_rect(ctx, GRect(cx + 2, y + 2, CARD_W, CARD_H), 6, GCornersAll);
+      graphics_context_set_fill_color(ctx, sel ? crimson : GColorWhite);
+      graphics_fill_rect(ctx, GRect(cx, y, CARD_W, CARD_H), 6, GCornersAll);
       graphics_context_set_stroke_color(ctx, sel ? ink : dim);
       graphics_context_set_stroke_width(ctx, sel ? 2 : 1);
-      graphics_draw_round_rect(ctx, GRect(CARD_X, y, CARD_W, CARD_H), 6);
+      graphics_draw_round_rect(ctx, GRect(cx, y, CARD_W, CARD_H), 6);
 
       graphics_context_set_text_color(ctx, sel ? GColorWhite : ink);
       graphics_draw_text(ctx, "Refresh Quests", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(CARD_X + 8, y + 10, CARD_W - 16, 24),
+                         GRect(cx + 6, y + 12, CARD_W - 12, 24),
                          GTextOverflowModeFill, GTextAlignmentCenter, NULL);
       continue;
     }
@@ -178,65 +248,60 @@ static void list_draw(Layer *layer, GContext *ctx) {
     const QuestSummary *q = &st->quests[i];
     bool is_active = (q->flags & FLAG_ACTIVE) != 0;
     bool is_overdue = (q->flags & FLAG_IS_OVERDUE) != 0;
-    bool has_loc = (q->flags & FLAG_HAS_LOCATION) != 0;
-    bool is_home = (q->flags & FLAG_IS_HOME) != 0;
 
-    // Timeline node
-    int16_t node_y = (int16_t)(y + CARD_H / 2);
-    if (is_active) {
-      int16_t r = (int16_t)((s_pulse_tick % 18) < 9 ? 6 : 5);
-      draw_diamond(ctx, 11, node_y, r, crimson);
-      draw_diamond(ctx, 11, node_y, 2, GColorWhite);
-    } else if (is_overdue) {
-      graphics_context_set_fill_color(ctx, crimson);
-      graphics_fill_circle(ctx, GPoint(11, node_y), 4);
-    } else {
-      graphics_context_set_fill_color(ctx, sel ? ink : gold);
-      graphics_fill_circle(ctx, GPoint(11, node_y), 3);
-    }
+    draw_timeline_badge(ctx, GUTTER_X, badge_y, q->source, q->flags, sel, s_pulse_tick);
 
-    // Card drop shadow + body
+    // Connector tick from timeline badge into the card
+    graphics_context_set_stroke_color(ctx, sel ? ink : (is_active ? crimson : dim));
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(GUTTER_X + 11, badge_y), GPoint(cx, badge_y));
+
+    // Card drop shadow + Pebble Timeline card body
     graphics_context_set_fill_color(ctx, sel ? ink : dim);
-    graphics_fill_rect(ctx, GRect(CARD_X + 2, y + 2, CARD_W, CARD_H), 6, GCornersAll);
+    graphics_fill_rect(ctx, GRect(cx + 2, y + 2, CARD_W, CARD_H), 6, GCornersAll);
 
     GColor card_bg = sel ? crimson : (is_active ? GColorFromRGB(0xFF, 0xEE, 0x88) : GColorWhite);
     graphics_context_set_fill_color(ctx, card_bg);
-    graphics_fill_rect(ctx, GRect(CARD_X, y, CARD_W, CARD_H), 6, GCornersAll);
+    graphics_fill_rect(ctx, GRect(cx, y, CARD_W, CARD_H), 6, GCornersAll);
+
+    // Color accent stripe along left edge of card (Pebble Timeline signature)
+    GColor stripe = is_active ? gold : (is_overdue ? crimson : teal);
+    graphics_context_set_fill_color(ctx, sel ? GColorWhite : stripe);
+    graphics_fill_rect(ctx, GRect(cx + 1, y + 3, 4, CARD_H - 6), 2, GCornersAll);
 
     graphics_context_set_stroke_color(ctx, sel ? ink : (is_active ? crimson : dim));
     graphics_context_set_stroke_width(ctx, (sel || is_active) ? 2 : 1);
-    graphics_draw_round_rect(ctx, GRect(CARD_X, y, CARD_W, CARD_H), 6);
+    graphics_draw_round_rect(ctx, GRect(cx, y, CARD_W, CARD_H), 6);
 
-    // Top row: Due label + ACTIVE badge
+    // Top metadata line: Due + Location / ACTIVE
     graphics_context_set_text_color(ctx, sel ? bg : (is_overdue ? crimson : gold));
     graphics_draw_text(ctx, q->due, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(CARD_X + 7, y + 1, 86, 16),
+                       GRect(cx + 8, y + 2, 62, 16),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
     if (is_active) {
       graphics_context_set_text_color(ctx, sel ? GColorWhite : crimson);
       graphics_draw_text(ctx, "ACTIVE", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                         GRect(CARD_X + 94, y + 1, CARD_W - 101, 16),
+                         GRect(cx + 72, y + 2, CARD_W - 78, 16),
                          GTextOverflowModeFill, GTextAlignmentRight, NULL);
     } else if (q->loc[0] != '\0') {
-      graphics_context_set_text_color(ctx, sel ? bg : (is_home ? muted : (has_loc ? ink : muted)));
+      graphics_context_set_text_color(ctx, sel ? bg : muted);
       graphics_draw_text(ctx, q->loc, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(CARD_X + 86, y + 1, CARD_W - 93, 16),
+                         GRect(cx + 70, y + 2, CARD_W - 76, 16),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     }
 
     // Quest Title
     graphics_context_set_text_color(ctx, sel ? GColorWhite : ink);
     graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(CARD_X + 7, y + 17, CARD_W - 14, 24),
+                       GRect(cx + 8, y + 18, CARD_W - 14, 24),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 
-  // Empty/Syncing message if 0 quests
   if (st->quest_count == 0 && st->status_text[0] != '\0') {
     graphics_context_set_text_color(ctx, muted);
     graphics_draw_text(ctx, st->status_text, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(24, 108, EMERY_W - 36, 36),
+                       GRect(42, 108, EMERY_W - 54, 40),
                        GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
   }
 
@@ -254,20 +319,24 @@ static void list_draw(Layer *layer, GContext *ctx) {
     graphics_fill_rect(ctx, GRect(193, thumb_y, 4, thumb_h), 2, GCornersAll);
   }
 
-  // Fixed Skyrim top header drawn ON TOP to clip scrolled cards
+  // Fixed Skyrim + Timeline top header drawn ON TOP
   graphics_context_set_fill_color(ctx, ink);
-  graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 34), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 35), 0, GCornerNone);
   graphics_context_set_fill_color(ctx, gold);
-  graphics_fill_rect(ctx, GRect(0, 33, EMERY_W, 3), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 34, EMERY_W, 3), 0, GCornerNone);
 
+  // Quirky bobbing Skyrim quest diamond in header
+  int16_t bob_y = (int16_t)(17 + ((s_pulse_tick % 12) < 6 ? -1 : 1));
   int16_t hdr_r = (st->status_code == STATUS_SYNCING)
       ? (int16_t)(3 + ((s_pulse_tick % 8) < 4 ? (s_pulse_tick % 4) : (7 - (s_pulse_tick % 8))))
-      : 4;
-  draw_diamond(ctx, 20, 17, hdr_r, gold);
+      : 5;
+  draw_diamond(ctx, GUTTER_X, bob_y, hdr_r, crimson);
+  draw_diamond(ctx, GUTTER_X, bob_y, 2, GColorWhite);
+
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "QUEST LOG", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(30, 5, EMERY_W - 72, 22),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+                     GRect(34, 6, EMERY_W - 76, 22),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 
   char count_buf[8];
   snprintf(count_buf, sizeof(count_buf), "%u", (unsigned)st->quest_count);
@@ -283,9 +352,9 @@ static void list_draw(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, GRect(0, VIEW_BOTTOM, EMERY_W, EMERY_H - VIEW_BOTTOM), 0, GCornerNone);
   graphics_context_set_stroke_color(ctx, dim);
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(14, EMERY_H - 6), GPoint((EMERY_W / 2) - 8, EMERY_H - 6));
-  graphics_draw_line(ctx, GPoint((EMERY_W / 2) + 8, EMERY_H - 6), GPoint(EMERY_W - 14, EMERY_H - 6));
-  draw_diamond(ctx, EMERY_W / 2, EMERY_H - 6, 3, gold);
+  graphics_draw_line(ctx, GPoint(14, EMERY_H - 5), GPoint((EMERY_W / 2) - 8, EMERY_H - 5));
+  graphics_draw_line(ctx, GPoint((EMERY_W / 2) + 8, EMERY_H - 5), GPoint(EMERY_W - 14, EMERY_H - 5));
+  draw_diamond(ctx, EMERY_W / 2, EMERY_H - 5, 3, gold);
 }
 
 static void activate_row(int idx) {
@@ -398,6 +467,7 @@ static void win_load(Window *window) {
   s_layer = layer_create(layer_get_bounds(root));
   layer_set_update_proc(s_layer, list_draw);
   layer_add_child(root, s_layer);
+  s_intro_step = 0;
   ensure_timer_running();
 }
 
@@ -432,6 +502,7 @@ void quest_list_init(QuestListSelectCb select_cb, QuestListRefreshCb refresh_cb)
   s_selected_idx = 0;
   s_scroll_y = 0;
   s_target_scroll_y = 0;
+  s_intro_step = 0;
 
   s_win = window_create();
   window_set_background_color(s_win, GColorFromRGB(0xFF, 0xFF, 0xAA));

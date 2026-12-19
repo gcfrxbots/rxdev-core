@@ -214,29 +214,40 @@ static void detail_draw(Layer *layer, GContext *ctx) {
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   }
 
-  // Cute Skyrim "QUEST STARTED!" celebration overlay
+  // Cute Skyrim "QUEST STARTED!" celebration overlay with starburst rays
   if (s_celebrating) {
-    int16_t box_h = (s_celeb_step < 5) ? (20 + s_celeb_step * 14) : 90;
+    int16_t box_h = (s_celeb_step < 5) ? (20 + s_celeb_step * 14) : 94;
     int16_t box_y = (EMERY_H - box_h) / 2;
     graphics_context_set_fill_color(ctx, ink);
-    graphics_fill_rect(ctx, GRect(12, box_y, EMERY_W - 24, box_h), 8, GCornersAll);
+    graphics_fill_rect(ctx, GRect(10, box_y, EMERY_W - 20, box_h), 8, GCornersAll);
     graphics_context_set_stroke_color(ctx, gold);
     graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_round_rect(ctx, GRect(12, box_y, EMERY_W - 24, box_h), 8);
+    graphics_draw_round_rect(ctx, GRect(10, box_y, EMERY_W - 20, box_h), 8);
 
     if (box_h >= 64) {
+      int16_t cx = EMERY_W / 2;
+      int16_t cy = (int16_t)(box_y + 24);
       int16_t r = (int16_t)(8 + ((s_celeb_step % 6) < 3 ? (s_celeb_step % 3) * 2 : (5 - (s_celeb_step % 6)) * 2));
-      draw_diamond(ctx, EMERY_W / 2, box_y + 22, r, crimson);
-      draw_diamond(ctx, EMERY_W / 2, box_y + 22, r / 2, GColorWhite);
+      // Quirky twinkling starburst rays around diamond
+      graphics_context_set_stroke_color(ctx, gold);
+      graphics_context_set_stroke_width(ctx, 1);
+      int16_t ray = (int16_t)(12 + (s_celeb_step % 4) * 2);
+      graphics_draw_line(ctx, GPoint(cx - ray, cy), GPoint(cx - ray + 4, cy));
+      graphics_draw_line(ctx, GPoint(cx + ray - 4, cy), GPoint(cx + ray, cy));
+      graphics_draw_line(ctx, GPoint(cx - ray + 2, cy - 6), GPoint(cx - ray + 5, cy - 3));
+      graphics_draw_line(ctx, GPoint(cx + ray - 5, cy - 3), GPoint(cx + ray - 2, cy - 6));
+
+      draw_diamond(ctx, cx, cy, r, crimson);
+      draw_diamond(ctx, cx, cy, r / 2, GColorWhite);
       graphics_context_set_text_color(ctx, GColorWhite);
       graphics_draw_text(ctx, "QUEST STARTED!",
                          fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(18, box_y + 38, EMERY_W - 36, 22),
+                         GRect(16, box_y + 40, EMERY_W - 32, 22),
                          GTextOverflowModeFill, GTextAlignmentCenter, NULL);
       graphics_context_set_text_color(ctx, bg);
       graphics_draw_text(ctx, "Opening Clairvoyance...",
                          fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(18, box_y + 62, EMERY_W - 36, 18),
+                         GRect(16, box_y + 64, EMERY_W - 32, 18),
                          GTextOverflowModeFill, GTextAlignmentCenter, NULL);
     }
   }

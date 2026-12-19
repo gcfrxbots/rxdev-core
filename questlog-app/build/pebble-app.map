@@ -219,11 +219,7 @@ Discarded input sections
                 0x00000000        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
  .text.graphics_draw_bitmap_in_rect
                 0x00000000        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
- .text.graphics_draw_circle
-                0x00000000        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
  .text.graphics_draw_pixel
-                0x00000000        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
- .text.graphics_draw_rect
                 0x00000000        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
  .text.graphics_text_layout_get_max_used_size
                 0x00000000        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
@@ -1290,7 +1286,7 @@ END GROUP
  .note.gnu.build-id
                 0x00000084       0x24 linker stubs
 
-.text           0x000000a8     0x26ac
+.text           0x000000a8     0x2ad0
  *(.text)
  .text          0x000000a8       0x14 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
  *(.text.*)
@@ -1377,391 +1373,397 @@ END GROUP
                 0x0000080c       0x72 src/c/quest_detail.c.9.o
  *fill*         0x0000087e        0x2 
  .text.detail_draw
-                0x00000880      0x778 src/c/quest_detail.c.9.o
+                0x00000880      0x830 src/c/quest_detail.c.9.o
  .text.detail_click_config
-                0x00000ff8       0x40 src/c/quest_detail.c.9.o
+                0x000010b0       0x40 src/c/quest_detail.c.9.o
  .text.trigger_activate.part.0
-                0x00001038       0x70 src/c/quest_detail.c.9.o
+                0x000010f0       0x70 src/c/quest_detail.c.9.o
  .text.detail_down_cb
-                0x000010a8       0x44 src/c/quest_detail.c.9.o
+                0x00001160       0x44 src/c/quest_detail.c.9.o
  .text.detail_up_cb
-                0x000010ec       0x80 src/c/quest_detail.c.9.o
+                0x000011a4       0x80 src/c/quest_detail.c.9.o
  .text.detail_touch_handler
-                0x0000116c       0x48 src/c/quest_detail.c.9.o
+                0x00001224       0x48 src/c/quest_detail.c.9.o
  .text.detail_select_cb
-                0x000011b4       0x14 src/c/quest_detail.c.9.o
+                0x0000126c       0x14 src/c/quest_detail.c.9.o
  .text.quest_detail_show
-                0x000011c8       0xbc src/c/quest_detail.c.9.o
-                0x000011c8                quest_detail_show
+                0x00001280       0xbc src/c/quest_detail.c.9.o
+                0x00001280                quest_detail_show
  .text.quest_detail_refresh
-                0x00001284       0x14 src/c/quest_detail.c.9.o
-                0x00001284                quest_detail_refresh
+                0x0000133c       0x14 src/c/quest_detail.c.9.o
+                0x0000133c                quest_detail_refresh
  .text.quest_detail_deinit
-                0x00001298       0x3c src/c/quest_detail.c.9.o
-                0x00001298                quest_detail_deinit
+                0x00001350       0x3c src/c/quest_detail.c.9.o
+                0x00001350                quest_detail_deinit
  .text.cancel_anim_timer
-                0x000012d4       0x18 src/c/quest_list.c.9.o
+                0x0000138c       0x18 src/c/quest_list.c.9.o
  .text.win_unload
-                0x000012ec       0x34 src/c/quest_list.c.9.o
+                0x000013a4       0x34 src/c/quest_list.c.9.o
  .text.total_rows
-                0x00001320        0xe src/c/quest_list.c.9.o
+                0x000013d8        0xe src/c/quest_list.c.9.o
  .text.max_scroll_y
-                0x0000132e       0x1a src/c/quest_list.c.9.o
+                0x000013e6       0x1a src/c/quest_list.c.9.o
  .text.soft_tick_vibe
-                0x00001348       0x1c src/c/quest_list.c.9.o
+                0x00001400       0x1c src/c/quest_list.c.9.o
  .text.anim_timer_cb
-                0x00001364       0xdc src/c/quest_list.c.9.o
+                0x0000141c       0xfc src/c/quest_list.c.9.o
  .text.draw_diamond
-                0x00001440       0x72 src/c/quest_list.c.9.o
- *fill*         0x000014b2        0x2 
- .text.list_draw
-                0x000014b4      0x758 src/c/quest_list.c.9.o
+                0x00001518       0x72 src/c/quest_list.c.9.o
+ *fill*         0x0000158a        0x2 
  .text.click_config
-                0x00001c0c       0x30 src/c/quest_list.c.9.o
+                0x0000158c       0x30 src/c/quest_list.c.9.o
  .text.activate_row
-                0x00001c3c       0x3c src/c/quest_list.c.9.o
+                0x000015bc       0x3c src/c/quest_list.c.9.o
  .text.select_click_cb
-                0x00001c78       0x18 src/c/quest_list.c.9.o
+                0x000015f8       0x18 src/c/quest_list.c.9.o
  .text.list_touch_handler
-                0x00001c90      0x194 src/c/quest_list.c.9.o
+                0x00001610      0x194 src/c/quest_list.c.9.o
  .text.ensure_timer_running
-                0x00001e24       0x20 src/c/quest_list.c.9.o
+                0x000017a4       0x20 src/c/quest_list.c.9.o
  .text.win_appear
-                0x00001e44       0x2c src/c/quest_list.c.9.o
+                0x000017c4       0x2c src/c/quest_list.c.9.o
  .text.win_load
-                0x00001e70       0x40 src/c/quest_list.c.9.o
+                0x000017f0       0x4c src/c/quest_list.c.9.o
+ .text.list_draw
+                0x0000183c      0xa78 src/c/quest_list.c.9.o
  .text.ensure_selected_visible.constprop.0
-                0x00001eb0       0x64 src/c/quest_list.c.9.o
+                0x000022b4       0x64 src/c/quest_list.c.9.o
  .text.up_click_cb
-                0x00001f14       0x3c src/c/quest_list.c.9.o
+                0x00002318       0x3c src/c/quest_list.c.9.o
  .text.down_click_cb
-                0x00001f50       0x3c src/c/quest_list.c.9.o
+                0x00002354       0x3c src/c/quest_list.c.9.o
  .text.quest_list_init
-                0x00001f8c       0x9c src/c/quest_list.c.9.o
-                0x00001f8c                quest_list_init
+                0x00002390       0xa4 src/c/quest_list.c.9.o
+                0x00002390                quest_list_init
  .text.quest_list_deinit
-                0x00002028       0x30 src/c/quest_list.c.9.o
-                0x00002028                quest_list_deinit
+                0x00002434       0x30 src/c/quest_list.c.9.o
+                0x00002434                quest_list_deinit
  .text.quest_list_mark_dirty
-                0x00002058       0x1c src/c/quest_list.c.9.o
-                0x00002058                quest_list_mark_dirty
+                0x00002464       0x1c src/c/quest_list.c.9.o
+                0x00002464                quest_list_mark_dirty
  .text.copy_str
-                0x00002074       0x1c src/c/quest_store.c.9.o
+                0x00002480       0x1c src/c/quest_store.c.9.o
  .text.unpack_records
-                0x00002090      0x130 src/c/quest_store.c.9.o
+                0x0000249c      0x130 src/c/quest_store.c.9.o
  .text.quest_store_init
-                0x000021c0       0x34 src/c/quest_store.c.9.o
-                0x000021c0                quest_store_init
+                0x000025cc       0x34 src/c/quest_store.c.9.o
+                0x000025cc                quest_store_init
  .text.quest_store_get
-                0x000021f4        0xc src/c/quest_store.c.9.o
-                0x000021f4                quest_store_get
+                0x00002600        0xc src/c/quest_store.c.9.o
+                0x00002600                quest_store_get
  .text.quest_store_unpack_batch
-                0x00002200       0x18 src/c/quest_store.c.9.o
-                0x00002200                quest_store_unpack_batch
+                0x0000260c       0x18 src/c/quest_store.c.9.o
+                0x0000260c                quest_store_unpack_batch
  .text.quest_store_append_batch
-                0x00002218       0x18 src/c/quest_store.c.9.o
-                0x00002218                quest_store_append_batch
+                0x00002624       0x18 src/c/quest_store.c.9.o
+                0x00002624                quest_store_append_batch
  .text.quest_store_set_status
-                0x00002230       0x28 src/c/quest_store.c.9.o
-                0x00002230                quest_store_set_status
+                0x0000263c       0x28 src/c/quest_store.c.9.o
+                0x0000263c                quest_store_set_status
  .text.quest_store_set_active_local
-                0x00002258       0x50 src/c/quest_store.c.9.o
-                0x00002258                quest_store_set_active_local
+                0x00002664       0x50 src/c/quest_store.c.9.o
+                0x00002664                quest_store_set_active_local
  .text.quest_store_set_detail
-                0x000022a8       0x60 src/c/quest_store.c.9.o
-                0x000022a8                quest_store_set_detail
+                0x000026b4       0x60 src/c/quest_store.c.9.o
+                0x000026b4                quest_store_set_detail
  .text.app_event_loop
-                0x00002308        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002308                app_event_loop
+                0x00002714        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002714                app_event_loop
  .text.app_message_open
-                0x00002314        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002314                app_message_open
+                0x00002720        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002720                app_message_open
  .text.app_timer_cancel
-                0x00002320        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002320                app_timer_cancel
+                0x0000272c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000272c                app_timer_cancel
  .text.app_timer_register
-                0x0000232c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000232c                app_timer_register
+                0x00002738        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002738                app_timer_register
  .text.dict_find
-                0x00002338        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002338                dict_find
+                0x00002744        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002744                dict_find
  .text.dict_write_uint8
-                0x00002344        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002344                dict_write_uint8
+                0x00002750        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002750                dict_write_uint8
  .text.fonts_get_system_font
-                0x00002350        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002350                fonts_get_system_font
+                0x0000275c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000275c                fonts_get_system_font
  .text.gpath_create
-                0x0000235c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000235c                gpath_create
+                0x00002768        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002768                gpath_create
  .text.gpath_destroy
-                0x00002368        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002368                gpath_destroy
+                0x00002774        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002774                gpath_destroy
  .text.gpath_move_to
-                0x00002374        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002374                gpath_move_to
+                0x00002780        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002780                gpath_move_to
+ .text.graphics_draw_circle
+                0x0000278c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000278c                graphics_draw_circle
  .text.graphics_draw_line
-                0x00002380        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002380                graphics_draw_line
+                0x00002798        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002798                graphics_draw_line
+ .text.graphics_draw_rect
+                0x000027a4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027a4                graphics_draw_rect
  .text.graphics_draw_round_rect
-                0x0000238c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000238c                graphics_draw_round_rect
+                0x000027b0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027b0                graphics_draw_round_rect
  .text.graphics_fill_circle
-                0x00002398        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002398                graphics_fill_circle
+                0x000027bc        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027bc                graphics_fill_circle
  .text.graphics_fill_rect
-                0x000023a4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023a4                graphics_fill_rect
+                0x000027c8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027c8                graphics_fill_rect
  .text.layer_add_child
-                0x000023b0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023b0                layer_add_child
+                0x000027d4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027d4                layer_add_child
  .text.layer_create
-                0x000023bc        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023bc                layer_create
+                0x000027e0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027e0                layer_create
  .text.layer_destroy
-                0x000023c8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023c8                layer_destroy
+                0x000027ec        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027ec                layer_destroy
  .text.layer_get_bounds
-                0x000023d4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023d4                layer_get_bounds
+                0x000027f8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000027f8                layer_get_bounds
  .text.layer_mark_dirty
-                0x000023e0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023e0                layer_mark_dirty
+                0x00002804        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002804                layer_mark_dirty
  .text.layer_set_update_proc
-                0x000023ec        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023ec                layer_set_update_proc
- .text.memcpy   0x000023f8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000023f8                memcpy
- .text.memset   0x00002404        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002404                memset
+                0x00002810        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002810                layer_set_update_proc
+ .text.memcpy   0x0000281c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000281c                memcpy
+ .text.memset   0x00002828        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002828                memset
  .text.snprintf
-                0x00002410        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002410                snprintf
- .text.strlen   0x0000241c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000241c                strlen
- .text.strncpy  0x00002428        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002428                strncpy
+                0x00002834        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002834                snprintf
+ .text.strlen   0x00002840        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002840                strlen
+ .text.strncpy  0x0000284c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000284c                strncpy
  .text.vibes_double_pulse
-                0x00002434        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002434                vibes_double_pulse
+                0x00002858        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002858                vibes_double_pulse
  .text.vibes_enqueue_custom_pattern
-                0x00002440        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002440                vibes_enqueue_custom_pattern
+                0x00002864        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002864                vibes_enqueue_custom_pattern
  .text.vibes_short_pulse
-                0x0000244c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000244c                vibes_short_pulse
+                0x00002870        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002870                vibes_short_pulse
  .text.window_create
-                0x00002458        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002458                window_create
+                0x0000287c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000287c                window_create
  .text.window_destroy
-                0x00002464        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002464                window_destroy
+                0x00002888        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002888                window_destroy
  .text.window_get_root_layer
-                0x00002470        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002470                window_get_root_layer
+                0x00002894        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002894                window_get_root_layer
  .text.window_set_click_config_provider
-                0x0000247c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000247c                window_set_click_config_provider
+                0x000028a0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028a0                window_set_click_config_provider
  .text.window_set_window_handlers
-                0x00002488        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002488                window_set_window_handlers
+                0x000028ac        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028ac                window_set_window_handlers
  .text.window_stack_get_top_window
-                0x00002494        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002494                window_stack_get_top_window
+                0x000028b8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028b8                window_stack_get_top_window
  .text.window_stack_push
-                0x000024a0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024a0                window_stack_push
+                0x000028c4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028c4                window_stack_push
  .text.window_stack_remove
-                0x000024ac        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024ac                window_stack_remove
+                0x000028d0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028d0                window_stack_remove
  .text.app_message_outbox_begin
-                0x000024b8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024b8                app_message_outbox_begin
+                0x000028dc        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028dc                app_message_outbox_begin
  .text.app_message_outbox_send
-                0x000024c4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024c4                app_message_outbox_send
+                0x000028e8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028e8                app_message_outbox_send
  .text.app_message_register_inbox_dropped
-                0x000024d0        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024d0                app_message_register_inbox_dropped
+                0x000028f4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x000028f4                app_message_register_inbox_dropped
  .text.app_message_register_inbox_received
-                0x000024dc        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024dc                app_message_register_inbox_received
+                0x00002900        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002900                app_message_register_inbox_received
  .text.app_message_register_outbox_failed
-                0x000024e8        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024e8                app_message_register_outbox_failed
+                0x0000290c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000290c                app_message_register_outbox_failed
  .text.app_message_register_outbox_sent
-                0x000024f4        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x000024f4                app_message_register_outbox_sent
+                0x00002918        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002918                app_message_register_outbox_sent
  .text.window_single_click_subscribe
-                0x00002500        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002500                window_single_click_subscribe
+                0x00002924        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002924                window_single_click_subscribe
  .text.graphics_draw_text
-                0x0000250c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000250c                graphics_draw_text
+                0x00002930        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002930                graphics_draw_text
  .text.gpath_draw_filled
-                0x00002518        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002518                gpath_draw_filled
+                0x0000293c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000293c                gpath_draw_filled
  .text.graphics_context_set_fill_color
-                0x00002524        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002524                graphics_context_set_fill_color
+                0x00002948        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002948                graphics_context_set_fill_color
  .text.graphics_context_set_stroke_color
-                0x00002530        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002530                graphics_context_set_stroke_color
+                0x00002954        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002954                graphics_context_set_stroke_color
  .text.graphics_context_set_text_color
-                0x0000253c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000253c                graphics_context_set_text_color
+                0x00002960        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002960                graphics_context_set_text_color
  .text.window_set_background_color
-                0x00002548        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002548                window_set_background_color
+                0x0000296c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x0000296c                window_set_background_color
  .text.graphics_context_set_stroke_width
-                0x00002554        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002554                graphics_context_set_stroke_width
+                0x00002978        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002978                graphics_context_set_stroke_width
  .text.touch_service_subscribe
-                0x00002560        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x00002560                touch_service_subscribe
+                0x00002984        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002984                touch_service_subscribe
  .text.touch_service_unsubscribe
-                0x0000256c        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
-                0x0000256c                touch_service_unsubscribe
+                0x00002990        0xc /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+                0x00002990                touch_service_unsubscribe
  .text.pbl_process_entry
-                0x00002578       0x70 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(entry.o)
-                0x00002578                pbl_process_entry
+                0x0000299c       0x70 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(entry.o)
+                0x0000299c                pbl_process_entry
  *(.rodata)
- .rodata        0x000025e8        0x5 src/c/quest_detail.c.9.o
- .rodata        0x000025ed        0x5 src/c/quest_list.c.9.o
+ .rodata        0x00002a0c        0x5 src/c/quest_detail.c.9.o
+ .rodata        0x00002a11        0x6 src/c/quest_list.c.9.o
  *(.rodata*)
  .rodata.inbox_received_cb.str1.1
-                0x000025f2      0x15d src/c/comm.c.9.o
+                0x00002a17      0x15d src/c/comm.c.9.o
                                   0x1 (size before relaxing)
  .rodata.on_list_refresh.str1.1
-                0x0000274f       0x12 src/c/main.c.9.o
+                0x00002b74       0x12 src/c/main.c.9.o
  .rodata.detail_draw.str1.1
-                0x0000274f      0x102 src/c/quest_detail.c.9.o
+                0x00002b74      0x102 src/c/quest_detail.c.9.o
  .rodata.detail_up_cb.str1.1
-                0x0000274f       0x15 src/c/quest_detail.c.9.o
+                0x00002b74       0x15 src/c/quest_detail.c.9.o
  .rodata.list_draw.str1.1
-                0x0000274f       0x6f src/c/quest_list.c.9.o
- *fill*         0x0000274f        0x1 
+                0x00002b74       0x6f src/c/quest_list.c.9.o
  .rodata.segs.0
-                0x00002750        0x4 src/c/quest_list.c.9.o
+                0x00002b74        0x4 src/c/quest_list.c.9.o
  .rodata.quest_store_init.str1.1
-                0x00002754       0x12 src/c/quest_store.c.9.o
+                0x00002b78       0x12 src/c/quest_store.c.9.o
 
-.glue_7         0x00002754        0x0
- .glue_7        0x00002754        0x0 linker stubs
+.glue_7         0x00002b78        0x0
+ .glue_7        0x00002b78        0x0 linker stubs
 
-.glue_7t        0x00002754        0x0
- .glue_7t       0x00002754        0x0 linker stubs
+.glue_7t        0x00002b78        0x0
+ .glue_7t       0x00002b78        0x0 linker stubs
 
-.vfp11_veneer   0x00002754        0x0
- .vfp11_veneer  0x00002754        0x0 linker stubs
+.vfp11_veneer   0x00002b78        0x0
+ .vfp11_veneer  0x00002b78        0x0 linker stubs
 
-.v4_bx          0x00002754        0x0
- .v4_bx         0x00002754        0x0 linker stubs
+.v4_bx          0x00002b78        0x0
+ .v4_bx         0x00002b78        0x0 linker stubs
 
-.iplt           0x00002754        0x0
- .iplt          0x00002754        0x0 src/c/comm.c.9.o
+.iplt           0x00002b78        0x0
+ .iplt          0x00002b78        0x0 src/c/comm.c.9.o
 
-.rel.dyn        0x00002754        0x0
- .rel.iplt      0x00002754        0x0 src/c/comm.c.9.o
+.rel.dyn        0x00002b78        0x0
+ .rel.iplt      0x00002b78        0x0 src/c/comm.c.9.o
 
-.data           0x00002754        0x0
+.data           0x00002b78        0x0
  *(.data)
- .data          0x00002754        0x0 src/c/comm.c.9.o
- .data          0x00002754        0x0 src/c/main.c.9.o
- .data          0x00002754        0x0 src/c/quest_detail.c.9.o
- .data          0x00002754        0x0 src/c/quest_list.c.9.o
- .data          0x00002754        0x0 src/c/quest_store.c.9.o
- .data          0x00002754        0x0 emery/appinfo.auto.c.9.o
- .data          0x00002754        0x0 emery/src/resource_ids.auto.c.9.o
- .data          0x00002754        0x0 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
- .data          0x00002754        0x0 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(entry.o)
+ .data          0x00002b78        0x0 src/c/comm.c.9.o
+ .data          0x00002b78        0x0 src/c/main.c.9.o
+ .data          0x00002b78        0x0 src/c/quest_detail.c.9.o
+ .data          0x00002b78        0x0 src/c/quest_list.c.9.o
+ .data          0x00002b78        0x0 src/c/quest_store.c.9.o
+ .data          0x00002b78        0x0 emery/appinfo.auto.c.9.o
+ .data          0x00002b78        0x0 emery/src/resource_ids.auto.c.9.o
+ .data          0x00002b78        0x0 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(pebble.o)
+ .data          0x00002b78        0x0 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(entry.o)
  *(.data.*)
-                0x00002754                        . = ALIGN (0x4)
-                0x00002754                        PROVIDE (__preinit_array_start = .)
+                0x00002b78                        . = ALIGN (0x4)
+                0x00002b78                        PROVIDE (__preinit_array_start = .)
  *(.preinit_array)
-                0x00002754                        PROVIDE (__preinit_array_end = .)
-                0x00002754                        PROVIDE (__init_array_start = .)
+                0x00002b78                        PROVIDE (__preinit_array_end = .)
+                0x00002b78                        PROVIDE (__init_array_start = .)
  *(SORT_BY_INIT_PRIORITY(.init_array.*))
  *(.init_array)
-                0x00002754                        PROVIDE (__init_array_end = .)
-                0x00002754                        PROVIDE (__fini_array_start = .)
+                0x00002b78                        PROVIDE (__init_array_end = .)
+                0x00002b78                        PROVIDE (__fini_array_start = .)
  *(SORT_BY_INIT_PRIORITY(.fini_array.*))
  *(.fini_array)
-                0x00002754                        PROVIDE (__fini_array_end = .)
+                0x00002b78                        PROVIDE (__fini_array_end = .)
 
-.igot.plt       0x00002754        0x0
- .igot.plt      0x00002754        0x0 src/c/comm.c.9.o
+.igot.plt       0x00002b78        0x0
+ .igot.plt      0x00002b78        0x0 src/c/comm.c.9.o
 
-.bss            0x00002754      0xe1c
+.bss            0x00002b78      0xe1c
  *(.bss)
  *(.bss.*)
  .bss.s_retry_timer
-                0x00002754        0x4 src/c/comm.c.9.o
+                0x00002b78        0x4 src/c/comm.c.9.o
  .bss.s_in_flight
-                0x00002758        0x1 src/c/comm.c.9.o
+                0x00002b7c        0x1 src/c/comm.c.9.o
  .bss.s_q_count
-                0x00002759        0x1 src/c/comm.c.9.o
- .bss.s_queue   0x0000275a        0xc src/c/comm.c.9.o
- *fill*         0x00002766        0x2 
+                0x00002b7d        0x1 src/c/comm.c.9.o
+ .bss.s_queue   0x00002b7e        0xc src/c/comm.c.9.o
+ *fill*         0x00002b8a        0x2 
  .bss.s_activated_cb
-                0x00002768        0x4 src/c/comm.c.9.o
+                0x00002b8c        0x4 src/c/comm.c.9.o
  .bss.s_detail_cb
-                0x0000276c        0x4 src/c/comm.c.9.o
+                0x00002b90        0x4 src/c/comm.c.9.o
  .bss.s_data_cb
-                0x00002770        0x4 src/c/comm.c.9.o
+                0x00002b94        0x4 src/c/comm.c.9.o
  .bss.s_toast_ticks
-                0x00002774        0x1 src/c/quest_detail.c.9.o
- .bss.s_toast   0x00002775       0x20 src/c/quest_detail.c.9.o
+                0x00002b98        0x1 src/c/quest_detail.c.9.o
+ .bss.s_toast   0x00002b99       0x20 src/c/quest_detail.c.9.o
  .bss.s_celeb_step
-                0x00002795        0x1 src/c/quest_detail.c.9.o
+                0x00002bb9        0x1 src/c/quest_detail.c.9.o
  .bss.s_celebrating
-                0x00002796        0x1 src/c/quest_detail.c.9.o
- *fill*         0x00002797        0x1 
+                0x00002bba        0x1 src/c/quest_detail.c.9.o
+ *fill*         0x00002bbb        0x1 
  .bss.s_complete_cb
-                0x00002798        0x4 src/c/quest_detail.c.9.o
+                0x00002bbc        0x4 src/c/quest_detail.c.9.o
  .bss.s_assign_loc_cb
-                0x0000279c        0x4 src/c/quest_detail.c.9.o
+                0x00002bc0        0x4 src/c/quest_detail.c.9.o
  .bss.s_activate_cb
-                0x000027a0        0x4 src/c/quest_detail.c.9.o
+                0x00002bc4        0x4 src/c/quest_detail.c.9.o
  .bss.s_quest_idx
-                0x000027a4        0x1 src/c/quest_detail.c.9.o
- *fill*         0x000027a5        0x3 
+                0x00002bc8        0x1 src/c/quest_detail.c.9.o
+ *fill*         0x00002bc9        0x3 
  .bss.s_anim_timer
-                0x000027a8        0x4 src/c/quest_detail.c.9.o
- .bss.s_layer   0x000027ac        0x4 src/c/quest_detail.c.9.o
- .bss.s_win     0x000027b0        0x4 src/c/quest_detail.c.9.o
+                0x00002bcc        0x4 src/c/quest_detail.c.9.o
+ .bss.s_layer   0x00002bd0        0x4 src/c/quest_detail.c.9.o
+ .bss.s_win     0x00002bd4        0x4 src/c/quest_detail.c.9.o
  .bss.s_touch_start_scroll
-                0x000027b4        0x2 src/c/quest_list.c.9.o
+                0x00002bd8        0x2 src/c/quest_list.c.9.o
  .bss.s_touch_start_y
-                0x000027b6        0x2 src/c/quest_list.c.9.o
+                0x00002bda        0x2 src/c/quest_list.c.9.o
  .bss.s_touch_start_x
-                0x000027b8        0x2 src/c/quest_list.c.9.o
+                0x00002bdc        0x2 src/c/quest_list.c.9.o
  .bss.s_touch_dragging
-                0x000027ba        0x1 src/c/quest_list.c.9.o
+                0x00002bde        0x1 src/c/quest_list.c.9.o
  .bss.s_touch_active
-                0x000027bb        0x1 src/c/quest_list.c.9.o
+                0x00002bdf        0x1 src/c/quest_list.c.9.o
+ .bss.s_intro_step
+                0x00002be0        0x1 src/c/quest_list.c.9.o
  .bss.s_pulse_tick
-                0x000027bc        0x1 src/c/quest_list.c.9.o
- *fill*         0x000027bd        0x1 
+                0x00002be1        0x1 src/c/quest_list.c.9.o
  .bss.s_target_scroll_y
-                0x000027be        0x2 src/c/quest_list.c.9.o
+                0x00002be2        0x2 src/c/quest_list.c.9.o
  .bss.s_scroll_y
-                0x000027c0        0x2 src/c/quest_list.c.9.o
- *fill*         0x000027c2        0x2 
+                0x00002be4        0x2 src/c/quest_list.c.9.o
+ *fill*         0x00002be6        0x2 
  .bss.s_selected_idx
-                0x000027c4        0x4 src/c/quest_list.c.9.o
+                0x00002be8        0x4 src/c/quest_list.c.9.o
  .bss.s_refresh_cb
-                0x000027c8        0x4 src/c/quest_list.c.9.o
+                0x00002bec        0x4 src/c/quest_list.c.9.o
  .bss.s_select_cb
-                0x000027cc        0x4 src/c/quest_list.c.9.o
+                0x00002bf0        0x4 src/c/quest_list.c.9.o
  .bss.s_anim_timer
-                0x000027d0        0x4 src/c/quest_list.c.9.o
- .bss.s_layer   0x000027d4        0x4 src/c/quest_list.c.9.o
- .bss.s_win     0x000027d8        0x4 src/c/quest_list.c.9.o
- .bss.s_state   0x000027dc      0xd8d src/c/quest_store.c.9.o
- *fill*         0x00003569        0x3 
+                0x00002bf4        0x4 src/c/quest_list.c.9.o
+ .bss.s_layer   0x00002bf8        0x4 src/c/quest_list.c.9.o
+ .bss.s_win     0x00002bfc        0x4 src/c/quest_list.c.9.o
+ .bss.s_state   0x00002c00      0xd8d src/c/quest_store.c.9.o
+ *fill*         0x0000398d        0x3 
  .bss.s_atexit_run
-                0x0000356c        0x4 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(entry.o)
+                0x00003990        0x4 /root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery/lib/libpebble.a(entry.o)
 
 DISCARD
  libc.a(*)
@@ -1774,36 +1776,36 @@ LOAD /root/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/../lib/
 LOAD /root/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/../lib/gcc/arm-none-eabi/14.2.1/../../../../arm-none-eabi/lib/thumb/v7-m/nofp/libm.a
 LOAD /root/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/../lib/gcc/arm-none-eabi/14.2.1/thumb/v7-m/nofp/libgcc.a
 
-.debug_info     0x00000000     0x5d5d
+.debug_info     0x00000000     0x62e8
  .debug_info    0x00000000     0x1010 src/c/comm.c.9.o
  .debug_info    0x00001010      0x49c src/c/main.c.9.o
- .debug_info    0x000014ac     0x1c37 src/c/quest_detail.c.9.o
- .debug_info    0x000030e3     0x1f5d src/c/quest_list.c.9.o
- .debug_info    0x00005040      0x92f src/c/quest_store.c.9.o
- .debug_info    0x0000596f      0x35f emery/appinfo.auto.c.9.o
- .debug_info    0x00005cce       0x8f emery/src/resource_ids.auto.c.9.o
+ .debug_info    0x000014ac     0x1d11 src/c/quest_detail.c.9.o
+ .debug_info    0x000031bd     0x240e src/c/quest_list.c.9.o
+ .debug_info    0x000055cb      0x92f src/c/quest_store.c.9.o
+ .debug_info    0x00005efa      0x35f emery/appinfo.auto.c.9.o
+ .debug_info    0x00006259       0x8f emery/src/resource_ids.auto.c.9.o
 
-.debug_abbrev   0x00000000     0x130e
+.debug_abbrev   0x00000000     0x1318
  .debug_abbrev  0x00000000      0x3df src/c/comm.c.9.o
  .debug_abbrev  0x000003df      0x179 src/c/main.c.9.o
- .debug_abbrev  0x00000558      0x4fd src/c/quest_detail.c.9.o
- .debug_abbrev  0x00000a55      0x520 src/c/quest_list.c.9.o
- .debug_abbrev  0x00000f75      0x277 src/c/quest_store.c.9.o
- .debug_abbrev  0x000011ec       0xda emery/appinfo.auto.c.9.o
- .debug_abbrev  0x000012c6       0x48 emery/src/resource_ids.auto.c.9.o
+ .debug_abbrev  0x00000558      0x4d5 src/c/quest_detail.c.9.o
+ .debug_abbrev  0x00000a2d      0x552 src/c/quest_list.c.9.o
+ .debug_abbrev  0x00000f7f      0x277 src/c/quest_store.c.9.o
+ .debug_abbrev  0x000011f6       0xda emery/appinfo.auto.c.9.o
+ .debug_abbrev  0x000012d0       0x48 emery/src/resource_ids.auto.c.9.o
 
 .debug_loclists
-                0x00000000     0x1ba7
+                0x00000000     0x1ecd
  .debug_loclists
                 0x00000000      0x57f src/c/comm.c.9.o
  .debug_loclists
                 0x0000057f       0xab src/c/main.c.9.o
  .debug_loclists
-                0x0000062a      0x7d6 src/c/quest_detail.c.9.o
+                0x0000062a      0x81e src/c/quest_detail.c.9.o
  .debug_loclists
-                0x00000e00      0x8ce src/c/quest_list.c.9.o
+                0x00000e48      0xbac src/c/quest_list.c.9.o
  .debug_loclists
-                0x000016ce      0x4d9 src/c/quest_store.c.9.o
+                0x000019f4      0x4d9 src/c/quest_store.c.9.o
 
 .debug_aranges  0x00000000      0x300
  .debug_aranges
@@ -1822,7 +1824,7 @@ LOAD /root/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/../lib/
                 0x000002e8       0x18 emery/src/resource_ids.auto.c.9.o
 
 .debug_rnglists
-                0x00000000      0x3a8
+                0x00000000      0x3ce
  .debug_rnglists
                 0x00000000       0xda src/c/comm.c.9.o
  .debug_rnglists
@@ -1830,28 +1832,28 @@ LOAD /root/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/../lib/
  .debug_rnglists
                 0x00000129       0xd5 src/c/quest_detail.c.9.o
  .debug_rnglists
-                0x000001fe      0x12a src/c/quest_list.c.9.o
+                0x000001fe      0x150 src/c/quest_list.c.9.o
  .debug_rnglists
-                0x00000328       0x80 src/c/quest_store.c.9.o
+                0x0000034e       0x80 src/c/quest_store.c.9.o
 
-.debug_line     0x00000000     0x2f1c
+.debug_line     0x00000000     0x3244
  .debug_line    0x00000000      0x8be src/c/comm.c.9.o
  .debug_line    0x000008be      0x2bd src/c/main.c.9.o
- .debug_line    0x00000b7b      0xcbc src/c/quest_detail.c.9.o
- .debug_line    0x00001837      0xf22 src/c/quest_list.c.9.o
- .debug_line    0x00002759      0x53c src/c/quest_store.c.9.o
- .debug_line    0x00002c95      0x170 emery/appinfo.auto.c.9.o
- .debug_line    0x00002e05      0x117 emery/src/resource_ids.auto.c.9.o
+ .debug_line    0x00000b7b      0xd24 src/c/quest_detail.c.9.o
+ .debug_line    0x0000189f     0x11e2 src/c/quest_list.c.9.o
+ .debug_line    0x00002a81      0x53c src/c/quest_store.c.9.o
+ .debug_line    0x00002fbd      0x170 emery/appinfo.auto.c.9.o
+ .debug_line    0x0000312d      0x117 emery/src/resource_ids.auto.c.9.o
 
-.debug_str      0x00000000     0x1901
- .debug_str     0x00000000     0x1901 src/c/comm.c.9.o
+.debug_str      0x00000000     0x1971
+ .debug_str     0x00000000     0x1971 src/c/comm.c.9.o
                                 0x8ab (size before relaxing)
- .debug_str     0x00001901      0x404 src/c/main.c.9.o
- .debug_str     0x00001901      0xb50 src/c/quest_detail.c.9.o
- .debug_str     0x00001901      0xc31 src/c/quest_list.c.9.o
- .debug_str     0x00001901      0x33d src/c/quest_store.c.9.o
- .debug_str     0x00001901      0x4c9 emery/appinfo.auto.c.9.o
- .debug_str     0x00001901      0x170 emery/src/resource_ids.auto.c.9.o
+ .debug_str     0x00001971      0x404 src/c/main.c.9.o
+ .debug_str     0x00001971      0xb63 src/c/quest_detail.c.9.o
+ .debug_str     0x00001971      0xcac src/c/quest_list.c.9.o
+ .debug_str     0x00001971      0x33d src/c/quest_store.c.9.o
+ .debug_str     0x00001971      0x4c9 emery/appinfo.auto.c.9.o
+ .debug_str     0x00001971      0x170 emery/src/resource_ids.auto.c.9.o
 
 .comment        0x00000000       0x7e
  .comment       0x00000000       0x7e src/c/comm.c.9.o

@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-19T21:18:13Z",
+    "updatedAtUtc":  "2026-12-19T21:33:33Z",
     "core":  {
-                 "versionCode":  19,
-                 "versionName":  "1.12.0",
+                 "versionCode":  20,
+                 "versionName":  "1.12.1",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "afd3ee4690b73830b0dd519c79ca85cc3aba8e69854740e256846bf18cbb3d42",
-                 "sizeBytes":  13561430,
-                 "notes":  "v1.12.0: Add Quest Log module (Calendar, Todoist, TickTick, Google Tasks, learned locations, interactive OSM map picker, Clairvoyance launch)"
+                 "sha256":  "266b24aa7e3af26783dd77142923c5180defe601db87d77b0173f36ed060773c",
+                 "sizeBytes":  13561426,
+                 "notes":  "v1.12.1: Fix Quest Log OSM map picker rendering/scrolling + add Todoist/TickTick/Google Tasks token help popups"
              },
     "watchapps":  [
                       {
@@ -62,15 +62,15 @@
                           "id":  "questlog",
                           "name":  "Quest Log",
                           "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.0.0",
+                          "version":  "1.1.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "questlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "bf4f8c8063b5888fd3052e10f98b3a8c7aa41b16e65e5ac4bc0270f49d877eb8",
-                          "sizeBytes":  16365,
-                          "notes":  "v1.0.0: Initial Quest Log Skyrim timeline watchapp for Pebble Time 2"
+                          "sha256":  "9d9686a9d86fc2e06d67bf6418b068137851e3f61c810585dc1ff7d047e447c8",
+                          "sizeBytes":  17425,
+                          "notes":  "v1.1.0: Pebble Time 2 Timeline-style GUI, custom gutter badges, and staggered animations"
                       }
                   ]
 }
