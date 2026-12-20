@@ -236,6 +236,14 @@ class QuestLogModule(
         }
     }
 
+    private suspend fun suggestQuestsFromWatch(): Int {
+        suggestQuestsInternal(allowGps = true)
+        val recs = _uiState.value.recommendedQuests.take(3)
+        if (recs.isEmpty()) return 0
+        recs.forEach { acceptRecommendedQuest(it) }
+        return recs.size
+    }
+
     private suspend fun suggestQuestsInternal(allowGps: Boolean) {
         val geminiKey = credentialStore.getQuestSourceToken(TOKEN_GEMINI)
         if (geminiKey.isNullOrBlank()) {
@@ -247,12 +255,12 @@ class QuestLogModule(
             ?.takeIf { it.isNotBlank() }
             ?: credentialStore.getQuestSourceToken(TOKEN_GTASKS)
 
-        val sms = if (settings.smsContextEnabled) {
+        val sms = if (settings.smsContextEnabled || DeviceContextReader.hasSmsPermission(appContext)) {
             DeviceContextReader.fetchRecentSmsSnippets(appContext, daysBack = 7, maxMessages = 25)
         } else {
             emptyList()
         }
-        val contacts = if (settings.contactsContextEnabled) {
+        val contacts = if (settings.contactsContextEnabled || DeviceContextReader.hasContactsPermission(appContext)) {
             DeviceContextReader.fetchContactAddresses(appContext, maxEntries = 20)
         } else {
             emptyList()
@@ -265,6 +273,16 @@ class QuestLogModule(
         val calTitles = lastStreamedQuests
             .filter { it.source == QuestLogProtocol.QuestSource.CALENDAR }
             .map { "${it.title} (${it.dueLabel})" }
+
+        if (sms.isEmpty() && gmail.isEmpty() && calTitles.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    recommendedQuests = emptyList(),
+                    lastError = "No recent SMS, Gmail, or Calendar events found to scan",
+                )
+            }
+            return
+        }
 
         val nearLoc = if (allowGps) getBestLastKnownLocation() else null
         val nearLat = nearLoc?.latitude ?: settings.homeLocation?.lat
@@ -320,6 +338,32 @@ class QuestLogModule(
                 dueLabel = rec.dueLabel,
                 location = resolvedLoc,
             )
+        }.toMutableList()
+
+        // Local fallback if Gemini returned 0 items despite obvious action SMS ("buy/grab/pick up ...")
+        if (items.isEmpty() && sms.isNotEmpty()) {
+            val actionRegex = Regex("\\b(?:can you|please|could you|don't forget to|remember to)?\\s*(buy|grab|pick up|get)\\s+(?:some\\s+)?([a-z0-9\\s]{3,28})", RegexOption.IGNORE_CASE)
+            for (line in sms.take(10)) {
+                val m = actionRegex.find(line) ?: continue
+                val verb = m.groupValues[1].trim().replaceFirstChar { it.uppercase() }
+                val item = m.groupValues[2].trim().replace(Regex("\\s+(for|tonight|today|tomorrow|please).*$", RegexOption.IGNORE_CASE), "").trim()
+                if (item.length < 3) continue
+                val title = "$verb $item"
+                val key = title.lowercase()
+                if (key in settings.dismissedRecommendationKeys) continue
+                val groceryQuery = if (title.contains(Regex("cheese|milk|bread|eggs|grocer", RegexOption.IGNORE_CASE))) "grocery store" else item
+                val loc = resolveHintCoordinates(groceryQuery, nearLat, nearLon, allowGps = allowGps)
+                items.add(
+                    RecommendedQuestItem(
+                        key = key,
+                        title = title,
+                        reason = "From text: ${line.take(60)}",
+                        dueLabel = "Today",
+                        location = loc,
+                    ),
+                )
+                if (items.size >= 3) break
+            }
         }
         _uiState.update { it.copy(recommendedQuests = items) }
     }
@@ -566,6 +610,16 @@ class QuestLogModule(
                 val q = lastStreamedQuests.getOrNull(idx) ?: return
                 scope.launch(Dispatchers.IO) {
                     findLocationForQuestWithAiInternal(q, sendDetailBack = true, detailIndex = idx)
+                }
+            }
+            QuestLogProtocol.MSG_W2P_SUGGEST_QUESTS -> {
+                scope.launch(Dispatchers.IO) {
+                    val added = suggestQuestsFromWatch()
+                    if (added > 0) {
+                        refreshQuests(pushToWatch = true, allowGps = true, allowAi = false)
+                    } else {
+                        sendStatus(QuestLogProtocol.STATUS_READY, "No new quests found")
+                    }
                 }
             }
         }

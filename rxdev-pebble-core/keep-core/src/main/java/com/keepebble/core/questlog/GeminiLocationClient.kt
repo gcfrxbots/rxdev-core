@@ -206,9 +206,8 @@ class GeminiLocationClient(
             contactAddresses = contactAddresses,
         )
 
-        val rawRes = callGeminiRaw(key, prompt)
-        if (rawRes.isFailure) return@withContext Result.failure(rawRes.exceptionOrNull()!!)
-        Result.success(parseInferredLocations(rawRes.getOrDefault("[]")))
+        val rawRes = callGeminiWithParser(key, prompt) { parseInferredLocations(it) }
+        rawRes
     }
 
     suspend fun recommendQuests(
@@ -256,30 +255,36 @@ class GeminiLocationClient(
             ]
         """.trimIndent()
 
-        val rawRes = callGeminiRaw(key, prompt)
-        if (rawRes.isFailure) return@withContext Result.failure(rawRes.exceptionOrNull()!!)
-        Result.success(parseRecommendedQuests(rawRes.getOrDefault("[]")))
+        callGeminiWithParser(key, prompt) { parseRecommendedQuests(it) }
     }
 
     private fun JSONArrayString(items: List<String>): String =
         buildJsonArray { items.forEach { add(it) } }.toString()
 
-    private fun callGeminiRaw(key: String, prompt: String): Result<String> {
+    private fun <T> callGeminiWithParser(
+        key: String,
+        prompt: String,
+        parser: (String) -> List<T>,
+    ): Result<List<T>> {
         val interactionsRes = callInteractionsEndpoint(
             url = interactionsUrl,
             apiKey = key,
             model = "gemini-3.5-flash-lite",
             prompt = prompt,
         )
-        if (interactionsRes.isSuccess && !interactionsRes.getOrNull().isNullOrBlank()) {
-            return interactionsRes
+        if (interactionsRes.isSuccess) {
+            val parsed = parser(interactionsRes.getOrDefault("[]"))
+            if (parsed.isNotEmpty()) return Result.success(parsed)
         }
 
         val primary = callGeminiEndpoint(
             url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
             prompt = prompt,
         )
-        return if (primary.isSuccess) primary else interactionsRes
+        if (primary.isSuccess) {
+            return Result.success(parser(primary.getOrDefault("[]")))
+        }
+        return if (interactionsRes.isSuccess) Result.success(emptyList()) else Result.failure(primary.exceptionOrNull()!!)
     }
 
     private fun callInteractionsEndpoint(

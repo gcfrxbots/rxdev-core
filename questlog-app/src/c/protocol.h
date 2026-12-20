@@ -25,6 +25,7 @@
 #define MSG_W2P_ASSIGN_LOCATION  6
 #define MSG_W2P_COMPLETE_QUEST   7
 #define MSG_W2P_AI_FIND_LOCATION 8
+#define MSG_W2P_SUGGEST_QUESTS   9
 
 // Phone -> Watch opcodes
 #define MSG_P2W_QUEST_BATCH   10

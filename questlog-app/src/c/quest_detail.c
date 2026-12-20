@@ -104,26 +104,31 @@ static void draw_skyrim_divider(GContext *ctx, int16_t x0, int16_t x1, int16_t y
   draw_diamond(ctx, mid, y, 3, 3, COL_GOLD, COL_SIDEBAR);
 }
 
-// Draw Skyrim quest symbol in the right sidebar (matching quest_list.c)
+// Hand-drawn moving Skyrim quest sketches in the right sidebar
 static void draw_sidebar_quest_icon(GContext *ctx, int16_t cx, int16_t cy,
                                     uint8_t flags, uint8_t source, bool is_current) {
   GColor ink = is_current ? GColorWhite : GColorFromRGB(0xF0, 0xD8, 0xD8);
   graphics_context_set_stroke_color(ctx, ink);
   graphics_context_set_fill_color(ctx, ink);
   graphics_context_set_stroke_width(ctx, 2);
+  uint8_t phase = (uint8_t)((s_pulse_tick / 5) % 4);
 
   if (flags & FLAG_ACTIVE) {
-    int16_t pulse = (is_current && (s_pulse_tick % 20 < 10)) ? 1 : 0;
-    draw_diamond(ctx, cx, cy, (int16_t)(8 + pulse), (int16_t)(10 + pulse), COL_GOLD, ink);
-    draw_diamond(ctx, cx, cy, 3, 4, GColorWhite, GColorWhite);
+    int16_t float_y = (is_current && phase == 1) ? -1 : (is_current && phase == 3) ? 1 : 0;
+    draw_diamond(ctx, cx, (int16_t)(cy + float_y), 8, 10, COL_GOLD, ink);
+    draw_diamond(ctx, cx, (int16_t)(cy + float_y), 3, 4, GColorWhite, GColorWhite);
     return;
   }
 
   if (flags & FLAG_IS_HOME) {
-    graphics_draw_line(ctx, GPoint(cx - 8, cy), GPoint(cx, cy - 8));
-    graphics_draw_line(ctx, GPoint(cx, cy - 8), GPoint(cx + 8, cy));
-    graphics_draw_rect(ctx, GRect(cx - 6, cy, 12, 8));
-    graphics_draw_rect(ctx, GRect(cx - 2, cy + 3, 4, 5));
+    graphics_draw_line(ctx, GPoint(cx - 8, cy + 1), GPoint(cx, cy - 7));
+    graphics_draw_line(ctx, GPoint(cx, cy - 7), GPoint(cx + 8, cy + 1));
+    graphics_draw_rect(ctx, GRect(cx - 6, cy + 1, 12, 8));
+    graphics_draw_rect(ctx, GRect(cx - 2, cy + 4, 4, 5));
+    graphics_draw_line(ctx, GPoint(cx + 4, cy - 3), GPoint(cx + 4, cy - 7));
+    if (is_current) {
+      graphics_draw_circle(ctx, GPoint(cx + 5 + (phase % 2), cy - 9 - phase), 1);
+    }
     return;
   }
 
@@ -132,13 +137,16 @@ static void draw_sidebar_quest_icon(GContext *ctx, int16_t cx, int16_t cy,
     graphics_draw_line(ctx, GPoint(cx - 7, cy - 2), GPoint(cx + 7, cy - 2));
     graphics_draw_line(ctx, GPoint(cx - 4, cy - 9), GPoint(cx - 4, cy - 5));
     graphics_draw_line(ctx, GPoint(cx + 4, cy - 9), GPoint(cx + 4, cy - 5));
+    if (is_current && (phase % 2 == 1)) {
+      graphics_draw_line(ctx, GPoint(cx + 2, cy + 6), GPoint(cx + 6, cy + 2));
+    }
     return;
   }
 
-  // Default Quest: Shield + checkmark
-  graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 7, 14, 14), 3);
-  graphics_draw_line(ctx, GPoint(cx - 3, cy), GPoint(cx - 1, cy + 3));
-  graphics_draw_line(ctx, GPoint(cx - 1, cy + 3), GPoint(cx + 4, cy - 3));
+  int16_t tilt = (is_current && phase == 1) ? -1 : 0;
+  graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 7 + tilt, 14, 14), 3);
+  graphics_draw_line(ctx, GPoint(cx - 3, cy + tilt), GPoint(cx - 1, cy + 3 + tilt));
+  graphics_draw_line(ctx, GPoint(cx - 1, cy + 3 + tilt), GPoint(cx + 4, cy - 3 + tilt));
 }
 
 static const char *source_name_for(uint8_t src) {
@@ -245,20 +253,8 @@ static void detail_draw(Layer *layer, GContext *ctx) {
   const char *notes = (use_detail && st->detail.notes[0]) ? st->detail.notes : "";
   uint8_t flags     = use_detail ? st->detail.flags : q->flags;
 
-  // Snappy RPG slide + cute hop on open / prev / next
-  int16_t anim_dx = 0;
-  int16_t anim_dy = 0;
-  if (s_enter_step < 6) {
-    int16_t rem = (int16_t)(6 - s_enter_step);
-    if (s_slide_dir == 0) {
-      anim_dx = (int16_t)(rem * 16);
-    } else {
-      anim_dy = (int16_t)(s_slide_dir * rem * 14);
-    }
-  }
-
-  int16_t x0 = (int16_t)(CONTENT_X + anim_dx);
-  int16_t y = (int16_t)(10 + anim_dy);
+  int16_t x0 = CONTENT_X;
+  int16_t y = 10;
 
   // 1. Top meta row: Skyrim mini-diamond + Due + Quest counter
   draw_diamond(ctx, (int16_t)(x0 + 4), (int16_t)(y + 10), 4, 5,
@@ -353,10 +349,14 @@ static void detail_draw(Layer *layer, GContext *ctx) {
     int16_t pop_dy = (cur && s_enter_step < 5) ? (int16_t)((s_enter_step % 2 == 0) ? -2 : 0) : 0;
     draw_sidebar_quest_icon(ctx, icon_cx, (int16_t)(icon_cy + pop_dy),
                             st->quests[i].flags, st->quests[i].source, cur);
-    if (cur && s_enter_step < 5) {
-      graphics_context_set_fill_color(ctx, COL_GOLD);
-      graphics_fill_circle(ctx, GPoint(icon_cx - 11, icon_cy - 10), 2);
-      graphics_fill_circle(ctx, GPoint(icon_cx + 11, icon_cy + 10), 2);
+    if (cur && s_enter_step < 6) {
+      graphics_context_set_stroke_color(ctx, COL_GOLD);
+      graphics_context_set_stroke_width(ctx, 2);
+      int16_t d = (int16_t)(10 + s_enter_step / 2);
+      graphics_draw_line(ctx, GPoint(icon_cx - d, icon_cy - d), GPoint(icon_cx - d - 2, icon_cy - d - 2));
+      graphics_draw_line(ctx, GPoint(icon_cx + d, icon_cy - d), GPoint(icon_cx + d + 2, icon_cy - d - 2));
+      graphics_draw_line(ctx, GPoint(icon_cx - d, icon_cy + d), GPoint(icon_cx - d - 2, icon_cy + d + 2));
+      graphics_draw_line(ctx, GPoint(icon_cx + d, icon_cy + d), GPoint(icon_cx + d + 2, icon_cy + d + 2));
     }
   }
 

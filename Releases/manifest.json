@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T21:06:42Z",
+    "updatedAtUtc":  "2026-12-20T21:24:20Z",
     "core":  {
-                 "versionCode":  29,
-                 "versionName":  "1.15.0",
+                 "versionCode":  30,
+                 "versionName":  "1.15.1",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "b3a5b4d911ab56f26b9a795b8c8d4e8811259412157155cc207ac08baba0b21a",
-                 "sizeBytes":  13627086,
-                 "notes":  "v1.15.0: Opt-in SMS \u0026 Contacts context for Gemini + \u0027New Quests\u0027 AI recommendations popup"
+                 "sha256":  "a022fa410eeda951508946f97b576022538fe49643918adcae8c226f3516698c",
+                 "sizeBytes":  13643466,
+                 "notes":  "v1.15.1: Fix SMS recommendation fallback \u0026 Gemini empty-output fallback (verified on Android emulator)"
              },
     "watchapps":  [
                       {
@@ -62,15 +62,15 @@
                           "id":  "questlog",
                           "name":  "Quest Log",
                           "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.4.0",
+                          "version":  "1.5.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "questlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "7af8a3cb56553da740be2afa19531fe960f618f136a0d584942d9be383de87d0",
-                          "sizeBytes":  19577,
-                          "notes":  "Quest Log Skyrim timeline release"
+                          "sha256":  "36d3180610e5cb35bfececc20a4479ccd03ae3074c56ea1064e8f50eadaec164",
+                          "sizeBytes":  20653,
+                          "notes":  "v1.5.0: Scroll up past top quest for \u0027New Quests\u0027 + classic Pebble hand-drawn Skyrim line-art sketches"
                       }
                   ]
 }

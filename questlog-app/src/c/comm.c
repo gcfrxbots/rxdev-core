@@ -255,3 +255,7 @@ void comm_send_complete_quest(uint8_t quest_index) {
 void comm_send_ai_find_location(uint8_t quest_index) {
   enqueue_msg(MSG_W2P_AI_FIND_LOCATION, quest_index, 3);
 }
+
+void comm_send_suggest_quests(void) {
+  enqueue_msg(MSG_W2P_SUGGEST_QUESTS, 0, 2);
+}

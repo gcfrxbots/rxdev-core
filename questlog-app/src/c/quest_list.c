@@ -18,14 +18,18 @@
 #define ROW_STRIDE    78
 #define CONTENT_PAD   6
 
-// Pebble Timeline + Skyrim Parchment Palette
+// Row 0 = "New Quests" (accessible by scrolling UP past the first quest!)
+// Rows 1..quest_count = actual quests
+// Row quest_count + 1 = "Refresh Quests"
+#define ROW_NEW_QUESTS 0
+
 #define COL_PARCHMENT     GColorFromRGB(0xFF, 0xFC, 0xF0)
 #define COL_SIDEBAR       GColorFromRGB(0x9E, 0x2A, 0x2B)
 #define COL_SIDEBAR_DARK  GColorFromRGB(0x6E, 0x1A, 0x1B)
 #define COL_GOLD          GColorFromRGB(0xD4, 0xA0, 0x24)
 #define COL_INK           GColorBlack
 #define COL_INK_MUTED     GColorFromRGB(0x78, 0x68, 0x58)
-#define COL_DIVIDER       GColorFromRGB(0xE6, 0xDC, 0xC8)
+#define COL_DIVIDER       GColorFromRGB(0xD8, 0xC8, 0xA8)
 
 static Window *s_win = NULL;
 static Layer *s_layer = NULL;
@@ -33,15 +37,16 @@ static AppTimer *s_anim_timer = NULL;
 
 static QuestListSelectCb s_select_cb = NULL;
 static QuestListRefreshCb s_refresh_cb = NULL;
+static QuestListSuggestCb s_suggest_cb = NULL;
 
 static int s_selected_idx = 0;
 static int16_t s_scroll_y = 0;
 static int16_t s_target_scroll_y = 0;
-static int16_t s_notch_y = VIEW_TOP + 28;
-static int16_t s_target_notch_y = VIEW_TOP + 28;
+static int16_t s_notch_y = VIEW_TOP + 36;
+static int16_t s_target_notch_y = VIEW_TOP + 36;
 static uint8_t s_pulse_tick = 0;
-static uint8_t s_intro_step = 0;
 static uint8_t s_move_anim = 0;
+static bool s_initial_positioned = false;
 
 #ifdef PBL_PLATFORM_EMERY
 #define TOUCH_DRAG_SLOP_PX 8
@@ -59,18 +64,35 @@ static void soft_tick_vibe(void) {
 
 static int total_rows(void) {
   const QuestLogState *st = quest_store_get();
-  return (int)st->quest_count + 1;
+  if (st->quest_count == 0) return 0;
+  return (int)st->quest_count + 2; // Row 0 (New Quests) + quests + Refresh
 }
 
 static int16_t max_scroll_y(void) {
   int rows = total_rows();
+  if (rows == 0) return 0;
   int16_t content_h = (int16_t)(rows * ROW_STRIDE + CONTENT_PAD * 2);
   int16_t m = (int16_t)(content_h - VIEW_H);
   return (m > 0) ? m : 0;
 }
 
 static void update_targets(void) {
+  const QuestLogState *st = quest_store_get();
   int rows = total_rows();
+  if (rows == 0) {
+    s_selected_idx = 0;
+    s_target_scroll_y = 0;
+    s_target_notch_y = VIEW_TOP + 36;
+    return;
+  }
+
+  if (!s_initial_positioned && st->quest_count > 0) {
+    s_initial_positioned = true;
+    s_selected_idx = 1; // Start on the top quest (Row 0 = "New Quests" is just above!)
+    s_scroll_y = (int16_t)ROW_STRIDE;
+    s_target_scroll_y = (int16_t)ROW_STRIDE;
+  }
+
   if (s_selected_idx < 0) s_selected_idx = 0;
   if (s_selected_idx >= rows) s_selected_idx = rows - 1;
 
@@ -111,24 +133,18 @@ static void anim_timer_cb(void *ctx) {
   (void)ctx;
   s_anim_timer = NULL;
   s_pulse_tick = (uint8_t)((s_pulse_tick + 1) % 48);
-  if (s_intro_step < 14) {
-    s_intro_step++;
-  }
-  if (s_move_anim > 0) {
-    s_move_anim--;
-  }
+  if (s_move_anim > 0) s_move_anim--;
 
   s_scroll_y = ease_toward(s_scroll_y, s_target_scroll_y);
   s_notch_y = ease_toward(s_notch_y, s_target_notch_y);
 
-  // Keep running at 30fps for smooth Skyrim pulse/twinkle animations
-  s_anim_timer = app_timer_register(33, anim_timer_cb, NULL);
+  s_anim_timer = app_timer_register(45, anim_timer_cb, NULL);
   if (s_layer) layer_mark_dirty(s_layer);
 }
 
 static void ensure_timer_running(void) {
   if (!s_anim_timer) {
-    s_anim_timer = app_timer_register(33, anim_timer_cb, NULL);
+    s_anim_timer = app_timer_register(45, anim_timer_cb, NULL);
   }
 }
 
@@ -154,81 +170,131 @@ static void draw_diamond(GContext *ctx, int16_t cx, int16_t cy, int16_t rx, int1
   }
 }
 
-// Draw crisp white Skyrim-themed icons inside the right Pebble Timeline sidebar
-static void draw_sidebar_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t flags, uint8_t source, bool is_refresh, bool selected) {
+// Hand-drawn Skyrim Dragonborn Horned Helmet sketch in the header
+static void draw_skyrim_helmet_sketch(GContext *ctx, int16_t cx, int16_t cy) {
+  int16_t bob = (s_pulse_tick % 24 < 12) ? 0 : -1;
+  int16_t y = (int16_t)(cy + bob);
+  graphics_context_set_stroke_color(ctx, COL_SIDEBAR);
+  graphics_context_set_stroke_width(ctx, 2);
+  // Dome + noseguard
+  graphics_draw_arc(ctx, GRect(cx - 5, y - 4, 10, 9), GOvalScaleModeFitCircle, DEG_TO_TRIGANGLE(270), DEG_TO_TRIGANGLE(90));
+  graphics_draw_line(ctx, GPoint(cx, y - 2), GPoint(cx, y + 5));
+  // Left & right curved horns
+  graphics_draw_line(ctx, GPoint(cx - 4, y - 2), GPoint(cx - 8, y - 6));
+  graphics_draw_line(ctx, GPoint(cx + 4, y - 2), GPoint(cx + 8, y - 6));
+}
+
+// Classic Pebble hand-drawn moving line-art sketches inside the right sidebar!
+static void draw_sidebar_sketch(GContext *ctx, int16_t cx, int16_t cy,
+                                uint8_t flags, uint8_t source,
+                                bool is_new_quests, bool is_refresh, bool selected) {
   graphics_context_set_stroke_color(ctx, GColorWhite);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_context_set_stroke_width(ctx, 2);
 
+  uint8_t phase = (uint8_t)((s_pulse_tick / 6) % 4);
+
+  if (is_new_quests) {
+    // Hand-drawn Courier Quill writing wiggly ink on a tiny scroll!
+    graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 6, 13, 14), 2);
+    // Animated ink line
+    int16_t w = (phase == 0) ? 2 : (phase == 1) ? 5 : (phase == 2) ? 7 : 4;
+    graphics_draw_line(ctx, GPoint(cx - 4, cy - 1), GPoint(cx - 4 + w, cy - 1));
+    graphics_draw_line(ctx, GPoint(cx - 4, cy + 3), GPoint(cx + 1, cy + 3));
+    // Quill feather nib moving along the line
+    int16_t qx = (int16_t)(cx - 3 + w);
+    graphics_context_set_stroke_color(ctx, COL_GOLD);
+    graphics_draw_line(ctx, GPoint(qx, cy - 1), GPoint(qx + 5, cy - 9));
+    return;
+  }
+
   if (is_refresh) {
-    // Rotating/pulsing Nordic compass star
-    int16_t r = (s_pulse_tick % 24 < 12) ? 8 : 7;
-    graphics_draw_circle(ctx, GPoint(cx, cy), r);
-    graphics_draw_line(ctx, GPoint(cx, cy - r - 2), GPoint(cx, cy + r + 2));
-    graphics_draw_line(ctx, GPoint(cx - r - 2, cy), GPoint(cx + r + 2, cy));
-    draw_diamond(ctx, cx, cy, 3, 3, COL_GOLD, COL_GOLD);
+    // Hand-drawn Spinning Nordic Compass Needle
+    graphics_draw_circle(ctx, GPoint(cx, cy), 8);
+    graphics_context_set_stroke_color(ctx, COL_GOLD);
+    if (phase == 0 || phase == 2) {
+      graphics_draw_line(ctx, GPoint(cx, cy - 6), GPoint(cx, cy + 6));
+    } else {
+      graphics_draw_line(ctx, GPoint(cx - 5, cy - 4), GPoint(cx + 5, cy + 4));
+    }
+    graphics_fill_circle(ctx, GPoint(cx, cy), 2);
     return;
   }
 
   if (flags & FLAG_ACTIVE) {
-    // Pulsing Skyrim Quest Diamond
-    int16_t pulse = (s_pulse_tick % 24 < 12) ? 1 : 0;
-    draw_diamond(ctx, cx, cy, (int16_t)(8 + pulse), (int16_t)(10 + pulse), COL_GOLD, GColorWhite);
-    draw_diamond(ctx, cx, cy, 3, 4, GColorWhite, GColorWhite);
+    // Hand-drawn Floating Skyrim Quest Waypoint Diamond + dancing corner sparkles
+    int16_t float_y = (phase == 1) ? -1 : (phase == 3) ? 1 : 0;
+    draw_diamond(ctx, cx, (int16_t)(cy + float_y), 8, 10, COL_GOLD, GColorWhite);
+    draw_diamond(ctx, cx, (int16_t)(cy + float_y), 3, 4, GColorWhite, GColorWhite);
+    if (phase % 2 == 0) {
+      graphics_draw_pixel(ctx, GPoint(cx - 11, cy - 9));
+      graphics_draw_pixel(ctx, GPoint(cx + 11, cy + 9));
+    } else {
+      graphics_draw_pixel(ctx, GPoint(cx + 11, cy - 9));
+      graphics_draw_pixel(ctx, GPoint(cx - 11, cy + 9));
+    }
     return;
   }
 
   if (flags & FLAG_IS_HOME) {
-    // Nordic Hearth / House line icon
-    graphics_draw_line(ctx, GPoint(cx - 8, cy), GPoint(cx, cy - 8));
-    graphics_draw_line(ctx, GPoint(cx, cy - 8), GPoint(cx + 8, cy));
-    graphics_draw_rect(ctx, GRect(cx - 6, cy, 12, 8));
-    graphics_draw_rect(ctx, GRect(cx - 2, cy + 3, 4, 5));
+    // Hand-drawn Nordic Cottage with puffing chimney smoke!
+    graphics_draw_line(ctx, GPoint(cx - 8, cy + 1), GPoint(cx, cy - 7));
+    graphics_draw_line(ctx, GPoint(cx, cy - 7), GPoint(cx + 8, cy + 1));
+    graphics_draw_rect(ctx, GRect(cx - 6, cy + 1, 12, 8));
+    graphics_draw_rect(ctx, GRect(cx - 2, cy + 4, 4, 5));
+    // Chimney + rising smoke puffs
+    graphics_draw_line(ctx, GPoint(cx + 4, cy - 3), GPoint(cx + 4, cy - 7));
+    int16_t puff1_y = (int16_t)(cy - 9 - phase);
+    graphics_draw_circle(ctx, GPoint(cx + 5 + (phase % 2), puff1_y), 1);
     return;
   }
 
   if (source == SRC_CALENDAR) {
-    // Scroll / Calendar icon
+    // Hand-drawn Parchment Calendar with curling page corner
     graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 6, 14, 13), 2);
     graphics_draw_line(ctx, GPoint(cx - 7, cy - 2), GPoint(cx + 7, cy - 2));
     graphics_draw_line(ctx, GPoint(cx - 4, cy - 9), GPoint(cx - 4, cy - 5));
     graphics_draw_line(ctx, GPoint(cx + 4, cy - 9), GPoint(cx + 4, cy - 5));
+    if (selected && (phase % 2 == 1)) {
+      graphics_draw_line(ctx, GPoint(cx + 2, cy + 6), GPoint(cx + 6, cy + 2));
+    }
     return;
   }
 
-  // Default Quest: Shield + checkmark
-  graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 7, 14, 14), 3);
-  graphics_draw_line(ctx, GPoint(cx - 3, cy), GPoint(cx - 1, cy + 3));
-  graphics_draw_line(ctx, GPoint(cx - 1, cy + 3), GPoint(cx + 4, cy - 3));
-  if (selected) {
-    graphics_fill_circle(ctx, GPoint(cx, cy - 11), 2);
-  }
+  // Hand-drawn Nordic Shield + Sword that raises playfully when selected
+  int16_t tilt = (selected && phase == 1) ? -1 : 0;
+  graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 7 + tilt, 14, 14), 3);
+  graphics_draw_line(ctx, GPoint(cx - 3, cy + tilt), GPoint(cx - 1, cy + 3 + tilt));
+  graphics_draw_line(ctx, GPoint(cx - 1, cy + 3 + tilt), GPoint(cx + 4, cy - 3 + tilt));
 }
 
-// Cute animated Skyrim Sun-Compass (nod to Pebble Timeline's smiling sun) for empty/loading state
+// Cute classic Pebble hand-drawn Skyrim Courier / Dragon-Compass mascot for empty/loading
 static void draw_empty_timeline_mascot(GContext *ctx, int16_t cx, int16_t cy, const QuestLogState *st) {
-  int16_t bob = (s_pulse_tick % 24 < 12) ? -1 : 1;
+  uint8_t phase = (uint8_t)((s_pulse_tick / 6) % 4);
+  int16_t bob = (phase == 1) ? -2 : (phase == 3) ? 1 : 0;
   int16_t y = (int16_t)(cy + bob);
 
-  // Twinkling rays around a Skyrim diamond crest
+  // Hand-drawn twinkling rays
   graphics_context_set_stroke_color(ctx, COL_SIDEBAR);
   graphics_context_set_stroke_width(ctx, 2);
-  int16_t ray_len = (s_pulse_tick % 16 < 8) ? 5 : 3;
-  graphics_draw_line(ctx, GPoint(cx, y - 22 - ray_len), GPoint(cx, y - 20));
-  graphics_draw_line(ctx, GPoint(cx - 18 - ray_len, y - 8), GPoint(cx - 16, y - 6));
-  graphics_draw_line(ctx, GPoint(cx + 18 + ray_len, y - 8), GPoint(cx + 16, y - 6));
+  int16_t ray = (phase % 2 == 0) ? 6 : 3;
+  graphics_draw_line(ctx, GPoint(cx, y - 22 - ray), GPoint(cx, y - 19));
+  graphics_draw_line(ctx, GPoint(cx - 18 - ray, y - 7), GPoint(cx - 15, y - 5));
+  graphics_draw_line(ctx, GPoint(cx + 18 + ray, y - 7), GPoint(cx + 15, y - 5));
 
-  // Outer Skyrim diamond body
   draw_diamond(ctx, cx, y, 16, 18, COL_GOLD, COL_INK);
-  // Cute Pebble-style eyes & smile
+  // Expressive blinking eyes & smile
   graphics_context_set_stroke_color(ctx, COL_INK);
   graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, GPoint(cx - 5, y - 3), GPoint(cx - 5, y));
-  graphics_draw_line(ctx, GPoint(cx + 5, y - 3), GPoint(cx + 5, y));
+  if (phase == 3) {
+    graphics_draw_line(ctx, GPoint(cx - 7, y - 2), GPoint(cx - 3, y - 2));
+    graphics_draw_line(ctx, GPoint(cx + 3, y - 2), GPoint(cx + 7, y - 2));
+  } else {
+    graphics_draw_line(ctx, GPoint(cx - 5, y - 4), GPoint(cx - 5, y));
+    graphics_draw_line(ctx, GPoint(cx + 5, y - 4), GPoint(cx + 5, y));
+  }
   graphics_draw_line(ctx, GPoint(cx - 4, y + 4), GPoint(cx, y + 6));
   graphics_draw_line(ctx, GPoint(cx, y + 6), GPoint(cx + 4, y + 4));
-
-  // Horizon line
   graphics_draw_line(ctx, GPoint(cx - 24, y + 18), GPoint(cx + 24, y + 18));
 
   const char *sub = (st->status_code == STATUS_ERROR) ? "Sync Error" : "Today";
@@ -251,33 +317,9 @@ static void list_draw(Layer *layer, GContext *ctx) {
   (void)layer;
   const QuestLogState *st = quest_store_get();
 
-  // 1. Clean warm parchment background
   graphics_context_set_fill_color(ctx, COL_PARCHMENT);
   graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
 
-  // 2. Compact Skyrim Timeline header on the left
-  int16_t h_pulse = (s_pulse_tick % 32 < 16) ? 1 : 0;
-  draw_diamond(ctx, 16, 13, (int16_t)(4 + h_pulse), (int16_t)(5 + h_pulse), COL_SIDEBAR, COL_SIDEBAR_DARK);
-  graphics_context_set_text_color(ctx, COL_INK);
-  graphics_draw_text(ctx, "QUEST LOG", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(26, 4, 96, 18),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-  char count_buf[12];
-  snprintf(count_buf, sizeof(count_buf), "%u", (unsigned)st->quest_count);
-  graphics_context_set_text_color(ctx, COL_SIDEBAR);
-  graphics_draw_text(ctx, count_buf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(124, 4, 30, 18),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-
-  graphics_context_set_stroke_color(ctx, COL_DIVIDER);
-  graphics_context_set_stroke_width(ctx, 1);
-  int16_t hmid = (int16_t)((8 + SIDEBAR_X - 6) / 2);
-  graphics_draw_line(ctx, GPoint(8, HEADER_H), GPoint(hmid - 5, HEADER_H));
-  graphics_draw_line(ctx, GPoint(hmid + 5, HEADER_H), GPoint(SIDEBAR_X - 6, HEADER_H));
-  draw_diamond(ctx, hmid, HEADER_H, 3, 3, COL_GOLD, COL_SIDEBAR_DARK);
-
-  // 3. Empty/loading mascot OR Timeline items
   if (st->quest_count == 0) {
     draw_empty_timeline_mascot(ctx, (SIDEBAR_X - 8) / 2, 108, st);
   } else {
@@ -286,74 +328,67 @@ static void list_draw(Layer *layer, GContext *ctx) {
       int16_t item_y = (int16_t)(VIEW_TOP + CONTENT_PAD + i * ROW_STRIDE - s_scroll_y);
       if (item_y + ROW_STRIDE < VIEW_TOP || item_y > VIEW_BOTTOM) continue;
 
-      // Staggered Timeline slide-in from bottom/right
-      int16_t slide_x = 0;
-      if (s_intro_step < 14) {
-        int16_t lag = (int16_t)(i * 2);
-        int16_t p = (int16_t)(s_intro_step - lag);
-        if (p < 0) p = 0;
-        if (p > 8) p = 8;
-        slide_x = (int16_t)((8 - p) * 14);
-      }
-
       bool selected = (i == s_selected_idx);
-      bool is_refresh = (i == (int)st->quest_count);
-      int16_t bounce_x = (selected && s_move_anim > 0) ? (int16_t)(s_move_anim / 2) : 0;
-      int16_t hop_y = (selected && s_move_anim >= 4) ? -2 : 0;
-      int16_t x0 = (int16_t)(CONTENT_X + slide_x + bounce_x);
-      int16_t y_base = (int16_t)(item_y + hop_y);
+      bool is_new_quests = (i == ROW_NEW_QUESTS);
+      bool is_refresh = (i == rows - 1);
 
-      // Selected accent bar flashes gold -> crimson for RPG feel
       if (selected) {
-        GColor bar_col = (s_move_anim >= 5) ? COL_GOLD : COL_SIDEBAR;
+        GColor bar_col = (s_move_anim >= 4) ? COL_GOLD : COL_SIDEBAR;
         graphics_context_set_fill_color(ctx, bar_col);
         graphics_fill_rect(ctx, GRect(3, item_y + 4, 4, ROW_STRIDE - 10), 2, GCornersAll);
       }
 
-      if (is_refresh) {
+      if (is_new_quests) {
+        graphics_context_set_text_color(ctx, selected ? COL_SIDEBAR : COL_INK_MUTED);
+        graphics_draw_text(ctx, "New Quests",
+                           fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                           GRect(CONTENT_X, item_y + 10, CONTENT_W, 28),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+        graphics_context_set_text_color(ctx, COL_INK_MUTED);
+        graphics_draw_text(ctx, "Scan texts & emails",
+                           fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                           GRect(CONTENT_X, item_y + 40, CONTENT_W, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      } else if (is_refresh) {
         graphics_context_set_text_color(ctx, selected ? COL_SIDEBAR : COL_INK_MUTED);
         graphics_draw_text(ctx, "Refresh Quests",
                            fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                           GRect(x0, y_base + 20, CONTENT_W, 30),
+                           GRect(CONTENT_X, item_y + 20, CONTENT_W, 30),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       } else {
-        const QuestSummary *q = &st->quests[i];
+        const QuestSummary *q = &st->quests[i - 1];
         bool is_active = (q->flags & FLAG_ACTIVE) != 0;
         bool is_overdue = (q->flags & FLAG_IS_OVERDUE) != 0;
 
-        // Line 1: Due / Time + ACTIVE / LATE tag (bigger GOTHIC_18_BOLD)
         const char *due_str = q->due[0] ? q->due : "Anytime";
         graphics_context_set_text_color(ctx, (is_active || is_overdue) ? COL_SIDEBAR : COL_INK);
         graphics_draw_text(ctx, due_str,
                            fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                           GRect(x0, y_base + 1, CONTENT_W - 48, 22),
+                           GRect(CONTENT_X, item_y + 1, CONTENT_W - 48, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         if (is_active || is_overdue) {
           graphics_context_set_text_color(ctx, is_active ? COL_GOLD : COL_SIDEBAR);
           graphics_draw_text(ctx, is_active ? "ACTIVE" : "LATE",
                              fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                             GRect(x0 + CONTENT_W - 48, y_base + 4, 48, 18),
+                             GRect(CONTENT_X + CONTENT_W - 48, item_y + 4, 48, 18),
                              GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
         }
 
-        // Line 2: Quest Title (bigger GOTHIC_24_BOLD / GOTHIC_24)
         graphics_context_set_text_color(ctx, selected ? COL_INK : GColorFromRGB(0x38, 0x2E, 0x24));
         graphics_draw_text(ctx, q->title,
                            fonts_get_system_font(selected ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_24),
-                           GRect(x0, y_base + 20, CONTENT_W, 28),
+                           GRect(CONTENT_X, item_y + 20, CONTENT_W, 28),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-        // Line 3: Location / Subtitle (bigger GOTHIC_18)
         const char *loc_str = q->loc[0] ? q->loc : "Tap to find place";
         graphics_context_set_text_color(ctx, COL_INK_MUTED);
         graphics_draw_text(ctx, loc_str,
                            fonts_get_system_font(FONT_KEY_GOTHIC_18),
-                           GRect(x0, y_base + 48, CONTENT_W, 22),
+                           GRect(CONTENT_X, item_y + 48, CONTENT_W, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
 
-      // Skyrim diamond-tipped divider between Timeline items
       if (i + 1 < rows) {
         int16_t dy = (int16_t)(item_y + ROW_STRIDE - 2);
         int16_t dmid = (int16_t)((CONTENT_X + SIDEBAR_X - 8) / 2);
@@ -366,14 +401,36 @@ static void list_draw(Layer *layer, GContext *ctx) {
     }
   }
 
-  // 4. Full-height Pebble Timeline Right Sidebar (y = 0..228)
+  // Draw Header AFTER list items so scrolled items never bleed into the header
+  graphics_context_set_fill_color(ctx, COL_PARCHMENT);
+  graphics_fill_rect(ctx, GRect(0, 0, SIDEBAR_X, HEADER_H + 2), 0, GCornerNone);
+  draw_skyrim_helmet_sketch(ctx, 18, 13);
+  graphics_context_set_text_color(ctx, COL_INK);
+  graphics_draw_text(ctx, "QUEST LOG", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(30, 4, 92, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+  char count_buf[12];
+  snprintf(count_buf, sizeof(count_buf), "%u", (unsigned)st->quest_count);
+  graphics_context_set_text_color(ctx, COL_SIDEBAR);
+  graphics_draw_text(ctx, count_buf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(124, 4, 30, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+
+  int16_t hmid = (int16_t)((8 + SIDEBAR_X - 6) / 2);
+  graphics_context_set_stroke_color(ctx, COL_DIVIDER);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(8, HEADER_H), GPoint(hmid - 5, HEADER_H));
+  graphics_draw_line(ctx, GPoint(hmid + 5, HEADER_H), GPoint(SIDEBAR_X - 6, HEADER_H));
+  draw_diamond(ctx, hmid, HEADER_H, 3, 3, COL_GOLD, COL_SIDEBAR_DARK);
+
+  // Right Sidebar
   graphics_context_set_fill_color(ctx, COL_SIDEBAR);
   graphics_fill_rect(ctx, GRect(SIDEBAR_X, 0, SIDEBAR_W, EMERY_H), 0, GCornerNone);
   graphics_context_set_stroke_color(ctx, COL_SIDEBAR_DARK);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_line(ctx, GPoint(SIDEBAR_X, 0), GPoint(SIDEBAR_X, EMERY_H));
 
-  // Signature Pebble Timeline left-pointing triangular notch at s_notch_y
   int16_t ny = s_notch_y;
   GPoint notch_pts[3] = {
     { (int16_t)(SIDEBAR_X + 1), (int16_t)(ny - 8) },
@@ -388,26 +445,31 @@ static void list_draw(Layer *layer, GContext *ctx) {
     gpath_destroy(notch);
   }
 
-  // Draw sidebar icons aligned with each visible row (or a single active crest when empty)
   int16_t icon_cx = (int16_t)(SIDEBAR_X + SIDEBAR_W / 2);
   if (st->quest_count == 0) {
-    draw_sidebar_icon(ctx, icon_cx, ny, FLAG_ACTIVE, SRC_MANUAL, false, true);
+    draw_sidebar_sketch(ctx, icon_cx, ny, FLAG_ACTIVE, SRC_MANUAL, false, false, true);
   } else {
     int rows = total_rows();
     for (int i = 0; i < rows; i++) {
       int16_t item_y = (int16_t)(VIEW_TOP + CONTENT_PAD + i * ROW_STRIDE - s_scroll_y);
       int16_t icon_cy = (int16_t)(item_y + 36);
       if (icon_cy < 14 || icon_cy > EMERY_H - 14) continue;
-      bool is_refresh = (i == (int)st->quest_count);
-      uint8_t flags = is_refresh ? 0 : st->quests[i].flags;
-      uint8_t src = is_refresh ? SRC_MANUAL : st->quests[i].source;
+      bool is_new = (i == ROW_NEW_QUESTS);
+      bool is_ref = (i == rows - 1);
+      uint8_t flags = (is_new || is_ref) ? 0 : st->quests[i - 1].flags;
+      uint8_t src = (is_new || is_ref) ? SRC_MANUAL : st->quests[i - 1].source;
       bool sel = (i == s_selected_idx);
-      int16_t pop_dy = (sel && s_move_anim > 0) ? (int16_t)((s_move_anim % 4 < 2) ? -2 : 0) : 0;
-      draw_sidebar_icon(ctx, icon_cx, (int16_t)(icon_cy + pop_dy), flags, src, is_refresh, sel);
+      draw_sidebar_sketch(ctx, icon_cx, icon_cy, flags, src, is_new, is_ref, sel);
+
+      // Hand-drawn ink sparkle lines burst around the notch on every movement!
       if (sel && s_move_anim > 0) {
-        graphics_context_set_fill_color(ctx, COL_GOLD);
-        graphics_fill_circle(ctx, GPoint(icon_cx - 11, icon_cy - 10), 2);
-        graphics_fill_circle(ctx, GPoint(icon_cx + 11, icon_cy + 10), 2);
+        graphics_context_set_stroke_color(ctx, COL_GOLD);
+        graphics_context_set_stroke_width(ctx, 2);
+        int16_t d = (int16_t)(10 + (8 - s_move_anim) / 2);
+        graphics_draw_line(ctx, GPoint(icon_cx - d, icon_cy - d), GPoint(icon_cx - d - 2, icon_cy - d - 2));
+        graphics_draw_line(ctx, GPoint(icon_cx + d, icon_cy - d), GPoint(icon_cx + d + 2, icon_cy - d - 2));
+        graphics_draw_line(ctx, GPoint(icon_cx - d, icon_cy + d), GPoint(icon_cx - d - 2, icon_cy + d + 2));
+        graphics_draw_line(ctx, GPoint(icon_cx + d, icon_cy + d), GPoint(icon_cx + d + 2, icon_cy + d + 2));
       }
     }
   }
@@ -415,10 +477,17 @@ static void list_draw(Layer *layer, GContext *ctx) {
 
 static void activate_row(int idx) {
   const QuestLogState *st = quest_store_get();
-  if (idx == (int)st->quest_count) {
+  int rows = total_rows();
+  if (rows == 0) {
     if (s_refresh_cb) s_refresh_cb();
-  } else if (idx >= 0 && idx < (int)st->quest_count) {
-    if (s_select_cb) s_select_cb((uint8_t)idx);
+    return;
+  }
+  if (idx == ROW_NEW_QUESTS) {
+    if (s_suggest_cb) s_suggest_cb();
+  } else if (idx == rows - 1) {
+    if (s_refresh_cb) s_refresh_cb();
+  } else if (idx >= 1 && idx <= (int)st->quest_count) {
+    if (s_select_cb) s_select_cb((uint8_t)(idx - 1));
   }
 }
 
@@ -506,6 +575,7 @@ static void list_touch_handler(const TouchEvent *event, void *context) {
           int hit_row = content_y / ROW_STRIDE;
           if (hit_row >= 0 && hit_row < total_rows()) {
             s_selected_idx = hit_row;
+            s_move_anim = 8;
             update_targets();
             soft_tick_vibe();
             if (s_layer) layer_mark_dirty(s_layer);
@@ -524,7 +594,6 @@ static void win_load(Window *window) {
   s_layer = layer_create(layer_get_bounds(root));
   layer_set_update_proc(s_layer, list_draw);
   layer_add_child(root, s_layer);
-  s_intro_step = 0;
   update_targets();
   ensure_timer_running();
 }
@@ -555,15 +624,18 @@ static void win_unload(Window *window) {
   }
 }
 
-void quest_list_init(QuestListSelectCb select_cb, QuestListRefreshCb refresh_cb) {
+void quest_list_init(QuestListSelectCb select_cb,
+                     QuestListRefreshCb refresh_cb,
+                     QuestListSuggestCb suggest_cb) {
   s_select_cb = select_cb;
   s_refresh_cb = refresh_cb;
+  s_suggest_cb = suggest_cb;
   s_selected_idx = 0;
   s_scroll_y = 0;
   s_target_scroll_y = 0;
-  s_notch_y = VIEW_TOP + 28;
-  s_target_notch_y = VIEW_TOP + 28;
-  s_intro_step = 0;
+  s_initial_positioned = false;
+  s_notch_y = VIEW_TOP + 36;
+  s_target_notch_y = VIEW_TOP + 36;
 
   s_win = window_create();
   window_set_background_color(s_win, COL_PARCHMENT);
@@ -583,6 +655,7 @@ void quest_list_deinit(void) {
   }
   s_select_cb = NULL;
   s_refresh_cb = NULL;
+  s_suggest_cb = NULL;
 }
 
 void quest_list_mark_dirty(void) {

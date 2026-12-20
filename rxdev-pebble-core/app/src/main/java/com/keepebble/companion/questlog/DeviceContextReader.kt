@@ -65,6 +65,27 @@ object DeviceContextReader {
                     out.add("$sender: ${body.take(180)}")
                 }
             }
+            if (out.isEmpty()) {
+                context.contentResolver.query(
+                    uri,
+                    projection,
+                    null,
+                    null,
+                    "${Telephony.Sms.DATE} DESC",
+                )?.use { c ->
+                    val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                    val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                    val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                    while (c.moveToNext() && out.size < maxMessages) {
+                        val rawAddr = c.getString(addrIdx)?.trim().orEmpty()
+                        val body = c.getString(bodyIdx)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                        if (body.length < 4) continue
+                        val isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT
+                        val sender = if (isSent) "Me" else (rawAddr.ifEmpty { "Text" })
+                        out.add("$sender: ${body.take(180)}")
+                    }
+                }
+            }
         }
         return out
     }

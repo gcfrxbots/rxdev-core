@@ -56,11 +56,17 @@ static void on_list_refresh(void) {
   comm_send_refresh();
 }
 
+static void on_list_suggest(void) {
+  quest_store_set_status(STATUS_SYNCING, "Finding new quests...");
+  quest_list_mark_dirty();
+  comm_send_suggest_quests();
+}
+
 static void init(void) {
   quest_store_init();
   comm_init();
   comm_set_callbacks(on_data_cb, on_detail_cb, on_activated_cb);
-  quest_list_init(on_list_select, on_list_refresh);
+  quest_list_init(on_list_select, on_list_refresh, on_list_suggest);
   comm_send_start();
 }
 
