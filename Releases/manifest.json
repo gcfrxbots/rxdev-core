@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T18:50:38Z",
+    "updatedAtUtc":  "2026-12-20T19:03:30Z",
     "core":  {
-                 "versionCode":  24,
-                 "versionName":  "1.14.1",
+                 "versionCode":  25,
+                 "versionName":  "1.14.2",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "76021a3c99e43292a8201056aeb7b84ce7de8c17c3678e8919ebc01fdfd5af14",
+                 "sha256":  "de9922c0d6b8b49f171950742845eeeef5bd91779956d4603988b4cd67b11b85",
                  "sizeBytes":  13610582,
-                 "notes":  "v1.14.1: Fix Gemini thinkingConfig/Photon fallback + per-quest Gemini Find Location button"
+                 "notes":  "v1.14.2: Update GeminiLocationClient to gemini-3.5-flash-lite + Interactions API"
              },
     "watchapps":  [
                       {
@@ -62,15 +62,15 @@
                           "id":  "questlog",
                           "name":  "Quest Log",
                           "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.3.0",
+                          "version":  "1.4.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "questlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "6ce80baea6d9de26cb0368c2d3cb1f828b66b7fafe0f7cc4d216af8a23987bb7",
-                          "sizeBytes":  18224,
-                          "notes":  "v1.3.0: Bigger Timeline text, movement bounce animations, single-view Quest Info with UP/DOWN navigation + Gemini Find Location"
+                          "sha256":  "7af8a3cb56553da740be2afa19531fe960f618f136a0d584942d9be383de87d0",
+                          "sizeBytes":  19577,
+                          "notes":  "v1.4.0: Multi-quest right sidebar symbols in Quest Info, Skyrim diamond dividers, and snappy RPG animations"
                       }
                   ]
 }

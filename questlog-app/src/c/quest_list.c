@@ -272,7 +272,10 @@ static void list_draw(Layer *layer, GContext *ctx) {
 
   graphics_context_set_stroke_color(ctx, COL_DIVIDER);
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(8, HEADER_H), GPoint(SIDEBAR_X - 6, HEADER_H));
+  int16_t hmid = (int16_t)((8 + SIDEBAR_X - 6) / 2);
+  graphics_draw_line(ctx, GPoint(8, HEADER_H), GPoint(hmid - 5, HEADER_H));
+  graphics_draw_line(ctx, GPoint(hmid + 5, HEADER_H), GPoint(SIDEBAR_X - 6, HEADER_H));
+  draw_diamond(ctx, hmid, HEADER_H, 3, 3, COL_GOLD, COL_SIDEBAR_DARK);
 
   // 3. Empty/loading mascot OR Timeline items
   if (st->quest_count == 0) {
@@ -296,11 +299,14 @@ static void list_draw(Layer *layer, GContext *ctx) {
       bool selected = (i == s_selected_idx);
       bool is_refresh = (i == (int)st->quest_count);
       int16_t bounce_x = (selected && s_move_anim > 0) ? (int16_t)(s_move_anim / 2) : 0;
+      int16_t hop_y = (selected && s_move_anim >= 4) ? -2 : 0;
       int16_t x0 = (int16_t)(CONTENT_X + slide_x + bounce_x);
+      int16_t y_base = (int16_t)(item_y + hop_y);
 
-      // Subtle selected accent bar on the left edge
+      // Selected accent bar flashes gold -> crimson for RPG feel
       if (selected) {
-        graphics_context_set_fill_color(ctx, COL_SIDEBAR);
+        GColor bar_col = (s_move_anim >= 5) ? COL_GOLD : COL_SIDEBAR;
+        graphics_context_set_fill_color(ctx, bar_col);
         graphics_fill_rect(ctx, GRect(3, item_y + 4, 4, ROW_STRIDE - 10), 2, GCornersAll);
       }
 
@@ -308,7 +314,7 @@ static void list_draw(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, selected ? COL_SIDEBAR : COL_INK_MUTED);
         graphics_draw_text(ctx, "Refresh Quests",
                            fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                           GRect(x0, item_y + 20, CONTENT_W, 30),
+                           GRect(x0, y_base + 20, CONTENT_W, 30),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       } else {
         const QuestSummary *q = &st->quests[i];
@@ -320,14 +326,14 @@ static void list_draw(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, (is_active || is_overdue) ? COL_SIDEBAR : COL_INK);
         graphics_draw_text(ctx, due_str,
                            fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                           GRect(x0, item_y + 1, CONTENT_W - 48, 22),
+                           GRect(x0, y_base + 1, CONTENT_W - 48, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         if (is_active || is_overdue) {
           graphics_context_set_text_color(ctx, is_active ? COL_GOLD : COL_SIDEBAR);
           graphics_draw_text(ctx, is_active ? "ACTIVE" : "LATE",
                              fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                             GRect(x0 + CONTENT_W - 48, item_y + 4, 48, 18),
+                             GRect(x0 + CONTENT_W - 48, y_base + 4, 48, 18),
                              GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
         }
 
@@ -335,7 +341,7 @@ static void list_draw(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, selected ? COL_INK : GColorFromRGB(0x38, 0x2E, 0x24));
         graphics_draw_text(ctx, q->title,
                            fonts_get_system_font(selected ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_24),
-                           GRect(x0, item_y + 20, CONTENT_W, 28),
+                           GRect(x0, y_base + 20, CONTENT_W, 28),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         // Line 3: Location / Subtitle (bigger GOTHIC_18)
@@ -343,16 +349,19 @@ static void list_draw(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, COL_INK_MUTED);
         graphics_draw_text(ctx, loc_str,
                            fonts_get_system_font(FONT_KEY_GOTHIC_18),
-                           GRect(x0, item_y + 48, CONTENT_W, 22),
+                           GRect(x0, y_base + 48, CONTENT_W, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
 
-      // Subtle hairline divider between Timeline items
+      // Skyrim diamond-tipped divider between Timeline items
       if (i + 1 < rows) {
+        int16_t dy = (int16_t)(item_y + ROW_STRIDE - 2);
+        int16_t dmid = (int16_t)((CONTENT_X + SIDEBAR_X - 8) / 2);
         graphics_context_set_stroke_color(ctx, COL_DIVIDER);
         graphics_context_set_stroke_width(ctx, 1);
-        graphics_draw_line(ctx, GPoint(CONTENT_X, item_y + ROW_STRIDE - 2),
-                           GPoint(SIDEBAR_X - 8, item_y + ROW_STRIDE - 2));
+        graphics_draw_line(ctx, GPoint(CONTENT_X, dy), GPoint(dmid - 5, dy));
+        graphics_draw_line(ctx, GPoint(dmid + 5, dy), GPoint(SIDEBAR_X - 8, dy));
+        draw_diamond(ctx, dmid, dy, 2, 2, COL_GOLD, COL_DIVIDER);
       }
     }
   }

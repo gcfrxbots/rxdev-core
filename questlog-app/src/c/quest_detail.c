@@ -7,12 +7,14 @@
 
 #define EMERY_W       200
 #define EMERY_H       228
-#define SIDEBAR_W     28
+#define SIDEBAR_W     36
 #define SIDEBAR_X     (EMERY_W - SIDEBAR_W)
-#define CONTENT_X     12
+#define CONTENT_X     10
 #define CONTENT_W     (SIDEBAR_X - CONTENT_X - 10)
-#define FIND_BTN_Y    186
+#define FIND_BTN_Y    184
 #define FIND_BTN_H    34
+#define ICON_STRIDE   46
+#define NOTCH_Y       58
 
 #define COL_PARCHMENT     GColorFromRGB(0xFF, 0xFC, 0xF0)
 #define COL_SIDEBAR       GColorFromRGB(0x9E, 0x2A, 0x2B)
@@ -20,7 +22,7 @@
 #define COL_GOLD          GColorFromRGB(0xD4, 0xA0, 0x24)
 #define COL_INK           GColorBlack
 #define COL_INK_MUTED     GColorFromRGB(0x78, 0x68, 0x58)
-#define COL_DIVIDER       GColorFromRGB(0xE6, 0xDC, 0xC8)
+#define COL_DIVIDER       GColorFromRGB(0xD8, 0xC8, 0xA8)
 
 static Window *s_win = NULL;
 static Layer *s_layer = NULL;
@@ -36,7 +38,10 @@ static QuestDetailAiFindCb s_ai_find_cb = NULL;
 static bool s_celebrating = false;
 static uint8_t s_celeb_step = 0;
 static uint8_t s_enter_step = 0;
+static uint8_t s_pulse_tick = 0;
 static int8_t s_slide_dir = 0; // 0 = open from right, -1 = prev (slide down), +1 = next (slide up)
+static int16_t s_sidebar_scroll = 0;
+static int16_t s_target_sidebar_scroll = 0;
 static char s_toast[32] = "";
 static uint8_t s_toast_ticks = 0;
 
@@ -47,7 +52,8 @@ static void cancel_anim_timer(void) {
   }
 }
 
-static void draw_diamond(GContext *ctx, int16_t cx, int16_t cy, int16_t rx, int16_t ry, GColor fill) {
+static void draw_diamond(GContext *ctx, int16_t cx, int16_t cy, int16_t rx, int16_t ry,
+                         GColor fill, GColor stroke) {
   GPoint pts[4] = { { 0, -ry }, { rx, 0 }, { 0, ry }, { -rx, 0 } };
   GPathInfo info = { .num_points = 4, .points = pts };
   GPath *path = gpath_create(&info);
@@ -55,6 +61,11 @@ static void draw_diamond(GContext *ctx, int16_t cx, int16_t cy, int16_t rx, int1
     gpath_move_to(path, GPoint(cx, cy));
     graphics_context_set_fill_color(ctx, fill);
     gpath_draw_filled(ctx, path);
+    if (!gcolor_equal(stroke, fill)) {
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_context_set_stroke_width(ctx, 1);
+      gpath_draw_outline(ctx, path);
+    }
     gpath_destroy(path);
   }
 }
@@ -83,6 +94,53 @@ static void draw_gemini_sparkle(GContext *ctx, int16_t cx, int16_t cy, int16_t r
   }
 }
 
+// Skyrim diamond-tipped divider line:  ---◆---
+static void draw_skyrim_divider(GContext *ctx, int16_t x0, int16_t x1, int16_t y) {
+  int16_t mid = (int16_t)((x0 + x1) / 2);
+  graphics_context_set_stroke_color(ctx, COL_DIVIDER);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(x0, y), GPoint(mid - 6, y));
+  graphics_draw_line(ctx, GPoint(mid + 6, y), GPoint(x1, y));
+  draw_diamond(ctx, mid, y, 3, 3, COL_GOLD, COL_SIDEBAR);
+}
+
+// Draw Skyrim quest symbol in the right sidebar (matching quest_list.c)
+static void draw_sidebar_quest_icon(GContext *ctx, int16_t cx, int16_t cy,
+                                    uint8_t flags, uint8_t source, bool is_current) {
+  GColor ink = is_current ? GColorWhite : GColorFromRGB(0xF0, 0xD8, 0xD8);
+  graphics_context_set_stroke_color(ctx, ink);
+  graphics_context_set_fill_color(ctx, ink);
+  graphics_context_set_stroke_width(ctx, 2);
+
+  if (flags & FLAG_ACTIVE) {
+    int16_t pulse = (is_current && (s_pulse_tick % 20 < 10)) ? 1 : 0;
+    draw_diamond(ctx, cx, cy, (int16_t)(8 + pulse), (int16_t)(10 + pulse), COL_GOLD, ink);
+    draw_diamond(ctx, cx, cy, 3, 4, GColorWhite, GColorWhite);
+    return;
+  }
+
+  if (flags & FLAG_IS_HOME) {
+    graphics_draw_line(ctx, GPoint(cx - 8, cy), GPoint(cx, cy - 8));
+    graphics_draw_line(ctx, GPoint(cx, cy - 8), GPoint(cx + 8, cy));
+    graphics_draw_rect(ctx, GRect(cx - 6, cy, 12, 8));
+    graphics_draw_rect(ctx, GRect(cx - 2, cy + 3, 4, 5));
+    return;
+  }
+
+  if (source == SRC_CALENDAR) {
+    graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 6, 14, 13), 2);
+    graphics_draw_line(ctx, GPoint(cx - 7, cy - 2), GPoint(cx + 7, cy - 2));
+    graphics_draw_line(ctx, GPoint(cx - 4, cy - 9), GPoint(cx - 4, cy - 5));
+    graphics_draw_line(ctx, GPoint(cx + 4, cy - 9), GPoint(cx + 4, cy - 5));
+    return;
+  }
+
+  // Default Quest: Shield + checkmark
+  graphics_draw_round_rect(ctx, GRect(cx - 7, cy - 7, 14, 14), 3);
+  graphics_draw_line(ctx, GPoint(cx - 3, cy), GPoint(cx - 1, cy + 3));
+  graphics_draw_line(ctx, GPoint(cx - 1, cy + 3), GPoint(cx + 4, cy - 3));
+}
+
 static const char *source_name_for(uint8_t src) {
   switch (src) {
     case SRC_CALENDAR: return "Calendar";
@@ -93,14 +151,26 @@ static const char *source_name_for(uint8_t src) {
   }
 }
 
+static void update_sidebar_target(void) {
+  s_target_sidebar_scroll = (int16_t)((int)s_quest_idx * ICON_STRIDE);
+}
+
 static void anim_timer_cb(void *ctx) {
   (void)ctx;
   s_anim_timer = NULL;
-  bool keep = false;
+  s_pulse_tick = (uint8_t)((s_pulse_tick + 1) % 40);
 
-  if (s_enter_step < 8) {
+  if (s_enter_step < 6) {
     s_enter_step++;
-    keep = true;
+  }
+
+  int16_t sdiff = (int16_t)(s_target_sidebar_scroll - s_sidebar_scroll);
+  if (sdiff >= -2 && sdiff <= 2) {
+    s_sidebar_scroll = s_target_sidebar_scroll;
+  } else {
+    int16_t step = (int16_t)(sdiff / 2);
+    if (step == 0) step = (sdiff > 0) ? 2 : -2;
+    s_sidebar_scroll = (int16_t)(s_sidebar_scroll + step);
   }
 
   if (s_celebrating) {
@@ -112,17 +182,13 @@ static void anim_timer_cb(void *ctx) {
       }
       return;
     }
-    keep = true;
   }
 
   if (s_toast_ticks > 0) {
     s_toast_ticks--;
-    if (s_toast_ticks > 0) keep = true;
   }
 
-  if (keep) {
-    s_anim_timer = app_timer_register(33, anim_timer_cb, NULL);
-  }
+  s_anim_timer = app_timer_register(33, anim_timer_cb, NULL);
   if (s_layer) layer_mark_dirty(s_layer);
 }
 
@@ -179,22 +245,24 @@ static void detail_draw(Layer *layer, GContext *ctx) {
   const char *notes = (use_detail && st->detail.notes[0]) ? st->detail.notes : "";
   uint8_t flags     = use_detail ? st->detail.flags : q->flags;
 
-  // Cute open / prev / next slide offset
+  // Snappy RPG slide + cute hop on open / prev / next
   int16_t anim_dx = 0;
   int16_t anim_dy = 0;
-  if (s_enter_step < 8) {
-    int16_t rem = (int16_t)(8 - s_enter_step);
+  if (s_enter_step < 6) {
+    int16_t rem = (int16_t)(6 - s_enter_step);
     if (s_slide_dir == 0) {
-      anim_dx = (int16_t)(rem * 14);
+      anim_dx = (int16_t)(rem * 16);
     } else {
-      anim_dy = (int16_t)(s_slide_dir * rem * 12);
+      anim_dy = (int16_t)(s_slide_dir * rem * 14);
     }
   }
 
   int16_t x0 = (int16_t)(CONTENT_X + anim_dx);
   int16_t y = (int16_t)(10 + anim_dy);
 
-  // 1. Top meta row: Due + Index counter (clean, no box)
+  // 1. Top meta row: Skyrim mini-diamond + Due + Quest counter
+  draw_diamond(ctx, (int16_t)(x0 + 4), (int16_t)(y + 10), 4, 5,
+               (flags & FLAG_ACTIVE) ? COL_GOLD : COL_SIDEBAR, COL_SIDEBAR_DARK);
   char meta[48];
   snprintf(meta, sizeof(meta), "%s · %u/%u",
            due[0] ? due : src,
@@ -202,7 +270,7 @@ static void detail_draw(Layer *layer, GContext *ctx) {
            (unsigned)st->quest_count);
   graphics_context_set_text_color(ctx, (flags & FLAG_IS_OVERDUE) ? COL_SIDEBAR : COL_INK_MUTED);
   graphics_draw_text(ctx, meta, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(x0, y, CONTENT_W - 44, 22),
+                     GRect(x0 + 13, y, CONTENT_W - 55, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   if (flags & FLAG_ACTIVE) {
@@ -228,25 +296,16 @@ static void detail_draw(Layer *layer, GContext *ctx) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   y = (int16_t)(y + 28);
 
-  // Subtle hairline divider
-  graphics_context_set_stroke_color(ctx, COL_DIVIDER);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(x0, y), GPoint(x0 + CONTENT_W, y));
+  // Skyrim diamond-tipped divider
+  draw_skyrim_divider(ctx, x0, (int16_t)(x0 + CONTENT_W), y);
   y = (int16_t)(y + 6);
 
   // 4. Notes (flows cleanly in same view)
-  if (notes[0]) {
-    graphics_context_set_text_color(ctx, COL_INK_MUTED);
-    graphics_draw_text(ctx, notes, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(x0, y, CONTENT_W, FIND_BTN_Y - y - 6),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  } else {
-    graphics_context_set_text_color(ctx, COL_INK_MUTED);
-    graphics_draw_text(ctx, "SEL: Start Quest · UP/DN: Next",
-                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(x0, y, CONTENT_W, 34),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  }
+  const char *body_txt = notes[0] ? notes : "SEL: Start Quest · UP/DN: Browse";
+  graphics_context_set_text_color(ctx, COL_INK_MUTED);
+  graphics_draw_text(ctx, body_txt, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     GRect(x0, y, CONTENT_W, FIND_BTN_Y - y - 6),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   // 5. Single clean "Find Location" button with Gemini 4-point sparkle icon
   GRect find_btn = GRect(CONTENT_X, FIND_BTN_Y, CONTENT_W, FIND_BTN_H);
@@ -256,25 +315,26 @@ static void detail_draw(Layer *layer, GContext *ctx) {
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_round_rect(ctx, find_btn, 6);
 
-  draw_gemini_sparkle(ctx, (int16_t)(CONTENT_X + 16), (int16_t)(FIND_BTN_Y + FIND_BTN_H / 2), 8, COL_SIDEBAR);
+  int16_t spark_r = (s_pulse_tick % 20 < 10) ? 8 : 7;
+  draw_gemini_sparkle(ctx, (int16_t)(CONTENT_X + 16), (int16_t)(FIND_BTN_Y + FIND_BTN_H / 2), spark_r, COL_SIDEBAR);
   graphics_context_set_text_color(ctx, COL_SIDEBAR);
   graphics_draw_text(ctx, "Find Location",
                      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                      GRect(CONTENT_X + 28, FIND_BTN_Y + 5, CONTENT_W - 34, 24),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  // 6. Pebble Timeline Right Sidebar + Triangular Notch
+  // 6. Pebble Timeline Right Sidebar showing ALL scrollable quest symbols!
   graphics_context_set_fill_color(ctx, COL_SIDEBAR);
   graphics_fill_rect(ctx, GRect(SIDEBAR_X, 0, SIDEBAR_W, EMERY_H), 0, GCornerNone);
   graphics_context_set_stroke_color(ctx, COL_SIDEBAR_DARK);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_line(ctx, GPoint(SIDEBAR_X, 0), GPoint(SIDEBAR_X, EMERY_H));
 
-  int16_t ny = 34;
+  // Triangular notch pointing at the active quest symbol
   GPoint notch_pts[3] = {
-    { (int16_t)(SIDEBAR_X + 1), (int16_t)(ny - 7) },
-    { (int16_t)(SIDEBAR_X - 7), ny },
-    { (int16_t)(SIDEBAR_X + 1), (int16_t)(ny + 7) },
+    { (int16_t)(SIDEBAR_X + 1), (int16_t)(NOTCH_Y - 8) },
+    { (int16_t)(SIDEBAR_X - 8), NOTCH_Y },
+    { (int16_t)(SIDEBAR_X + 1), (int16_t)(NOTCH_Y + 8) },
   };
   GPathInfo notch_info = { .num_points = 3, .points = notch_pts };
   GPath *notch = gpath_create(&notch_info);
@@ -283,12 +343,36 @@ static void detail_draw(Layer *layer, GContext *ctx) {
     gpath_draw_filled(ctx, notch);
     gpath_destroy(notch);
   }
-  draw_diamond(ctx, (int16_t)(SIDEBAR_X + SIDEBAR_W / 2), ny, 7, 9,
-               (flags & FLAG_ACTIVE) ? COL_GOLD : GColorWhite);
+
+  // Render scrollable quest icons along the right sidebar
+  int16_t icon_cx = (int16_t)(SIDEBAR_X + SIDEBAR_W / 2);
+  for (uint8_t i = 0; i < st->quest_count; i++) {
+    int16_t icon_cy = (int16_t)(NOTCH_Y + (int)i * ICON_STRIDE - s_sidebar_scroll);
+    if (icon_cy < 16 || icon_cy > EMERY_H - 16) continue;
+    bool cur = (i == s_quest_idx);
+    int16_t pop_dy = (cur && s_enter_step < 5) ? (int16_t)((s_enter_step % 2 == 0) ? -2 : 0) : 0;
+    draw_sidebar_quest_icon(ctx, icon_cx, (int16_t)(icon_cy + pop_dy),
+                            st->quests[i].flags, st->quests[i].source, cur);
+    if (cur && s_enter_step < 5) {
+      graphics_context_set_fill_color(ctx, COL_GOLD);
+      graphics_fill_circle(ctx, GPoint(icon_cx - 11, icon_cy - 10), 2);
+      graphics_fill_circle(ctx, GPoint(icon_cx + 11, icon_cy + 10), 2);
+    }
+  }
+
+  // Subtle top/bottom scroll indicators in the sidebar if more quests exist
+  if (s_quest_idx > 0) {
+    graphics_context_set_fill_color(ctx, COL_GOLD);
+    graphics_fill_circle(ctx, GPoint(icon_cx, 10), 2);
+  }
+  if (s_quest_idx + 1 < st->quest_count) {
+    graphics_context_set_fill_color(ctx, COL_GOLD);
+    graphics_fill_circle(ctx, GPoint(icon_cx, EMERY_H - 10), 2);
+  }
 
   // Toast overlay
   if (s_toast_ticks > 0 && s_toast[0]) {
-    GRect toast_r = GRect(16, 8, SIDEBAR_X - 24, 24);
+    GRect toast_r = GRect(14, 8, SIDEBAR_X - 22, 24);
     graphics_context_set_fill_color(ctx, COL_INK);
     graphics_fill_rect(ctx, toast_r, 4, GCornersAll);
     graphics_context_set_text_color(ctx, GColorWhite);
@@ -326,8 +410,8 @@ static void detail_draw(Layer *layer, GContext *ctx) {
       graphics_draw_line(ctx, GPoint(cx + d_in, cy + d_in), GPoint(cx + d_out, cy + d_out));
     }
 
-    draw_diamond(ctx, cx, cy, r, r, COL_GOLD);
-    draw_diamond(ctx, cx, cy, (int16_t)(r / 2), (int16_t)(r / 2), GColorWhite);
+    draw_diamond(ctx, cx, cy, r, r, COL_GOLD, GColorWhite);
+    draw_diamond(ctx, cx, cy, (int16_t)(r / 2), (int16_t)(r / 2), GColorWhite, GColorWhite);
 
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, "QUEST STARTED!", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
@@ -343,6 +427,7 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
     s_quest_idx--;
     s_slide_dir = -1;
     s_enter_step = 0;
+    update_sidebar_target();
     vibes_short_pulse();
     if (s_request_cb) s_request_cb(s_quest_idx);
     start_anim_timer();
@@ -358,6 +443,7 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
     s_quest_idx++;
     s_slide_dir = 1;
     s_enter_step = 0;
+    update_sidebar_target();
     vibes_short_pulse();
     if (s_request_cb) s_request_cb(s_quest_idx);
     start_anim_timer();
@@ -404,6 +490,8 @@ static void win_load(Window *window) {
   layer_add_child(root, s_layer);
   s_enter_step = 0;
   s_slide_dir = 0;
+  update_sidebar_target();
+  s_sidebar_scroll = s_target_sidebar_scroll;
   start_anim_timer();
 }
 
@@ -412,6 +500,7 @@ static void win_appear(Window *window) {
 #ifdef PBL_PLATFORM_EMERY
   touch_service_subscribe(detail_touch_handler, NULL);
 #endif
+  start_anim_timer();
   if (s_layer) layer_mark_dirty(s_layer);
 }
 

@@ -20,15 +20,17 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * Uses Google Gemini (gemini-2.5-flash) to infer real-world locations or Home assignments
- * for Quest Log tasks, optionally enriched with recent Gmail confirmation/reservation snippets.
+ * Uses Google Gemini (gemini-3.5-flash-lite via Interactions API with generateContent fallback)
+ * to infer real-world locations or Home assignments for Quest Log tasks,
+ * optionally enriched with recent Gmail confirmation/reservation snippets.
  */
 class GeminiLocationClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
-    private val geminiBaseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    private val interactionsUrl: String = "https://generativelanguage.googleapis.com/v1beta/interactions",
+    private val geminiBaseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
     private val gmailBaseUrl: String = "https://gmail.googleapis.com/gmail/v1/users/me",
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -126,30 +128,68 @@ class GeminiLocationClient(
         if (quests.isEmpty()) return@withContext Result.success(emptyList())
 
         val prompt = buildPrompt(quests, homeLabel, nearLat, nearLon, learnedPlaceLabels)
+
+        // 1. Recommended Interactions API on gemini-3.5-flash-lite
+        val interactionsRes = callInteractionsEndpoint(
+            url = interactionsUrl,
+            apiKey = key,
+            model = "gemini-3.5-flash-lite",
+            prompt = prompt,
+        )
+        if (interactionsRes.isSuccess) return@withContext interactionsRes
+
+        // 2. Fallback to generateContent on gemini-3.5-flash-lite
         val primary = callGeminiEndpoint(
             url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
             prompt = prompt,
-            includeThinkingDisable = true,
         )
         if (primary.isSuccess) return@withContext primary
+        interactionsRes
+    }
 
-        // Fallback to gemini-2.0-flash without thinkingConfig if 2.5-flash is unavailable/rejected
-        if (geminiBaseUrl.contains("gemini-2.5-flash")) {
-            val fallbackUrl = geminiBaseUrl.replace("gemini-2.5-flash", "gemini-2.0-flash")
-            val fb = callGeminiEndpoint(
-                url = "$fallbackUrl?key=${URLEncoder.encode(key, "UTF-8")}",
-                prompt = prompt,
-                includeThinkingDisable = false,
+    private fun callInteractionsEndpoint(
+        url: String,
+        apiKey: String,
+        model: String,
+        prompt: String,
+    ): Result<List<InferredLocation>> {
+        val payload = buildJsonObject {
+            put("model", model)
+            put("input", prompt)
+            put(
+                "generation_config",
+                buildJsonObject {
+                    put("temperature", 0.1)
+                },
             )
-            if (fb.isSuccess) return@withContext fb
         }
-        primary
+        val req = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        return try {
+            http.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = runCatching {
+                        json.parseToJsonElement(body).jsonObject["error"]
+                            ?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                    }.getOrNull().orEmpty().ifBlank { "HTTP ${resp.code}" }
+                    return Result.failure(IllegalStateException("Gemini error: $errMsg"))
+                }
+                val text = extractInteractionText(body)
+                Result.success(parseInferredLocations(text))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
     }
 
     private fun callGeminiEndpoint(
         url: String,
         prompt: String,
-        includeThinkingDisable: Boolean,
     ): Result<List<InferredLocation>> {
         val payload = buildJsonObject {
             put(
@@ -172,9 +212,6 @@ class GeminiLocationClient(
                 buildJsonObject {
                     put("temperature", 0.1)
                     put("responseMimeType", "application/json")
-                    if (includeThinkingDisable) {
-                        put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
-                    }
                 },
             )
         }
@@ -263,6 +300,31 @@ class GeminiLocationClient(
             Tasks:
             $questsJson
         """.trimIndent()
+    }
+
+    internal fun extractInteractionText(rawResponse: String): String {
+        val root = runCatching { json.parseToJsonElement(rawResponse).jsonObject }.getOrNull() ?: return "[]"
+        val outputs = root["outputs"]?.jsonArray
+        if (outputs != null && outputs.isNotEmpty()) {
+            val sb = StringBuilder()
+            for (out in outputs) {
+                val obj = runCatching { out.jsonObject }.getOrNull() ?: continue
+                val t = obj["text"]?.jsonPrimitive?.contentOrNull
+                if (!t.isNullOrBlank()) {
+                    sb.append(t)
+                    continue
+                }
+                val content = obj["content"]?.jsonArray
+                if (content != null) {
+                    for (c in content) {
+                        sb.append(c.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    }
+                }
+            }
+            val res = sb.toString().trim()
+            if (res.isNotEmpty()) return res
+        }
+        return extractCandidateText(rawResponse)
     }
 
     internal fun extractCandidateText(rawResponse: String): String {
