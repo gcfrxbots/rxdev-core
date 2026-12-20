@@ -53,6 +53,7 @@ data class QuestLogUiState(
     val hasGeminiKey: Boolean = false,
     val hasGmailToken: Boolean = false,
     val aiResolving: Boolean = false,
+    val resolvingQuestId: String? = null,
     val quests: List<QuestLogProtocol.QuestItem> = emptyList(),
     val pendingAssignQuest: QuestLogProtocol.QuestItem? = null,
     val lastSyncStatus: String = "Ready",
@@ -161,6 +162,60 @@ class QuestLogModule(
         scope.launch(Dispatchers.IO) {
             refreshQuests(pushToWatch = watchOpen)
             _uiState.update { it.copy(aiResolving = false) }
+        }
+    }
+
+    fun findLocationForQuestWithAi(quest: QuestLogProtocol.QuestItem) {
+        scope.launch(Dispatchers.IO) {
+            findLocationForQuestWithAiInternal(quest, sendDetailBack = false, detailIndex = -1)
+        }
+    }
+
+    private suspend fun findLocationForQuestWithAiInternal(
+        quest: QuestLogProtocol.QuestItem,
+        sendDetailBack: Boolean,
+        detailIndex: Int,
+    ) {
+        val geminiKey = credentialStore.getQuestSourceToken(TOKEN_GEMINI)
+        if (geminiKey.isNullOrBlank()) {
+            _uiState.update { it.copy(lastError = "Add a Gemini API key in Google & Gemini Hub first") }
+            if (sendDetailBack) sendStatus(QuestLogProtocol.STATUS_ERROR, "Set Gemini key on phone")
+            return
+        }
+        val gmailToken = credentialStore.getQuestSourceToken(TOKEN_GMAIL)
+            ?.takeIf { it.isNotBlank() }
+            ?: credentialStore.getQuestSourceToken(TOKEN_GTASKS)
+        val settings = prefs.load()
+        _uiState.update { it.copy(resolvingQuestId = quest.id, lastError = null) }
+        if (sendDetailBack) sendStatus(QuestLogProtocol.STATUS_SYNCING, "Asking Gemini...")
+
+        val res = autoResolveWithGemini(
+            quests = listOf(quest),
+            settings = settings,
+            geminiKey = geminiKey,
+            gmailToken = gmailToken,
+            ignoreAttemptCache = true,
+        )
+        _uiState.update { it.copy(resolvingQuestId = null) }
+        if (res.error != null) {
+            _uiState.update { it.copy(lastError = res.error) }
+            if (sendDetailBack) sendStatus(QuestLogProtocol.STATUS_ERROR, res.error)
+            return
+        }
+
+        val updatedQuest = res.quests.firstOrNull()
+        val foundLoc = updatedQuest?.location
+        if (foundLoc == null) {
+            _uiState.update { it.copy(lastSyncStatus = "Gemini couldn't infer a place for '${quest.title}'") }
+            if (sendDetailBack) sendStatus(QuestLogProtocol.STATUS_READY, "No place found")
+            return
+        }
+
+        _uiState.update { it.copy(lastSyncStatus = "Gemini found: ${foundLoc.label}") }
+        refreshQuests(pushToWatch = watchOpen)
+        if (sendDetailBack && detailIndex >= 0) {
+            val fresh = lastStreamedQuests.getOrNull(detailIndex) ?: updatedQuest
+            sendQuestDetailToWatch(detailIndex, fresh)
         }
     }
 
@@ -345,6 +400,13 @@ class QuestLogModule(
                 val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: return
                 val q = lastStreamedQuests.getOrNull(idx) ?: return
                 completeQuestInternal(q)
+            }
+            QuestLogProtocol.MSG_W2P_AI_FIND_LOCATION -> {
+                val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: return
+                val q = lastStreamedQuests.getOrNull(idx) ?: return
+                scope.launch(Dispatchers.IO) {
+                    findLocationForQuestWithAiInternal(q, sendDetailBack = true, detailIndex = idx)
+                }
             }
         }
     }
@@ -561,14 +623,15 @@ class QuestLogModule(
         settings: QuestLogSettings,
         geminiKey: String,
         gmailToken: String?,
+        ignoreAttemptCache: Boolean = false,
     ): AiResolutionResult {
         val candidates = quests.filter { q ->
             val loc = q.location
-            (loc == null || (loc.lat == 0.0 && loc.lon == 0.0)) && q.id !in aiAttemptedQuestIds
-        }.take(12)
+            (loc == null || (loc.lat == 0.0 && loc.lon == 0.0)) &&
+                (ignoreAttemptCache || q.id !in aiAttemptedQuestIds)
+        }.take(QuestLogProtocol.MAX_QUESTS)
         if (candidates.isEmpty()) return AiResolutionResult(quests)
 
-        candidates.forEach { aiAttemptedQuestIds.add(it.id) }
         val nearLoc = getBestLastKnownLocation()
         val nearLat = nearLoc?.latitude ?: settings.homeLocation?.lat
         val nearLon = nearLoc?.longitude ?: settings.homeLocation?.lon
@@ -608,6 +671,7 @@ class QuestLogModule(
             return AiResolutionResult(quests, inferredRes.exceptionOrNull()?.message)
         }
 
+        candidates.forEach { aiAttemptedQuestIds.add(it.id) }
         val inferredById = inferredRes.getOrDefault(emptyList()).associateBy { it.id }
         val newOverrides = HashMap(settings.explicitLocations)
         var changed = false
@@ -619,7 +683,7 @@ class QuestLogModule(
                 GeminiLocationClient.InferredKind.PLACE -> {
                     var found: QuestLogProtocol.QuestLocation? = null
                     for (query in inf.queries.take(3)) {
-                        found = resolveHintCoordinates(query)
+                        found = resolveHintCoordinates(query, nearLat, nearLon)
                         if (found != null) break
                     }
                     if (found != null && inf.label.isNotBlank()) {
@@ -646,10 +710,16 @@ class QuestLogModule(
         return AiResolutionResult(updated)
     }
 
-    private suspend fun resolveHintCoordinates(hint: String): QuestLogProtocol.QuestLocation? {
+    private suspend fun resolveHintCoordinates(
+        hint: String,
+        fallbackLat: Double? = null,
+        fallbackLon: Double? = null,
+    ): QuestLogProtocol.QuestLocation? {
         val loc = getBestLastKnownLocation()
-        if (loc != null) {
-            val photon = osmClient.searchTextPhotonOsm(hint, loc.latitude, loc.longitude, limit = 1)
+        val anchorLat = loc?.latitude ?: fallbackLat
+        val anchorLon = loc?.longitude ?: fallbackLon
+        if (anchorLat != null && anchorLon != null) {
+            val photon = osmClient.searchTextPhotonOsm(hint, anchorLat, anchorLon, limit = 1)
                 .getOrNull()?.firstOrNull()
             if (photon != null) {
                 return QuestLogProtocol.QuestLocation(

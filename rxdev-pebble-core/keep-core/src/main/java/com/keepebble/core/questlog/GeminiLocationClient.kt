@@ -126,6 +126,31 @@ class GeminiLocationClient(
         if (quests.isEmpty()) return@withContext Result.success(emptyList())
 
         val prompt = buildPrompt(quests, homeLabel, nearLat, nearLon, learnedPlaceLabels)
+        val primary = callGeminiEndpoint(
+            url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
+            prompt = prompt,
+            includeThinkingDisable = true,
+        )
+        if (primary.isSuccess) return@withContext primary
+
+        // Fallback to gemini-2.0-flash without thinkingConfig if 2.5-flash is unavailable/rejected
+        if (geminiBaseUrl.contains("gemini-2.5-flash")) {
+            val fallbackUrl = geminiBaseUrl.replace("gemini-2.5-flash", "gemini-2.0-flash")
+            val fb = callGeminiEndpoint(
+                url = "$fallbackUrl?key=${URLEncoder.encode(key, "UTF-8")}",
+                prompt = prompt,
+                includeThinkingDisable = false,
+            )
+            if (fb.isSuccess) return@withContext fb
+        }
+        primary
+    }
+
+    private fun callGeminiEndpoint(
+        url: String,
+        prompt: String,
+        includeThinkingDisable: Boolean,
+    ): Result<List<InferredLocation>> {
         val payload = buildJsonObject {
             put(
                 "contents",
@@ -147,16 +172,19 @@ class GeminiLocationClient(
                 buildJsonObject {
                     put("temperature", 0.1)
                     put("responseMimeType", "application/json")
+                    if (includeThinkingDisable) {
+                        put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
+                    }
                 },
             )
         }
 
         val req = Request.Builder()
-            .url("$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}")
+            .url(url)
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        try {
+        return try {
             http.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
@@ -164,10 +192,10 @@ class GeminiLocationClient(
                         json.parseToJsonElement(body).jsonObject["error"]
                             ?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
                     }.getOrNull().orEmpty().ifBlank { "HTTP ${resp.code}" }
-                    return@withContext Result.failure(IllegalStateException("Gemini error: $errMsg"))
+                    return Result.failure(IllegalStateException("Gemini error: $errMsg"))
                 }
                 val text = extractCandidateText(body)
-                return@withContext Result.success(parseInferredLocations(text))
+                Result.success(parseInferredLocations(text))
             }
         } catch (t: Throwable) {
             Result.failure(t)
@@ -251,7 +279,13 @@ class GeminiLocationClient(
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
-        val arr = runCatching { json.parseToJsonElement(cleaned) as? JsonArray }.getOrNull() ?: return emptyList()
+        val rootEl = runCatching { json.parseToJsonElement(cleaned) }.getOrNull() ?: return emptyList()
+        val arr = when (rootEl) {
+            is JsonArray -> rootEl
+            else -> runCatching {
+                rootEl.jsonObject.values.firstOrNull { it is JsonArray }?.jsonArray
+            }.getOrNull()
+        } ?: return emptyList()
         val out = mutableListOf<InferredLocation>()
         for (el in arr) {
             val obj = runCatching { el.jsonObject }.getOrNull() ?: continue

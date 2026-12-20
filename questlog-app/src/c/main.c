@@ -32,12 +32,22 @@ static void on_detail_complete(uint8_t quest_idx) {
   comm_send_complete_quest(quest_idx);
 }
 
+static void on_detail_request(uint8_t quest_idx) {
+  comm_send_request_detail(quest_idx);
+}
+
+static void on_detail_ai_find(uint8_t quest_idx) {
+  comm_send_ai_find_location(quest_idx);
+}
+
 static void on_list_select(uint8_t quest_idx) {
   comm_send_request_detail(quest_idx);
   quest_detail_show(quest_idx,
                     on_detail_activate,
                     on_detail_assign_loc,
-                    on_detail_complete);
+                    on_detail_complete,
+                    on_detail_request,
+                    on_detail_ai_find);
 }
 
 static void on_list_refresh(void) {

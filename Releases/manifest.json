@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T03:40:14Z",
+    "updatedAtUtc":  "2026-12-20T18:50:38Z",
     "core":  {
-                 "versionCode":  23,
-                 "versionName":  "1.14.0",
+                 "versionCode":  24,
+                 "versionName":  "1.14.1",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "f3afeae78dfae33efe95a2e1791932f6042eb90ba6fbc9161bfc7c5002d30fcd",
-                 "sizeBytes":  13594198,
-                 "notes":  "v1.14.0: Unified Dashboard Google \u0026 Gemini Hub + shared Google Tasks/Gmail OAuth token + 1-tap browser links"
+                 "sha256":  "76021a3c99e43292a8201056aeb7b84ce7de8c17c3678e8919ebc01fdfd5af14",
+                 "sizeBytes":  13610582,
+                 "notes":  "v1.14.1: Fix Gemini thinkingConfig/Photon fallback + per-quest Gemini Find Location button"
              },
     "watchapps":  [
                       {
@@ -62,15 +62,15 @@
                           "id":  "questlog",
                           "name":  "Quest Log",
                           "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.2.0",
+                          "version":  "1.3.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "questlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "83592b157d7015f395a738f9c907383ae18b1518c0846a4c7277c13982a75962",
-                          "sizeBytes":  17669,
-                          "notes":  "Quest Log Skyrim timeline release"
+                          "sha256":  "6ce80baea6d9de26cb0368c2d3cb1f828b66b7fafe0f7cc4d216af8a23987bb7",
+                          "sizeBytes":  18224,
+                          "notes":  "v1.3.0: Bigger Timeline text, movement bounce animations, single-view Quest Info with UP/DOWN navigation + Gemini Find Location"
                       }
                   ]
 }

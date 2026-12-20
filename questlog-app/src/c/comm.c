@@ -73,7 +73,8 @@ static void dispatch_next(void) {
   if (head->msg_type == MSG_W2P_REQUEST_DETAIL ||
       head->msg_type == MSG_W2P_SET_ACTIVE_QUEST ||
       head->msg_type == MSG_W2P_ASSIGN_LOCATION ||
-      head->msg_type == MSG_W2P_COMPLETE_QUEST) {
+      head->msg_type == MSG_W2P_COMPLETE_QUEST ||
+      head->msg_type == MSG_W2P_AI_FIND_LOCATION) {
     dict_write_uint8(iter, KEY_QUEST_INDEX, head->arg);
   }
   s_in_flight = true;
@@ -249,4 +250,8 @@ void comm_send_assign_location(uint8_t quest_index) {
 
 void comm_send_complete_quest(uint8_t quest_index) {
   enqueue_msg(MSG_W2P_COMPLETE_QUEST, quest_index, 3);
+}
+
+void comm_send_ai_find_location(uint8_t quest_index) {
+  enqueue_msg(MSG_W2P_AI_FIND_LOCATION, quest_index, 3);
 }

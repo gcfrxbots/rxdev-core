@@ -19,3 +19,4 @@ void comm_send_request_detail(uint8_t quest_index);
 void comm_send_set_active_quest(uint8_t quest_index);
 void comm_send_assign_location(uint8_t quest_index);
 void comm_send_complete_quest(uint8_t quest_index);
+void comm_send_ai_find_location(uint8_t quest_index);

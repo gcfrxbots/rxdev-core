@@ -11,11 +11,11 @@
 #define VIEW_BOTTOM   228
 #define VIEW_H        (VIEW_BOTTOM - VIEW_TOP)
 
-#define SIDEBAR_W     36
+#define SIDEBAR_W     38
 #define SIDEBAR_X     (EMERY_W - SIDEBAR_W)
-#define CONTENT_X     12
+#define CONTENT_X     10
 #define CONTENT_W     (SIDEBAR_X - CONTENT_X - 10)
-#define ROW_STRIDE    64
+#define ROW_STRIDE    78
 #define CONTENT_PAD   6
 
 // Pebble Timeline + Skyrim Parchment Palette
@@ -41,6 +41,7 @@ static int16_t s_notch_y = VIEW_TOP + 28;
 static int16_t s_target_notch_y = VIEW_TOP + 28;
 static uint8_t s_pulse_tick = 0;
 static uint8_t s_intro_step = 0;
+static uint8_t s_move_anim = 0;
 
 #ifdef PBL_PLATFORM_EMERY
 #define TOUCH_DRAG_SLOP_PX 8
@@ -86,9 +87,9 @@ static void update_targets(void) {
   if (desired > max_s) desired = max_s;
   s_target_scroll_y = desired;
 
-  s_target_notch_y = (int16_t)(VIEW_TOP + item_top - desired + 28);
-  if (s_target_notch_y < VIEW_TOP + 18) s_target_notch_y = VIEW_TOP + 18;
-  if (s_target_notch_y > VIEW_BOTTOM - 18) s_target_notch_y = VIEW_BOTTOM - 18;
+  s_target_notch_y = (int16_t)(VIEW_TOP + item_top - desired + 36);
+  if (s_target_notch_y < VIEW_TOP + 20) s_target_notch_y = VIEW_TOP + 20;
+  if (s_target_notch_y > VIEW_BOTTOM - 20) s_target_notch_y = VIEW_BOTTOM - 20;
 }
 
 static void cancel_anim_timer(void) {
@@ -112,6 +113,9 @@ static void anim_timer_cb(void *ctx) {
   s_pulse_tick = (uint8_t)((s_pulse_tick + 1) % 48);
   if (s_intro_step < 14) {
     s_intro_step++;
+  }
+  if (s_move_anim > 0) {
+    s_move_anim--;
   }
 
   s_scroll_y = ease_toward(s_scroll_y, s_target_scroll_y);
@@ -291,54 +295,55 @@ static void list_draw(Layer *layer, GContext *ctx) {
 
       bool selected = (i == s_selected_idx);
       bool is_refresh = (i == (int)st->quest_count);
-      int16_t x0 = (int16_t)(CONTENT_X + slide_x);
+      int16_t bounce_x = (selected && s_move_anim > 0) ? (int16_t)(s_move_anim / 2) : 0;
+      int16_t x0 = (int16_t)(CONTENT_X + slide_x + bounce_x);
 
       // Subtle selected accent bar on the left edge
       if (selected) {
         graphics_context_set_fill_color(ctx, COL_SIDEBAR);
-        graphics_fill_rect(ctx, GRect(3, item_y + 4, 4, ROW_STRIDE - 12), 2, GCornersAll);
+        graphics_fill_rect(ctx, GRect(3, item_y + 4, 4, ROW_STRIDE - 10), 2, GCornersAll);
       }
 
       if (is_refresh) {
         graphics_context_set_text_color(ctx, selected ? COL_SIDEBAR : COL_INK_MUTED);
         graphics_draw_text(ctx, "Refresh Quests",
-                           fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                           GRect(x0, item_y + 16, CONTENT_W, 24),
+                           fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                           GRect(x0, item_y + 20, CONTENT_W, 30),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       } else {
         const QuestSummary *q = &st->quests[i];
         bool is_active = (q->flags & FLAG_ACTIVE) != 0;
         bool is_overdue = (q->flags & FLAG_IS_OVERDUE) != 0;
 
-        // Line 1: Due / Time + ACTIVE / OVERDUE tag
+        // Line 1: Due / Time + ACTIVE / LATE tag (bigger GOTHIC_18_BOLD)
         const char *due_str = q->due[0] ? q->due : "Anytime";
         graphics_context_set_text_color(ctx, (is_active || is_overdue) ? COL_SIDEBAR : COL_INK);
         graphics_draw_text(ctx, due_str,
-                           fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                           GRect(x0, item_y + 2, CONTENT_W - 44, 18),
+                           fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(x0, item_y + 1, CONTENT_W - 48, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         if (is_active || is_overdue) {
           graphics_context_set_text_color(ctx, is_active ? COL_GOLD : COL_SIDEBAR);
           graphics_draw_text(ctx, is_active ? "ACTIVE" : "LATE",
                              fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                             GRect(x0 + CONTENT_W - 44, item_y + 2, 44, 18),
+                             GRect(x0 + CONTENT_W - 48, item_y + 4, 48, 18),
                              GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
         }
 
-        // Line 2: Quest Title
+        // Line 2: Quest Title (bigger GOTHIC_24_BOLD / GOTHIC_24)
         graphics_context_set_text_color(ctx, selected ? COL_INK : GColorFromRGB(0x38, 0x2E, 0x24));
         graphics_draw_text(ctx, q->title,
-                           fonts_get_system_font(selected ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_18),
-                           GRect(x0, item_y + 18, CONTENT_W, 22),
+                           fonts_get_system_font(selected ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_24),
+                           GRect(x0, item_y + 20, CONTENT_W, 28),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-        // Line 3: Location / Subtitle
-        const char *loc_str = q->loc[0] ? q->loc : "Tap to assign place";
+        // Line 3: Location / Subtitle (bigger GOTHIC_18)
+        const char *loc_str = q->loc[0] ? q->loc : "Tap to find place";
         graphics_context_set_text_color(ctx, COL_INK_MUTED);
         graphics_draw_text(ctx, loc_str,
-                           fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                           GRect(x0, item_y + 40, CONTENT_W, 18),
+                           fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                           GRect(x0, item_y + 48, CONTENT_W, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
 
@@ -382,12 +387,19 @@ static void list_draw(Layer *layer, GContext *ctx) {
     int rows = total_rows();
     for (int i = 0; i < rows; i++) {
       int16_t item_y = (int16_t)(VIEW_TOP + CONTENT_PAD + i * ROW_STRIDE - s_scroll_y);
-      int16_t icon_cy = (int16_t)(item_y + 28);
+      int16_t icon_cy = (int16_t)(item_y + 36);
       if (icon_cy < 14 || icon_cy > EMERY_H - 14) continue;
       bool is_refresh = (i == (int)st->quest_count);
       uint8_t flags = is_refresh ? 0 : st->quests[i].flags;
       uint8_t src = is_refresh ? SRC_MANUAL : st->quests[i].source;
-      draw_sidebar_icon(ctx, icon_cx, icon_cy, flags, src, is_refresh, i == s_selected_idx);
+      bool sel = (i == s_selected_idx);
+      int16_t pop_dy = (sel && s_move_anim > 0) ? (int16_t)((s_move_anim % 4 < 2) ? -2 : 0) : 0;
+      draw_sidebar_icon(ctx, icon_cx, (int16_t)(icon_cy + pop_dy), flags, src, is_refresh, sel);
+      if (sel && s_move_anim > 0) {
+        graphics_context_set_fill_color(ctx, COL_GOLD);
+        graphics_fill_circle(ctx, GPoint(icon_cx - 11, icon_cy - 10), 2);
+        graphics_fill_circle(ctx, GPoint(icon_cx + 11, icon_cy + 10), 2);
+      }
     }
   }
 }
@@ -405,6 +417,7 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   if (s_selected_idx > 0) {
     s_selected_idx--;
+    s_move_anim = 8;
     update_targets();
     soft_tick_vibe();
     ensure_timer_running();
@@ -417,6 +430,7 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
   int rows = total_rows();
   if (s_selected_idx + 1 < rows) {
     s_selected_idx++;
+    s_move_anim = 8;
     update_targets();
     soft_tick_vibe();
     ensure_timer_running();

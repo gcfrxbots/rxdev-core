@@ -14,6 +14,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
@@ -143,6 +146,7 @@ fun QuestLogScreen(
     onAssignLocation: (QuestLogProtocol.QuestItem, QuestLogProtocol.QuestLocation, Boolean) -> Unit,
     onRemoveLearnedRule: (String) -> Unit,
     onAutoResolveLocations: () -> Unit = {},
+    onFindLocationWithAi: (QuestLogProtocol.QuestItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings = state.settings
@@ -615,7 +619,11 @@ fun QuestLogScreen(
                                 color = if (quest.location != null) RxActiveGreen else RxTextSecondary,
                             )
                             Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Button(
                                     onClick = { onActivateQuest(quest) },
                                     colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
@@ -625,12 +633,34 @@ fun QuestLogScreen(
                                     Text(if (quest.isActive) "Guide Again" else "Set Active")
                                 }
                                 OutlinedButton(
+                                    onClick = { onFindLocationWithAi(quest) },
+                                    enabled = state.resolvingQuestId != quest.id && !state.aiResolving,
+                                    border = BorderStroke(1.dp, RxRedBright.copy(alpha = 0.7f)),
+                                ) {
+                                    if (state.resolvingQuestId == quest.id) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = RxRedBright,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Default.AutoAwesome,
+                                            contentDescription = "Gemini",
+                                            tint = RxRedBright,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Find Location")
+                                }
+                                OutlinedButton(
                                     onClick = { onOpenAssignLocation(quest) },
                                     border = BorderStroke(1.dp, RxBorder),
                                 ) {
                                     Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Assign Location")
+                                    Text("Pick on Map")
                                 }
                             }
                         }
