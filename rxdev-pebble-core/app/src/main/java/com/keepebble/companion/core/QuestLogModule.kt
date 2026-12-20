@@ -48,6 +48,7 @@ data class RecommendedQuestItem(
     val title: String,
     val reason: String,
     val dueLabel: String,
+    val dueEpochMs: Long? = null,
     val location: QuestLogProtocol.QuestLocation?,
 )
 
@@ -198,7 +199,7 @@ class QuestLogModule(
                 id = id,
                 title = rec.title,
                 description = rec.reason,
-                dueEpochMs = null,
+                dueEpochMs = rec.dueEpochMs,
                 dueLabel = rec.dueLabel,
             )
             val nextExplicit = if (rec.location != null) {
@@ -336,6 +337,7 @@ class QuestLogModule(
                 title = rec.title,
                 reason = rec.reason,
                 dueLabel = rec.dueLabel,
+                dueEpochMs = rec.dueEpochMs,
                 location = resolvedLoc,
             )
         }.toMutableList()
@@ -574,6 +576,10 @@ class QuestLogModule(
                     sendStatus(QuestLogProtocol.STATUS_SYNCING, "Syncing quests...")
                 }
                 refreshQuests(pushToWatch = true)
+                if (msgType == QuestLogProtocol.MSG_W2P_REFRESH) {
+                    val cnt = _uiState.value.quests.size
+                    sendStatus(QuestLogProtocol.STATUS_READY, "Refreshed ($cnt quests)")
+                }
             }
             QuestLogProtocol.MSG_W2P_STOP -> {
                 watchOpen = false
@@ -688,7 +694,11 @@ class QuestLogModule(
                 }
             }
             val manualList = st.manualQuests.map { mq ->
-                val (dueLabel, overdue) = TodoIntegrationsClient.formatDueLabel(mq.dueEpochMs, nowMs)
+                val (dueLabel, overdue) = if (mq.dueEpochMs != null) {
+                    TodoIntegrationsClient.formatDueLabel(mq.dueEpochMs, nowMs)
+                } else {
+                    mq.dueLabel.ifBlank { "Anytime" } to false
+                }
                 QuestLogProtocol.QuestItem(
                     id = mq.id,
                     title = mq.title,

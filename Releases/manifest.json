@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T23:33:23Z",
+    "updatedAtUtc":  "2026-12-20T23:40:49Z",
     "core":  {
-                 "versionCode":  32,
-                 "versionName":  "1.15.3",
+                 "versionCode":  33,
+                 "versionName":  "1.15.4",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "f0852ae7bd2805a329dab9e7ba860b7d06db6810b66e9f087f9d5a1de189fd04",
+                 "sha256":  "b96d88aad3871156d3e11c9888295deb71e603b534e4199a41056bfd7b55b9d7",
                  "sizeBytes":  13643470,
-                 "notes":  "v1.15.3: Filter SMS to saved contacts + primary Gmail only, refine optimal-location Gemini prompt, and send up to 3 recommendations to watch"
+                 "notes":  "v1.15.4: Extract exact dates/times (due + dueIso) from texts/emails, preserve dueLabel when dueEpochMs is null, and send refresh status toast"
              },
     "watchapps":  [
                       {
@@ -62,15 +62,15 @@
                           "id":  "questlog",
                           "name":  "Quest Log",
                           "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.7.0",
+                          "version":  "1.8.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "questlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "3b1011afc762ce4fc7fcf9cdf0ad652cbf2da8a85301b0585d97cc080b51d8bc",
-                          "sizeBytes":  23445,
-                          "notes":  "v1.7.0: Dark top pull-up shutter, hide \u0027Anytime\u0027 + 2-line titles, Delete quest button, and 3-quest dark New Quests selector"
+                          "sha256":  "8536264e09c273203ef36f2028cb6c0381fa06606b2142cb46b8bc323a51523a",
+                          "sizeBytes":  23745,
+                          "notes":  "v1.8.0: Full-width dark-red header + integrated pulldown shutter for New Quests + status toast popup"
                       }
                   ]
 }

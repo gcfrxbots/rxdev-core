@@ -56,6 +56,9 @@ static int16_t s_notch_y = VIEW_TOP + 36;
 static int16_t s_target_notch_y = VIEW_TOP + 36;
 static uint8_t s_pulse_tick = 0;
 static uint8_t s_move_anim = 0;
+static char s_toast_text[40] = "";
+static uint8_t s_toast_ticks = 0;
+static char s_last_status_seen[40] = "";
 
 // 3-item Dark "New Quests" screen + detail sub-view
 static bool s_sug_mode = false;
@@ -148,6 +151,7 @@ static void anim_timer_cb(void *ctx) {
   s_anim_timer = NULL;
   s_pulse_tick = (uint8_t)((s_pulse_tick + 1) % 48);
   if (s_move_anim > 0) s_move_anim--;
+  if (s_toast_ticks > 0) s_toast_ticks--;
 
   s_scroll_y = ease_toward(s_scroll_y, s_target_scroll_y);
   s_notch_y = ease_toward(s_notch_y, s_target_notch_y);
@@ -182,17 +186,6 @@ static void draw_diamond(GContext *ctx, int16_t cx, int16_t cy, int16_t rx, int1
     }
     gpath_destroy(p);
   }
-}
-
-static void draw_skyrim_helmet_sketch(GContext *ctx, int16_t cx, int16_t cy) {
-  int16_t bob = (s_pulse_tick % 24 < 12) ? 0 : -1;
-  int16_t y = (int16_t)(cy + bob);
-  graphics_context_set_stroke_color(ctx, COL_SIDEBAR);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_arc(ctx, GRect(cx - 5, y - 4, 10, 9), GOvalScaleModeFitCircle, DEG_TO_TRIGANGLE(270), DEG_TO_TRIGANGLE(90));
-  graphics_draw_line(ctx, GPoint(cx, y - 2), GPoint(cx, y + 5));
-  graphics_draw_line(ctx, GPoint(cx - 4, y - 2), GPoint(cx - 8, y - 6));
-  graphics_draw_line(ctx, GPoint(cx + 4, y - 2), GPoint(cx + 8, y - 6));
 }
 
 static void draw_quill_sketch(GContext *ctx, int16_t cx, int16_t cy, GColor ink, GColor quill_col) {
@@ -470,45 +463,55 @@ static void list_draw(Layer *layer, GContext *ctx) {
     }
   }
 
-  // Header + Dark Shutter at top (always hints scrolling UP finds New Quests!)
-  graphics_context_set_fill_color(ctx, COL_PARCHMENT);
+  // Full-width Dark Red Header + Integrated Sleek Pulldown Shutter!
+  graphics_context_set_fill_color(ctx, COL_SIDEBAR_DARK);
   graphics_fill_rect(ctx, GRect(0, 0, SIDEBAR_X, HEADER_H), 0, GCornerNone);
-  draw_skyrim_helmet_sketch(ctx, 18, 12);
-  graphics_context_set_text_color(ctx, COL_INK);
+
+  // White/gold Skyrim helmet sketch on dark red header
+  int16_t bob = (s_pulse_tick % 24 < 12) ? 0 : -1;
+  int16_t hy = (int16_t)(12 + bob);
+  graphics_context_set_stroke_color(ctx, GColorWhite);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_arc(ctx, GRect(13, hy - 4, 10, 9), GOvalScaleModeFitCircle, DEG_TO_TRIGANGLE(270), DEG_TO_TRIGANGLE(90));
+  graphics_draw_line(ctx, GPoint(18, hy - 2), GPoint(18, hy + 5));
+  graphics_draw_line(ctx, GPoint(14, hy - 2), GPoint(10, hy - 6));
+  graphics_draw_line(ctx, GPoint(22, hy - 2), GPoint(26, hy - 6));
+
+  graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "QUEST LOG", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(30, 3, 92, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   char count_buf[12];
   snprintf(count_buf, sizeof(count_buf), "%u", (unsigned)st->quest_count);
-  graphics_context_set_text_color(ctx, COL_SIDEBAR);
+  graphics_context_set_text_color(ctx, COL_GOLD);
   graphics_draw_text(ctx, count_buf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(124, 3, 30, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   if (s_top_popup_selected) {
-    GRect pop = GRect(4, HEADER_H, SIDEBAR_X - 8, TOP_POPUP_H);
+    GRect pop = GRect(0, HEADER_H, SIDEBAR_X, TOP_POPUP_H);
     graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
-    graphics_fill_rect(ctx, pop, 5, GCornersBottom);
+    graphics_fill_rect(ctx, pop, 0, GCornerNone);
     graphics_context_set_stroke_color(ctx, COL_GOLD);
     graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_round_rect(ctx, pop, 5);
+    graphics_draw_line(ctx, GPoint(0, HEADER_H + TOP_POPUP_H - 1), GPoint(SIDEBAR_X, HEADER_H + TOP_POPUP_H - 1));
     draw_quill_sketch(ctx, 18, (int16_t)(HEADER_H + 14), GColorWhite, COL_GOLD);
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, "New Quests",
                        fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(30, HEADER_H + 2, SIDEBAR_X - 38, 22),
+                       GRect(30, HEADER_H + 2, SIDEBAR_X - 34, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   } else {
-    // Slim dark shutter peek at top edge
-    GRect shut = GRect(16, HEADER_H, SIDEBAR_X - 32, SHUTTER_H);
+    // Full-width dark shutter strip integrated under the dark-red header
+    GRect shut = GRect(0, HEADER_H, SIDEBAR_X, SHUTTER_H);
     graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
-    graphics_fill_rect(ctx, shut, 4, GCornersBottom);
+    graphics_fill_rect(ctx, shut, 0, GCornerNone);
     int16_t cx = (int16_t)(SIDEBAR_X / 2);
     graphics_context_set_stroke_color(ctx, COL_GOLD);
     graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_line(ctx, GPoint(cx - 4, HEADER_H + 6), GPoint(cx, HEADER_H + 3));
-    graphics_draw_line(ctx, GPoint(cx, HEADER_H + 3), GPoint(cx + 4, HEADER_H + 6));
+    graphics_draw_line(ctx, GPoint(cx - 5, HEADER_H + 6), GPoint(cx, HEADER_H + 3));
+    graphics_draw_line(ctx, GPoint(cx, HEADER_H + 3), GPoint(cx + 5, HEADER_H + 6));
   }
 
   // Right Sidebar
@@ -562,6 +565,20 @@ static void list_draw(Layer *layer, GContext *ctx) {
         graphics_draw_line(ctx, GPoint(icon_cx + d, icon_cy + d), GPoint(icon_cx + d + 2, icon_cy + d + 2));
       }
     }
+  }
+
+  // Status Toast Popup (Refresh complete / No new quests found / etc.)
+  if (s_toast_ticks > 0 && s_toast_text[0]) {
+    GRect toast = GRect(10, 192, SIDEBAR_X - 20, 26);
+    graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
+    graphics_fill_rect(ctx, toast, 6, GCornersAll);
+    graphics_context_set_stroke_color(ctx, COL_GOLD);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_round_rect(ctx, toast, 6);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, s_toast_text, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(toast.origin.x + 4, toast.origin.y + 4, toast.size.w - 8, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
 
@@ -860,6 +877,14 @@ void quest_list_deinit(void) {
 }
 
 void quest_list_mark_dirty(void) {
+  const QuestLogState *st = quest_store_get();
+  if (st->status_text[0] && strcmp(st->status_text, s_last_status_seen) != 0) {
+    strncpy(s_last_status_seen, st->status_text, sizeof(s_last_status_seen) - 1);
+    s_last_status_seen[sizeof(s_last_status_seen) - 1] = '\0';
+    strncpy(s_toast_text, st->status_text, sizeof(s_toast_text) - 1);
+    s_toast_text[sizeof(s_toast_text) - 1] = '\0';
+    s_toast_ticks = 50;
+  }
   update_targets();
   ensure_timer_running();
   if (s_layer) layer_mark_dirty(s_layer);

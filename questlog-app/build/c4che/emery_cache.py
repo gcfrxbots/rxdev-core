@@ -45,7 +45,7 @@ PEBBLE_SDK_ROOT = '/root/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble'
 PLATFORM = {'NAME': 'emery', 'MAX_APP_BINARY_SIZE': 131072, 'MAX_APP_MEMORY_SIZE': 131072, 'MAX_WORKER_MEMORY_SIZE': 10240, 'MAX_RESOURCES_SIZE_APPSTORE': 262144, 'MAX_RESOURCES_SIZE': 1048576, 'DEFINES': ['PBL_PLATFORM_EMERY', 'PBL_COLOR', 'PBL_RECT', 'PBL_MICROPHONE', 'PBL_SMARTSTRAP', 'PBL_HEALTH', 'PBL_SMARTSTRAP_POWER', 'PBL_COMPASS', 'PBL_TOUCH', 'PBL_RGB_BACKLIGHT', 'PBL_SPEAKER', 'PBL_DISPLAY_WIDTH=200', 'PBL_DISPLAY_HEIGHT=228'], 'BUILD_DIR': 'emery', 'BUNDLE_BIN_DIR': 'emery', 'ADDITIONAL_TEXT_LINES_FOR_PEBBLE_H': [], 'HAS_MODDABLE_XS': True, 'MAX_FONT_GLYPH_SIZE': 512, 'TAGS': ['emery', 'color', 'rect', 'mic', 'strap', 'health', 'strappower', 'compass', 'touch', 'speaker', '200w', '228h']}
 PLATFORM_NAME = 'emery'
 PREFIX = '/usr/local'
-PROJECT_INFO = {'displayName': 'Quest Log', 'uuid': 'b27d5143-ae60-4c9d-af81-4a1d6c0e5004', 'sdkVersion': '3', 'enableMultiJS': False, 'targetPlatforms': ['emery'], 'watchapp': {'watchface': False}, 'companionApp': {'android': {'url': 'https://github.com/gcfrxbots/rxdev-pebble-core', 'apps': [{'package': 'com.keepebble.companion'}]}}, 'messageKeys': {}, 'resources': {'media': [{'type': 'bitmap', 'name': 'IMAGE_MENU_ICON', 'file': 'images/menu_icon.png', 'menuIcon': True}]}, 'name': 'questlog', 'shortName': 'Quest Log', 'longName': 'Quest Log', 'versionLabel': '1.7.0', 'companyName': 'RxDev', 'manifestVersion': 2, 'appKeys': {}}
+PROJECT_INFO = {'displayName': 'Quest Log', 'uuid': 'b27d5143-ae60-4c9d-af81-4a1d6c0e5004', 'sdkVersion': '3', 'enableMultiJS': False, 'targetPlatforms': ['emery'], 'watchapp': {'watchface': False}, 'companionApp': {'android': {'url': 'https://github.com/gcfrxbots/rxdev-pebble-core', 'apps': [{'package': 'com.keepebble.companion'}]}}, 'messageKeys': {}, 'resources': {'media': [{'type': 'bitmap', 'name': 'IMAGE_MENU_ICON', 'file': 'images/menu_icon.png', 'menuIcon': True}]}, 'name': 'questlog', 'shortName': 'Quest Log', 'longName': 'Quest Log', 'versionLabel': '1.8.0', 'companyName': 'RxDev', 'manifestVersion': 2, 'appKeys': {}}
 REQUESTED_PLATFORMS = ['emery']
 RESOURCES_JSON = [{'type': 'bitmap', 'name': 'IMAGE_MENU_ICON', 'file': 'images/menu_icon.png', 'menuIcon': True}]
 RPATH_ST = '-Wl,-rpath,%s'
@@ -60,7 +60,7 @@ STLIB_MARKER = None
 STLIB_ST = '-l%s'
 SUPPORTED_PLATFORMS = ['emery', 'basalt', 'chalk', 'diorite', 'aplite', 'gabbro', 'flint']
 TARGET_PLATFORMS = ['emery']
-TIMESTAMP = 1797809505
+TIMESTAMP = 1797809978
 USE_GROUPS = True
 VERBOSE = 0
 WEBPACK = ['/root/.local/share/pebble-sdk/SDKs/current/node_modules/.bin/webpack']

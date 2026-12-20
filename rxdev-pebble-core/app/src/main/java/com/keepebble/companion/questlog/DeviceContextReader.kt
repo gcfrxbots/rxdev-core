@@ -33,7 +33,8 @@ object DeviceContextReader {
         val canResolveNames = hasContactsPermission(context)
         val out = ArrayList<String>()
 
-        fun appendRow(rawAddr: String, rawBody: String, isSent: Boolean) {
+        val dateFmt = java.text.SimpleDateFormat("MMM d", java.util.Locale.US)
+        fun appendRow(rawAddr: String, rawBody: String, isSent: Boolean, dateMs: Long) {
             val body = rawBody.replace(Regex("\\s+"), " ").trim()
             if (body.length < 4 || isSpamText(body)) return
             val contactName = if (canResolveNames && rawAddr.isNotEmpty()) {
@@ -51,7 +52,8 @@ object DeviceContextReader {
                 rawAddr.isNotEmpty() -> rawAddr
                 else -> "Text"
             }
-            out.add("$sender: ${body.take(180)}")
+            val datePrefix = if (dateMs > 0L) "[${dateFmt.format(java.util.Date(dateMs))}] " else ""
+            out.add("$datePrefix$sender: ${body.take(180)}")
         }
 
         runCatching {
@@ -72,11 +74,13 @@ object DeviceContextReader {
                 val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
                 val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
                 val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
                 while (c.moveToNext() && out.size < maxMessages) {
                     appendRow(
                         rawAddr = c.getString(addrIdx)?.trim().orEmpty(),
                         rawBody = c.getString(bodyIdx).orEmpty(),
                         isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT,
+                        dateMs = c.getLong(dateIdx),
                     )
                 }
             }
@@ -91,11 +95,13 @@ object DeviceContextReader {
                     val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
                     val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
                     val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                    val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
                     while (c.moveToNext() && out.size < maxMessages) {
                         appendRow(
                             rawAddr = c.getString(addrIdx)?.trim().orEmpty(),
                             rawBody = c.getString(bodyIdx).orEmpty(),
                             isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT,
+                            dateMs = c.getLong(dateIdx),
                         )
                     }
                 }

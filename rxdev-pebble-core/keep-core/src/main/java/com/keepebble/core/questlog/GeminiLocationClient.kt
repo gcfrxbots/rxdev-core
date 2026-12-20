@@ -57,6 +57,7 @@ class GeminiLocationClient(
         val title: String,
         val reason: String,
         val dueLabel: String,
+        val dueEpochMs: Long? = null,
         val kind: InferredKind,
         val locationLabel: String,
         val queries: List<String>,
@@ -229,11 +230,15 @@ class GeminiLocationClient(
             return@withContext Result.success(emptyList())
         }
 
+        val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date())
         val prompt = """
             You are a proactive personal quest recommender for a smartwatch task list app.
+            Current local date/time: $nowStr.
             Analyze the user's recent personal text messages (from saved contacts), high-priority primary emails, calendar events, and contacts to suggest up to 3 NEW actionable tasks/errands they haven't added yet.
             STRICTLY IGNORE spam, marketing, newsletters, shipping/bank alerts, OTP codes, and automated notifications.
-            For example, if a contact texts "Can you buy some cheese for tonight?", recommend {"title":"Buy cheese","reason":"From text: buy some cheese","due":"Today","kind":"PLACE","locationLabel":"Grocery Store","queries":["grocery store","supermarket"]}.
+            IMPORTANT: Whenever a text or email mentions a specific date or time (e.g. "Dec 18 at 2pm", "Tomorrow at 5pm", "Friday 3:30pm"), ALWAYS preserve it accurately in "due" (e.g. "Dec 18 2:00 PM") AND provide "dueIso" (e.g. "2026-12-18T14:00").
+            For example, if a contact texts "Can you buy some cheese for tonight?", recommend {"title":"Buy cheese","reason":"From text: buy some cheese","due":"Tonight","dueIso":"","kind":"PLACE","locationLabel":"Grocery Store","queries":["grocery store","supermarket"]}.
 
             Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
             Home label: ${homeLabel ?: "Home"}
@@ -244,12 +249,13 @@ class GeminiLocationClient(
             Upcoming Calendar: ${JSONArrayString(calendarTitles.take(15))}
             Contacts with addresses: ${JSONArrayString(contactAddresses.take(15))}
 
-            Return ONLY a JSON array of up to 4 objects:
+            Return ONLY a JSON array of up to 3 objects:
             [
               {
                 "title": "<short actionable task, e.g. 'Buy cheese'>",
                 "reason": "<short source note, e.g. 'Text from Sarah: grab cheese'>",
-                "due": "<e.g. 'Today', 'Tonight', 'Tomorrow', or 'Anytime'>",
+                "due": "<exact date/time if mentioned, e.g. 'Dec 18 2:00 PM', else 'Today' or 'Anytime'>",
+                "dueIso": "<ISO local datetime yyyy-MM-ddTHH:mm if mentioned, else ''>",
                 "kind": "HOME" | "PLACE" | "UNKNOWN",
                 "locationLabel": "<short place name, e.g. 'Grocery Store' or 'Home'>",
                 "queries": ["<local OSM search query>", "<fallback query>"]
@@ -553,6 +559,8 @@ class GeminiLocationClient(
             if (title.isEmpty()) continue
             val reason = obj["reason"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val due = obj["due"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { "Anytime" }
+            val dueIso = obj["dueIso"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val dueEpochMs = parseDueIso(dueIso)
             val kind = when (obj["kind"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()) {
                 "HOME" -> InferredKind.HOME
                 "PLACE" -> InferredKind.PLACE
@@ -563,9 +571,21 @@ class GeminiLocationClient(
                 runCatching { qEl.jsonArray }.getOrNull()
             }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
-            out.add(RecommendedQuest(title, reason, due, kind, locLabel, queries))
+            out.add(RecommendedQuest(title, reason, due, dueEpochMs, kind, locLabel, queries))
         }
         return out
+    }
+
+    private fun parseDueIso(dueIso: String): Long? {
+        if (dueIso.isBlank()) return null
+        val patterns = listOf("yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd")
+        for (p in patterns) {
+            val ms = runCatching {
+                java.text.SimpleDateFormat(p, java.util.Locale.US).parse(dueIso)?.time
+            }.getOrNull()
+            if (ms != null) return ms
+        }
+        return null
     }
 
     companion object {
