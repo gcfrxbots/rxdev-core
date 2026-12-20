@@ -13,6 +13,9 @@
 #define CONTENT_W     (SIDEBAR_X - CONTENT_X - 10)
 #define FIND_BTN_Y    184
 #define FIND_BTN_H    34
+#define FIND_BTN_W    88
+#define DEL_BTN_X     (CONTENT_X + FIND_BTN_W + 6)
+#define DEL_BTN_W     (CONTENT_W - FIND_BTN_W - 6)
 #define ICON_STRIDE   46
 #define NOTCH_Y       58
 
@@ -236,6 +239,15 @@ static void trigger_ai_find(void) {
   }
 }
 
+static void trigger_delete(void) {
+  if (s_celebrating) return;
+  vibes_double_pulse();
+  if (s_complete_cb) s_complete_cb(s_quest_idx);
+  if (s_win) {
+    window_stack_remove(s_win, true);
+  }
+}
+
 static void detail_draw(Layer *layer, GContext *ctx) {
   (void)layer;
   graphics_context_set_fill_color(ctx, COL_PARCHMENT);
@@ -256,17 +268,21 @@ static void detail_draw(Layer *layer, GContext *ctx) {
   int16_t x0 = CONTENT_X;
   int16_t y = 10;
 
-  // 1. Top meta row: Skyrim mini-diamond + Due + Quest counter
+  // 1. Top meta row: Skyrim mini-diamond + Date (if not Anytime) + Quest counter
   draw_diamond(ctx, (int16_t)(x0 + 4), (int16_t)(y + 10), 4, 5,
                (flags & FLAG_ACTIVE) ? COL_GOLD : COL_SIDEBAR, COL_SIDEBAR_DARK);
   char meta[48];
-  snprintf(meta, sizeof(meta), "%s · %u/%u",
-           due[0] ? due : src,
-           (unsigned)(s_quest_idx + 1),
-           (unsigned)st->quest_count);
+  bool show_due = due[0] && strcmp(due, "Anytime") != 0;
+  if (show_due) {
+    snprintf(meta, sizeof(meta), "%s · %u/%u",
+             due, (unsigned)(s_quest_idx + 1), (unsigned)st->quest_count);
+  } else {
+    snprintf(meta, sizeof(meta), "%s · %u/%u",
+             src, (unsigned)(s_quest_idx + 1), (unsigned)st->quest_count);
+  }
   graphics_context_set_text_color(ctx, (flags & FLAG_IS_OVERDUE) ? COL_SIDEBAR : COL_INK_MUTED);
-  graphics_draw_text(ctx, meta, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(x0 + 13, y, CONTENT_W - 55, 22),
+  graphics_draw_text(ctx, meta, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(x0 + 13, y + 2, CONTENT_W - 55, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   if (flags & FLAG_ACTIVE) {
@@ -297,27 +313,36 @@ static void detail_draw(Layer *layer, GContext *ctx) {
   y = (int16_t)(y + 6);
 
   // 4. Notes (flows cleanly in same view)
-  const char *body_txt = notes[0] ? notes : "SEL: Start Quest · UP/DN: Browse";
+  const char *body_txt = notes[0] ? notes : "SEL: Start · HOLD DN: Delete";
   graphics_context_set_text_color(ctx, COL_INK_MUTED);
   graphics_draw_text(ctx, body_txt, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(x0, y, CONTENT_W, FIND_BTN_Y - y - 6),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  // 5. Single clean "Find Location" button with Gemini 4-point sparkle icon
-  GRect find_btn = GRect(CONTENT_X, FIND_BTN_Y, CONTENT_W, FIND_BTN_H);
+  // 5. Action row: "Find Loc" (Gemini sparkle) + "Delete"
+  GRect find_btn = GRect(CONTENT_X, FIND_BTN_Y, FIND_BTN_W, FIND_BTN_H);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, find_btn, 6, GCornersAll);
   graphics_context_set_stroke_color(ctx, COL_SIDEBAR);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_round_rect(ctx, find_btn, 6);
 
-  int16_t spark_r = (s_pulse_tick % 20 < 10) ? 8 : 7;
-  draw_gemini_sparkle(ctx, (int16_t)(CONTENT_X + 16), (int16_t)(FIND_BTN_Y + FIND_BTN_H / 2), spark_r, COL_SIDEBAR);
+  int16_t spark_r = (s_pulse_tick % 20 < 10) ? 7 : 6;
+  draw_gemini_sparkle(ctx, (int16_t)(CONTENT_X + 13), (int16_t)(FIND_BTN_Y + FIND_BTN_H / 2), spark_r, COL_SIDEBAR);
   graphics_context_set_text_color(ctx, COL_SIDEBAR);
-  graphics_draw_text(ctx, "Find Location",
-                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(CONTENT_X + 28, FIND_BTN_Y + 5, CONTENT_W - 34, 24),
+  graphics_draw_text(ctx, "Find Loc",
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(CONTENT_X + 23, FIND_BTN_Y + 7, FIND_BTN_W - 25, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+  GRect del_btn = GRect(DEL_BTN_X, FIND_BTN_Y, DEL_BTN_W, FIND_BTN_H);
+  graphics_context_set_fill_color(ctx, COL_SIDEBAR);
+  graphics_fill_rect(ctx, del_btn, 6, GCornersAll);
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(ctx, "Delete",
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(DEL_BTN_X, FIND_BTN_Y + 7, DEL_BTN_W, 20),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   // 6. Pebble Timeline Right Sidebar showing ALL scrollable quest symbols!
   graphics_context_set_fill_color(ctx, COL_SIDEBAR);
@@ -461,12 +486,18 @@ static void select_long_click(ClickRecognizerRef r, void *ctx) {
   trigger_ai_find();
 }
 
+static void down_long_click(ClickRecognizerRef r, void *ctx) {
+  (void)r; (void)ctx;
+  trigger_delete();
+}
+
 static void click_config(void *ctx) {
   (void)ctx;
   window_single_click_subscribe(BUTTON_ID_UP, up_click);
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click);
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
   window_long_click_subscribe(BUTTON_ID_SELECT, 600, select_long_click, NULL);
+  window_long_click_subscribe(BUTTON_ID_DOWN, 600, down_long_click, NULL);
 }
 
 #ifdef PBL_PLATFORM_EMERY
@@ -475,8 +506,10 @@ static void detail_touch_handler(const TouchEvent *event, void *context) {
   if (!event || event->type != TouchEvent_Liftoff) return;
   if (s_celebrating) return;
 
-  if (event->y >= FIND_BTN_Y - 4 && event->x < SIDEBAR_X) {
+  if (event->y >= FIND_BTN_Y - 4 && event->x < DEL_BTN_X) {
     trigger_ai_find();
+  } else if (event->y >= FIND_BTN_Y - 4 && event->x < SIDEBAR_X) {
+    trigger_delete();
   } else if (event->y < FIND_BTN_Y - 4 && event->x < SIDEBAR_X) {
     trigger_activate();
   }

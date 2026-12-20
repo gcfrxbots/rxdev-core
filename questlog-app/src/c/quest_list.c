@@ -7,8 +7,9 @@
 
 #define EMERY_W       200
 #define EMERY_H       228
-#define HEADER_H      26
-#define VIEW_TOP      28
+#define HEADER_H      25
+#define SHUTTER_H     9
+#define VIEW_TOP      (HEADER_H + SHUTTER_H)
 #define VIEW_BOTTOM   228
 #define VIEW_H        (VIEW_BOTTOM - VIEW_TOP)
 
@@ -16,9 +17,10 @@
 #define SIDEBAR_X     (EMERY_W - SIDEBAR_W)
 #define CONTENT_X     10
 #define CONTENT_W     (SIDEBAR_X - CONTENT_X - 10)
-#define ROW_STRIDE    78
-#define CONTENT_PAD   6
+#define ROW_STRIDE    82
+#define CONTENT_PAD   4
 #define TOP_POPUP_H   28
+#define MAX_SUG_ITEMS 3
 
 #define COL_PARCHMENT     GColorFromRGB(0xFF, 0xFC, 0xF0)
 #define COL_SIDEBAR       GColorFromRGB(0x9E, 0x2A, 0x2B)
@@ -28,6 +30,14 @@
 #define COL_INK           GColorBlack
 #define COL_INK_MUTED     GColorFromRGB(0x78, 0x68, 0x58)
 #define COL_DIVIDER       GColorFromRGB(0xD8, 0xC8, 0xA8)
+
+typedef struct {
+  uint8_t server_idx;
+  char title[48];
+  char loc[32];
+  char due[24];
+  char reason[84];
+} SugItem;
 
 static Window *s_win = NULL;
 static Layer *s_layer = NULL;
@@ -47,13 +57,12 @@ static int16_t s_target_notch_y = VIEW_TOP + 36;
 static uint8_t s_pulse_tick = 0;
 static uint8_t s_move_anim = 0;
 
-// Interactive suggestion modal state
-static bool s_sug_active = false;
-static uint8_t s_sug_idx = 0;
-static char s_sug_title[48] = "";
-static char s_sug_loc[32] = "";
-static char s_sug_due[24] = "";
-static char s_sug_reason[84] = "";
+// 3-item Dark "New Quests" screen + detail sub-view
+static bool s_sug_mode = false;
+static bool s_sug_detail = false;
+static uint8_t s_sug_count = 0;
+static uint8_t s_sug_sel = 0;
+static SugItem s_sug_items[MAX_SUG_ITEMS];
 
 #ifdef PBL_PLATFORM_EMERY
 #define TOUCH_DRAG_SLOP_PX 8
@@ -72,7 +81,7 @@ static void soft_tick_vibe(void) {
 static int total_rows(void) {
   const QuestLogState *st = quest_store_get();
   if (st->quest_count == 0) return 0;
-  return (int)st->quest_count + 1; // quests + Refresh
+  return (int)st->quest_count + 1;
 }
 
 static int16_t max_scroll_y(void) {
@@ -303,17 +312,92 @@ static void draw_empty_timeline_mascot(GContext *ctx, int16_t cx, int16_t cy, co
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
+static void draw_suggestions_screen(GContext *ctx) {
+  graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
+  graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
+
+  // Header
+  draw_quill_sketch(ctx, 20, 15, GColorWhite, COL_GOLD);
+  char hdr[28];
+  snprintf(hdr, sizeof(hdr), "NEW QUESTS (%u)", (unsigned)s_sug_count);
+  graphics_context_set_text_color(ctx, COL_GOLD);
+  graphics_draw_text(ctx, hdr, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(34, 6, EMERY_W - 44, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_context_set_stroke_color(ctx, COL_SIDEBAR);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(8, 28), GPoint(EMERY_W - 8, 28));
+
+  if (s_sug_detail && s_sug_sel < s_sug_count) {
+    const SugItem *it = &s_sug_items[s_sug_sel];
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, it->title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(12, 36, EMERY_W - 24, 58),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+    graphics_context_set_text_color(ctx, COL_GOLD);
+    graphics_draw_text(ctx, it->loc[0] ? it->loc : "Home",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(12, 98, EMERY_W - 24, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+    graphics_context_set_text_color(ctx, GColorFromRGB(0xE0, 0xD0, 0xC0));
+    graphics_draw_text(ctx, it->reason, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(12, 128, EMERY_W - 24, 56),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+    GRect btn = GRect(16, 188, EMERY_W - 32, 30);
+    graphics_context_set_fill_color(ctx, COL_SIDEBAR);
+    graphics_fill_rect(ctx, btn, 6, GCornersAll);
+    graphics_context_set_stroke_color(ctx, COL_GOLD);
+    graphics_draw_round_rect(ctx, btn, 6);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, "SEL: Accept Quest", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(16, 193, EMERY_W - 32, 20),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    return;
+  }
+
+  // Show up to 3 new quests on the dark background
+  int16_t stride = 60;
+  for (uint8_t i = 0; i < s_sug_count && i < MAX_SUG_ITEMS; i++) {
+    int16_t ry = (int16_t)(34 + i * stride);
+    bool sel = (i == s_sug_sel);
+    if (sel) {
+      graphics_context_set_fill_color(ctx, COL_SIDEBAR);
+      graphics_fill_rect(ctx, GRect(8, ry, EMERY_W - 16, stride - 6), 6, GCornersAll);
+      graphics_context_set_stroke_color(ctx, COL_GOLD);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_round_rect(ctx, GRect(8, ry, EMERY_W - 16, stride - 6), 6);
+    }
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, s_sug_items[i].title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(14, ry + 4, EMERY_W - 28, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, COL_GOLD);
+    graphics_draw_text(ctx, s_sug_items[i].loc[0] ? s_sug_items[i].loc : "Home",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(14, ry + 29, EMERY_W - 28, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+}
+
 static void list_draw(Layer *layer, GContext *ctx) {
   (void)layer;
+  if (s_sug_mode) {
+    draw_suggestions_screen(ctx);
+    return;
+  }
+
   const QuestLogState *st = quest_store_get();
 
   graphics_context_set_fill_color(ctx, COL_PARCHMENT);
   graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
 
-  int16_t list_top_offset = s_top_popup_selected ? (TOP_POPUP_H + 4) : 0;
+  int16_t list_top_offset = s_top_popup_selected ? (TOP_POPUP_H + 2) : 0;
 
   if (st->quest_count == 0) {
-    draw_empty_timeline_mascot(ctx, (SIDEBAR_X - 8) / 2, 108, st);
+    draw_empty_timeline_mascot(ctx, (SIDEBAR_X - 8) / 2, 112, st);
   } else {
     int rows = total_rows();
     for (int i = 0; i < rows; i++) {
@@ -333,39 +417,44 @@ static void list_draw(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, selected ? COL_SIDEBAR : COL_INK_MUTED);
         graphics_draw_text(ctx, "Refresh Quests",
                            fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                           GRect(CONTENT_X, item_y + 20, CONTENT_W, 30),
+                           GRect(CONTENT_X, item_y + 22, CONTENT_W, 30),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       } else {
         const QuestSummary *q = &st->quests[i];
         bool is_active = (q->flags & FLAG_ACTIVE) != 0;
         bool is_overdue = (q->flags & FLAG_IS_OVERDUE) != 0;
+        bool has_due = q->due[0] && strcmp(q->due, "Anytime") != 0;
 
-        const char *due_str = q->due[0] ? q->due : "Anytime";
-        graphics_context_set_text_color(ctx, (is_active || is_overdue) ? COL_SIDEBAR : COL_INK);
-        graphics_draw_text(ctx, due_str,
-                           fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                           GRect(CONTENT_X, item_y + 1, CONTENT_W - 48, 22),
-                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+        if (has_due) {
+          graphics_context_set_text_color(ctx, (is_active || is_overdue) ? COL_SIDEBAR : COL_INK_MUTED);
+          graphics_draw_text(ctx, q->due,
+                             fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                             GRect(CONTENT_X, item_y, CONTENT_W - 44, 16),
+                             GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+        }
 
         if (is_active || is_overdue) {
           graphics_context_set_text_color(ctx, is_active ? COL_GOLD : COL_SIDEBAR);
           graphics_draw_text(ctx, is_active ? "ACTIVE" : "LATE",
                              fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                             GRect(CONTENT_X + CONTENT_W - 48, item_y + 4, 48, 18),
+                             GRect(CONTENT_X + CONTENT_W - 44, item_y, 44, 16),
                              GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
         }
 
+        // Prioritize showing more of the quest title (up to 2 lines!)
+        int16_t title_y = has_due ? (int16_t)(item_y + 15) : (int16_t)(item_y + 3);
+        int16_t title_h = has_due ? 44 : 52;
         graphics_context_set_text_color(ctx, selected ? COL_INK : GColorFromRGB(0x38, 0x2E, 0x24));
         graphics_draw_text(ctx, q->title,
                            fonts_get_system_font(selected ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_24),
-                           GRect(CONTENT_X, item_y + 20, CONTENT_W, 28),
+                           GRect(CONTENT_X, title_y, CONTENT_W, title_h),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         const char *loc_str = q->loc[0] ? q->loc : "Home";
         graphics_context_set_text_color(ctx, COL_INK_MUTED);
         graphics_draw_text(ctx, loc_str,
-                           fonts_get_system_font(FONT_KEY_GOTHIC_18),
-                           GRect(CONTENT_X, item_y + 48, CONTENT_W, 22),
+                           fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                           GRect(CONTENT_X, item_y + 58, CONTENT_W, 18),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
 
@@ -381,44 +470,46 @@ static void list_draw(Layer *layer, GContext *ctx) {
     }
   }
 
-  // Small darker-colored "New Quests" popup at top when scrolled up past top quest!
-  if (s_top_popup_selected) {
-    GRect pop = GRect(CONTENT_X - 2, VIEW_TOP + 2, CONTENT_W + 4, TOP_POPUP_H);
-    graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
-    graphics_fill_rect(ctx, pop, 6, GCornersAll);
-    graphics_context_set_stroke_color(ctx, COL_GOLD);
-    graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_round_rect(ctx, pop, 6);
-    draw_quill_sketch(ctx, (int16_t)(pop.origin.x + 14), (int16_t)(pop.origin.y + 14), GColorWhite, COL_GOLD);
-    graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, "New Quests",
-                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(pop.origin.x + 26, pop.origin.y + 2, pop.size.w - 30, 22),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  }
-
-  // Header masked AFTER list items
+  // Header + Dark Shutter at top (always hints scrolling UP finds New Quests!)
   graphics_context_set_fill_color(ctx, COL_PARCHMENT);
-  graphics_fill_rect(ctx, GRect(0, 0, SIDEBAR_X, HEADER_H + 2), 0, GCornerNone);
-  draw_skyrim_helmet_sketch(ctx, 18, 13);
+  graphics_fill_rect(ctx, GRect(0, 0, SIDEBAR_X, HEADER_H), 0, GCornerNone);
+  draw_skyrim_helmet_sketch(ctx, 18, 12);
   graphics_context_set_text_color(ctx, COL_INK);
   graphics_draw_text(ctx, "QUEST LOG", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(30, 4, 92, 18),
+                     GRect(30, 3, 92, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   char count_buf[12];
   snprintf(count_buf, sizeof(count_buf), "%u", (unsigned)st->quest_count);
   graphics_context_set_text_color(ctx, COL_SIDEBAR);
   graphics_draw_text(ctx, count_buf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(124, 4, 30, 18),
+                     GRect(124, 3, 30, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  int16_t hmid = (int16_t)((8 + SIDEBAR_X - 6) / 2);
-  graphics_context_set_stroke_color(ctx, COL_DIVIDER);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(8, HEADER_H), GPoint(hmid - 5, HEADER_H));
-  graphics_draw_line(ctx, GPoint(hmid + 5, HEADER_H), GPoint(SIDEBAR_X - 6, HEADER_H));
-  draw_diamond(ctx, hmid, HEADER_H, 3, 3, COL_GOLD, COL_SIDEBAR_DARK);
+  if (s_top_popup_selected) {
+    GRect pop = GRect(4, HEADER_H, SIDEBAR_X - 8, TOP_POPUP_H);
+    graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
+    graphics_fill_rect(ctx, pop, 5, GCornersBottom);
+    graphics_context_set_stroke_color(ctx, COL_GOLD);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_round_rect(ctx, pop, 5);
+    draw_quill_sketch(ctx, 18, (int16_t)(HEADER_H + 14), GColorWhite, COL_GOLD);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, "New Quests",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(30, HEADER_H + 2, SIDEBAR_X - 38, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  } else {
+    // Slim dark shutter peek at top edge
+    GRect shut = GRect(16, HEADER_H, SIDEBAR_X - 32, SHUTTER_H);
+    graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
+    graphics_fill_rect(ctx, shut, 4, GCornersBottom);
+    int16_t cx = (int16_t)(SIDEBAR_X / 2);
+    graphics_context_set_stroke_color(ctx, COL_GOLD);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_line(ctx, GPoint(cx - 4, HEADER_H + 6), GPoint(cx, HEADER_H + 3));
+    graphics_draw_line(ctx, GPoint(cx, HEADER_H + 3), GPoint(cx + 4, HEADER_H + 6));
+  }
 
   // Right Sidebar
   graphics_context_set_fill_color(ctx, COL_SIDEBAR);
@@ -472,45 +563,6 @@ static void list_draw(Layer *layer, GContext *ctx) {
       }
     }
   }
-
-  // Interactive "New Quest?" Recommendation Popup (Accept or Skip!)
-  if (s_sug_active) {
-    GRect modal = GRect(10, 26, EMERY_W - 20, 178);
-    graphics_context_set_fill_color(ctx, COL_POPUP_DARK);
-    graphics_fill_rect(ctx, modal, 10, GCornersAll);
-    graphics_context_set_stroke_color(ctx, COL_GOLD);
-    graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_round_rect(ctx, modal, 10);
-
-    draw_quill_sketch(ctx, 32, 46, GColorWhite, COL_GOLD);
-    graphics_context_set_text_color(ctx, COL_GOLD);
-    graphics_draw_text(ctx, "NEW QUEST?", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(46, 36, modal.size.w - 48, 18),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-    graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, s_sug_title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(18, 60, modal.size.w - 16, 54),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-    graphics_context_set_text_color(ctx, COL_GOLD);
-    graphics_draw_text(ctx, s_sug_loc[0] ? s_sug_loc : "Home",
-                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(18, 114, modal.size.w - 16, 22),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-    graphics_context_set_text_color(ctx, GColorFromRGB(0xE0, 0xD0, 0xC0));
-    graphics_draw_text(ctx, s_sug_reason,
-                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(18, 138, modal.size.w - 16, 34),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-    graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, "SEL: Add  ·  DN: Skip",
-                       fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(14, 178, modal.size.w - 8, 20),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  }
 }
 
 static void activate_row(int idx) {
@@ -529,7 +581,14 @@ static void activate_row(int idx) {
 
 static void up_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
-  if (s_sug_active) return;
+  if (s_sug_mode) {
+    if (!s_sug_detail && s_sug_sel > 0) {
+      s_sug_sel--;
+      soft_tick_vibe();
+      if (s_layer) layer_mark_dirty(s_layer);
+    }
+    return;
+  }
   if (s_top_popup_selected) return;
   if (s_selected_idx == 0) {
     s_top_popup_selected = true;
@@ -550,11 +609,12 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
 
 static void down_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
-  if (s_sug_active) {
-    s_sug_active = false;
-    soft_tick_vibe();
-    if (s_suggest_action_cb) s_suggest_action_cb(s_sug_idx, false);
-    if (s_layer) layer_mark_dirty(s_layer);
+  if (s_sug_mode) {
+    if (!s_sug_detail && s_sug_sel + 1 < s_sug_count) {
+      s_sug_sel++;
+      soft_tick_vibe();
+      if (s_layer) layer_mark_dirty(s_layer);
+    }
     return;
   }
   if (s_top_popup_selected) {
@@ -578,13 +638,31 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
   }
 }
 
+static void accept_current_suggestion(void) {
+  if (s_sug_sel >= s_sug_count) return;
+  uint8_t srv_idx = s_sug_items[s_sug_sel].server_idx;
+  vibes_double_pulse();
+  if (s_suggest_action_cb) s_suggest_action_cb(srv_idx, true);
+  for (uint8_t i = s_sug_sel; i + 1 < s_sug_count; i++) {
+    s_sug_items[i] = s_sug_items[i + 1];
+  }
+  s_sug_count--;
+  if (s_sug_sel >= s_sug_count && s_sug_sel > 0) s_sug_sel--;
+  s_sug_detail = false;
+  if (s_sug_count == 0) s_sug_mode = false;
+  if (s_layer) layer_mark_dirty(s_layer);
+}
+
 static void select_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
-  if (s_sug_active) {
-    s_sug_active = false;
-    vibes_double_pulse();
-    if (s_suggest_action_cb) s_suggest_action_cb(s_sug_idx, true);
-    if (s_layer) layer_mark_dirty(s_layer);
+  if (s_sug_mode) {
+    if (!s_sug_detail) {
+      s_sug_detail = true;
+      soft_tick_vibe();
+      if (s_layer) layer_mark_dirty(s_layer);
+    } else {
+      accept_current_suggestion();
+    }
     return;
   }
   soft_tick_vibe();
@@ -600,8 +678,12 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
 
 static void back_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
-  if (s_sug_active) {
-    s_sug_active = false;
+  if (s_sug_mode) {
+    if (s_sug_detail) {
+      s_sug_detail = false;
+    } else {
+      s_sug_mode = false;
+    }
     if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
@@ -620,12 +702,20 @@ static void click_config(void *ctx) {
 static void list_touch_handler(const TouchEvent *event, void *context) {
   (void)context;
   if (!event) return;
-  if (s_sug_active) {
+  if (s_sug_mode) {
     if (event->type == TouchEvent_Liftoff) {
-      s_sug_active = false;
-      bool accept = (event->x < EMERY_W / 2);
-      if (s_suggest_action_cb) s_suggest_action_cb(s_sug_idx, accept);
-      if (s_layer) layer_mark_dirty(s_layer);
+      if (!s_sug_detail) {
+        if (event->y >= 34) {
+          int hit = (event->y - 34) / 60;
+          if (hit >= 0 && hit < (int)s_sug_count) {
+            s_sug_sel = (uint8_t)hit;
+            s_sug_detail = true;
+            if (s_layer) layer_mark_dirty(s_layer);
+          }
+        }
+      } else {
+        accept_current_suggestion();
+      }
     }
     return;
   }
@@ -665,15 +755,15 @@ static void list_touch_handler(const TouchEvent *event, void *context) {
       bool was_dragging = s_touch_dragging;
       s_touch_active = false;
       s_touch_dragging = false;
-      if (was_active && !was_dragging && event->y >= VIEW_TOP && event->y <= VIEW_BOTTOM) {
-        if (s_top_popup_selected && event->y <= VIEW_TOP + TOP_POPUP_H + 4) {
+      if (was_active && !was_dragging && event->y >= HEADER_H && event->y <= VIEW_BOTTOM) {
+        if (event->y <= VIEW_TOP + (s_top_popup_selected ? TOP_POPUP_H : 0)) {
           s_top_popup_selected = false;
           update_targets();
           if (s_suggest_cb) s_suggest_cb();
           if (s_layer) layer_mark_dirty(s_layer);
           return;
         }
-        int16_t top_off = s_top_popup_selected ? (TOP_POPUP_H + 4) : 0;
+        int16_t top_off = s_top_popup_selected ? (TOP_POPUP_H + 2) : 0;
         int16_t content_y = (int16_t)((event->y - VIEW_TOP - top_off) + s_scroll_y - CONTENT_PAD);
         if (content_y >= 0) {
           int hit_row = content_y / ROW_STRIDE;
@@ -739,7 +829,9 @@ void quest_list_init(QuestListSelectCb select_cb,
   s_suggest_action_cb = suggest_action_cb;
   s_selected_idx = 0;
   s_top_popup_selected = false;
-  s_sug_active = false;
+  s_sug_mode = false;
+  s_sug_detail = false;
+  s_sug_count = 0;
   s_scroll_y = 0;
   s_target_scroll_y = 0;
   s_notch_y = VIEW_TOP + 36;
@@ -780,19 +872,26 @@ void quest_list_on_appear(void) {
 }
 
 void quest_list_show_suggestion(uint8_t idx, const char *title, const char *loc, const char *due, const char *reason) {
-  s_sug_idx = idx;
-  strncpy(s_sug_title, title ? title : "", sizeof(s_sug_title) - 1);
-  s_sug_title[sizeof(s_sug_title) - 1] = '\0';
-  strncpy(s_sug_loc, loc ? loc : "", sizeof(s_sug_loc) - 1);
-  s_sug_loc[sizeof(s_sug_loc) - 1] = '\0';
-  strncpy(s_sug_due, due ? due : "", sizeof(s_sug_due) - 1);
-  s_sug_due[sizeof(s_sug_due) - 1] = '\0';
-  strncpy(s_sug_reason, reason ? reason : "", sizeof(s_sug_reason) - 1);
-  s_sug_reason[sizeof(s_sug_reason) - 1] = '\0';
-  s_sug_active = (s_sug_title[0] != '\0');
-  if (s_sug_active) {
-    vibes_short_pulse();
+  if (idx == 0) {
+    s_sug_count = 0;
+    s_sug_sel = 0;
+    s_sug_detail = false;
   }
+  if (!title || !title[0] || s_sug_count >= MAX_SUG_ITEMS) return;
+
+  SugItem *it = &s_sug_items[s_sug_count++];
+  it->server_idx = idx;
+  strncpy(it->title, title, sizeof(it->title) - 1);
+  it->title[sizeof(it->title) - 1] = '\0';
+  strncpy(it->loc, loc ? loc : "", sizeof(it->loc) - 1);
+  it->loc[sizeof(it->loc) - 1] = '\0';
+  strncpy(it->due, due ? due : "", sizeof(it->due) - 1);
+  it->due[sizeof(it->due) - 1] = '\0';
+  strncpy(it->reason, reason ? reason : "", sizeof(it->reason) - 1);
+  it->reason[sizeof(it->reason) - 1] = '\0';
+
+  s_sug_mode = true;
+  if (idx == 0) vibes_short_pulse();
   ensure_timer_running();
   if (s_layer) layer_mark_dirty(s_layer);
 }

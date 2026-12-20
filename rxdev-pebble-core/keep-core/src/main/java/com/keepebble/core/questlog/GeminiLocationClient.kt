@@ -130,8 +130,9 @@ class GeminiLocationClient(
     ): List<String> = withContext(Dispatchers.IO) {
         val token = gmailBearerToken.trim()
         if (token.isEmpty()) return@withContext emptyList()
+        val encodedQuery = URLEncoder.encode("in:inbox category:primary -category:promotions -category:social", "UTF-8")
         val listReq = Request.Builder()
-            .url("$gmailBaseUrl/messages?q=in:inbox&maxResults=$maxMessages")
+            .url("$gmailBaseUrl/messages?q=$encodedQuery&maxResults=$maxMessages")
             .header("Authorization", "Bearer $token")
             .build()
         val ids = mutableListOf<String>()
@@ -230,8 +231,9 @@ class GeminiLocationClient(
 
         val prompt = """
             You are a proactive personal quest recommender for a smartwatch task list app.
-            Analyze the user's recent text messages, emails, calendar events, and contacts to suggest up to 4 NEW actionable tasks/errands they haven't added yet.
-            For example, if a text says "Can you buy cheese on your way home?", recommend {"title":"Buy cheese","reason":"From text: buy cheese","due":"Today","kind":"PLACE","locationLabel":"Grocery Store","queries":["grocery store","supermarket"]}.
+            Analyze the user's recent personal text messages (from saved contacts), high-priority primary emails, calendar events, and contacts to suggest up to 3 NEW actionable tasks/errands they haven't added yet.
+            STRICTLY IGNORE spam, marketing, newsletters, shipping/bank alerts, OTP codes, and automated notifications.
+            For example, if a contact texts "Can you buy some cheese for tonight?", recommend {"title":"Buy cheese","reason":"From text: buy some cheese","due":"Today","kind":"PLACE","locationLabel":"Grocery Store","queries":["grocery store","supermarket"]}.
 
             Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
             Home label: ${homeLabel ?: "Home"}
@@ -426,8 +428,7 @@ class GeminiLocationClient(
         }
 
         return """
-            You are a location-resolution assistant for a personal task list app.
-            For each task, determine the most likely physical location.
+            Based on the user's current location and what you know about them (Home address, known places, texts from contacts, and primary emails), what physical location would be most optimal for each task?
             $coordsInfo
             Home location label: ${homeLabel ?: "Home"}.
             $learnedInfo
@@ -439,18 +440,17 @@ class GeminiLocationClient(
               {
                 "id": "<task id>",
                 "kind": "HOME" | "PLACE" | "UNKNOWN",
-                "label": "<short clean display name, e.g. 'CVS Pharmacy' or 'Home'>",
+                "label": "<short clean display name, e.g. 'Grocery Store' or 'Home'>",
                 "queries": ["<best geocoding/OSM search query or exact street address>", "<fallback query>"]
               }
             ]
 
             Rules:
-            - DEFAULT TO "HOME" unless another physical destination is SPECIFICALLY mentioned or clearly required by the task!
-            - Use "HOME" for chores, cleaning, cooking, calling/emailing someone, personal reminders, holidays, observances, birthdays, or anything without a clear external venue.
-            - Use "PLACE" ONLY when a specific external business, store, restaurant, barber/salon, clinic, office, gym, airport, or street address is named or clearly needed (e.g. "Go to grocery store" -> ["grocery store", "supermarket"]; "Get hair cut" -> check the provided SMS texts, emails, and contacts FIRST for the user's specific barber shop/salon name or address, otherwise ["barber shop", "hair salon"]).
-            - If an email or text snippet mentions a specific shop name or street address, put that exact name/address first in "queries".
+            - Ask yourself: "Based on the user's current location and what I know about them, what location would be most optimal for this task?"
+            - For errands/shopping (e.g. "Can you go buy some cheese?", "Go to grocery store"), return "PLACE" with queries for the local store type (e.g. ["grocery store", "supermarket"]), so it resolves to their nearest local grocery store.
+            - For appointments/services (e.g. "Get hair cut"), check the texts, emails, and contacts FIRST for the user's specific barber shop/salon name or address; otherwise return "PLACE" with ["barber shop", "hair salon"].
+            - DEFAULT TO "HOME" for chores, cleaning, cooking, calling/emailing, personal reminders, holidays/observances (e.g. "New Year's Day"), or anything without a clear external destination.
             - Prefer local places near the user's coordinates; never suggest a far-away landmark.
-            - If unsure, return "HOME".
 
             Tasks:
             $questsJson

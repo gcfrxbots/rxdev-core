@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T21:54:59Z",
+    "updatedAtUtc":  "2026-12-20T23:33:23Z",
     "core":  {
-                 "versionCode":  31,
-                 "versionName":  "1.15.2",
+                 "versionCode":  32,
+                 "versionName":  "1.15.3",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "d022e90e2881099e07cf893469e623ac9b912862e0ce1a64b189ec84127223cd",
+                 "sha256":  "f0852ae7bd2805a329dab9e7ba860b7d06db6810b66e9f087f9d5a1de189fd04",
                  "sizeBytes":  13643470,
-                 "notes":  "v1.15.2: Default quests to Home unless another location is specifically inferred, search SMS/emails for specifics (e.g. barber shop), and interactive watch suggestion accept/skip"
+                 "notes":  "v1.15.3: Filter SMS to saved contacts + primary Gmail only, refine optimal-location Gemini prompt, and send up to 3 recommendations to watch"
              },
     "watchapps":  [
                       {
@@ -62,15 +62,15 @@
                           "id":  "questlog",
                           "name":  "Quest Log",
                           "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.6.0",
+                          "version":  "1.7.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "questlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "c08cdc5adbd0ddcaa0dc05d38295147b3be39048677713c31947644e6028e575",
-                          "sizeBytes":  22157,
-                          "notes":  "v1.6.0: Small dark \u0027New Quests\u0027 top popup + interactive \u0027NEW QUEST?\u0027 accept/skip modal"
+                          "sha256":  "3b1011afc762ce4fc7fcf9cdf0ad652cbf2da8a85301b0585d97cc080b51d8bc",
+                          "sizeBytes":  23445,
+                          "notes":  "v1.7.0: Dark top pull-up shutter, hide \u0027Anytime\u0027 + 2-line titles, Delete quest button, and 3-quest dark New Quests selector"
                       }
                   ]
 }

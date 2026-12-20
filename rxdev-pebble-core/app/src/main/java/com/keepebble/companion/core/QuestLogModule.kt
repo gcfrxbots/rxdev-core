@@ -615,9 +615,11 @@ class QuestLogModule(
             QuestLogProtocol.MSG_W2P_SUGGEST_QUESTS -> {
                 scope.launch(Dispatchers.IO) {
                     suggestQuestsInternal(allowGps = true)
-                    val first = _uiState.value.recommendedQuests.firstOrNull()
-                    if (first != null) {
-                        sendSuggestionToWatch(0, first)
+                    val recs = _uiState.value.recommendedQuests.take(3)
+                    if (recs.isNotEmpty()) {
+                        for ((i, rec) in recs.withIndex()) {
+                            sendSuggestionToWatch(i, rec)
+                        }
                     } else {
                         sendStatus(QuestLogProtocol.STATUS_READY, "No new quests found")
                     }
@@ -627,23 +629,11 @@ class QuestLogModule(
                 val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: 0
                 val rec = _uiState.value.recommendedQuests.getOrNull(idx) ?: return
                 acceptRecommendedQuest(rec)
-                scope.launch(Dispatchers.IO) {
-                    val next = _uiState.value.recommendedQuests.firstOrNull()
-                    if (next != null) {
-                        sendSuggestionToWatch(0, next)
-                    }
-                }
             }
             QuestLogProtocol.MSG_W2P_DISMISS_SUGGESTION -> {
                 val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: 0
                 val rec = _uiState.value.recommendedQuests.getOrNull(idx) ?: return
                 dismissRecommendedQuest(rec)
-                scope.launch(Dispatchers.IO) {
-                    val next = _uiState.value.recommendedQuests.firstOrNull()
-                    if (next != null) {
-                        sendSuggestionToWatch(0, next)
-                    }
-                }
             }
         }
     }

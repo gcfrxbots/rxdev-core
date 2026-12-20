@@ -26,11 +26,33 @@ object DeviceContextReader {
         context: Context,
         daysBack: Int = 7,
         maxMessages: Int = 30,
+        onlySavedContacts: Boolean = true,
     ): List<String> {
         if (!hasSmsPermission(context)) return emptyList()
         val cutoffMs = System.currentTimeMillis() - daysBack * 86_400_000L
         val canResolveNames = hasContactsPermission(context)
         val out = ArrayList<String>()
+
+        fun appendRow(rawAddr: String, rawBody: String, isSent: Boolean) {
+            val body = rawBody.replace(Regex("\\s+"), " ").trim()
+            if (body.length < 4 || isSpamText(body)) return
+            val contactName = if (canResolveNames && rawAddr.isNotEmpty()) {
+                lookupContactName(context, rawAddr)
+            } else {
+                null
+            }
+            if (onlySavedContacts && canResolveNames && contactName == null) {
+                return
+            }
+            val sender = when {
+                isSent && contactName != null -> "Me -> $contactName"
+                isSent -> "Me"
+                contactName != null -> contactName
+                rawAddr.isNotEmpty() -> rawAddr
+                else -> "Text"
+            }
+            out.add("$sender: ${body.take(180)}")
+        }
 
         runCatching {
             val uri = Telephony.Sms.CONTENT_URI
@@ -51,18 +73,11 @@ object DeviceContextReader {
                 val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
                 val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
                 while (c.moveToNext() && out.size < maxMessages) {
-                    val rawAddr = c.getString(addrIdx)?.trim().orEmpty()
-                    val body = c.getString(bodyIdx)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-                    if (body.length < 4) continue
-                    val isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT
-                    val sender = when {
-                        isSent -> "Me"
-                        canResolveNames && rawAddr.isNotEmpty() ->
-                            lookupContactName(context, rawAddr) ?: rawAddr
-                        rawAddr.isNotEmpty() -> rawAddr
-                        else -> "Text"
-                    }
-                    out.add("$sender: ${body.take(180)}")
+                    appendRow(
+                        rawAddr = c.getString(addrIdx)?.trim().orEmpty(),
+                        rawBody = c.getString(bodyIdx).orEmpty(),
+                        isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT,
+                    )
                 }
             }
             if (out.isEmpty()) {
@@ -77,17 +92,29 @@ object DeviceContextReader {
                     val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
                     val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
                     while (c.moveToNext() && out.size < maxMessages) {
-                        val rawAddr = c.getString(addrIdx)?.trim().orEmpty()
-                        val body = c.getString(bodyIdx)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-                        if (body.length < 4) continue
-                        val isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT
-                        val sender = if (isSent) "Me" else (rawAddr.ifEmpty { "Text" })
-                        out.add("$sender: ${body.take(180)}")
+                        appendRow(
+                            rawAddr = c.getString(addrIdx)?.trim().orEmpty(),
+                            rawBody = c.getString(bodyIdx).orEmpty(),
+                            isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT,
+                        )
                     }
                 }
             }
         }
         return out
+    }
+
+    private fun isSpamText(body: String): Boolean {
+        val lower = body.lowercase()
+        return lower.contains("verification code") ||
+            lower.contains("security code") ||
+            lower.contains("one-time passcode") ||
+            lower.contains("otp") ||
+            lower.contains("unsubscribe") ||
+            lower.contains("stop to end") ||
+            lower.contains("reply stop") ||
+            lower.contains("opt out") ||
+            lower.contains("% off")
     }
 
     fun searchSmsMatching(
@@ -117,10 +144,17 @@ object DeviceContextReader {
                     val body = c.getString(bodyIdx)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
                     if (body.length < 4) continue
                     val lowerBody = body.lowercase()
+                    if (isSpamText(body)) continue
                     if (lowerKeys.any { lowerBody.contains(it) }) {
                         val isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT
                         val addr = c.getString(addrIdx)?.trim().orEmpty()
-                        val sender = if (isSent) "Me" else (addr.ifEmpty { "Text" })
+                        val contactName = if (hasContactsPermission(context) && addr.isNotEmpty()) {
+                            lookupContactName(context, addr)
+                        } else {
+                            null
+                        }
+                        if (hasContactsPermission(context) && contactName == null) continue
+                        val sender = if (isSent) "Me" else (contactName ?: addr.ifEmpty { "Text" })
                         out.add("$sender: ${body.take(180)}")
                     }
                 }
