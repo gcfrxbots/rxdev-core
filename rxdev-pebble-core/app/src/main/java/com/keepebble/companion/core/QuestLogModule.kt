@@ -427,6 +427,8 @@ class QuestLogModule(
 
         val geminiKey = credentialStore.getQuestSourceToken(TOKEN_GEMINI)
         val gmailToken = credentialStore.getQuestSourceToken(TOKEN_GMAIL)
+            ?.takeIf { it.isNotBlank() }
+            ?: gtasksToken
         val resolvedWithAi = if (!geminiKey.isNullOrBlank()) {
             val aiRes = autoResolveWithGemini(resolved, st, geminiKey, gmailToken)
             if (aiRes.error != null) errors.add(aiRes.error)

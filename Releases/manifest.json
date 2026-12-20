@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T03:01:36Z",
+    "updatedAtUtc":  "2026-12-20T03:40:14Z",
     "core":  {
-                 "versionCode":  22,
-                 "versionName":  "1.13.0",
+                 "versionCode":  23,
+                 "versionName":  "1.14.0",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "27496c985b00c175f3274cc552ca9b8f8bb18b17e145dbae722d23cf699fc3d7",
+                 "sha256":  "f3afeae78dfae33efe95a2e1791932f6042eb90ba6fbc9161bfc7c5002d30fcd",
                  "sizeBytes":  13594198,
-                 "notes":  "v1.13.0: Gemini AI auto-location resolver for Quest Log (+ optional Gmail email lookup)"
+                 "notes":  "v1.14.0: Unified Dashboard Google \u0026 Gemini Hub + shared Google Tasks/Gmail OAuth token + 1-tap browser links"
              },
     "watchapps":  [
                       {

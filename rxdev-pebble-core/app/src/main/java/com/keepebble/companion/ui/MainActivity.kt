@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -119,6 +120,7 @@ import com.keepebble.companion.core.PairedBluetoothDevice
 import com.keepebble.companion.core.PebbleCoreRouter
 import com.keepebble.companion.core.PebbleModuleSummary
 import com.keepebble.companion.core.QuestLogModule
+import com.keepebble.companion.core.QuestLogUiState
 import com.keepebble.companion.core.ShutterbeamModule
 import com.keepebble.companion.core.ShutterbeamUiState
 import com.keepebble.companion.data.KeepRepository
@@ -374,6 +376,24 @@ private fun RxDevPebbleCoreApp(
                 bridgeWatchName = bridgeWatchName,
                 batteryUnrestricted = batteryUnrestricted,
                 updateState = updateState,
+                keepSignedIn = uiState.signedIn,
+                keepEmail = uiState.email,
+                questLogState = questLogState,
+                onGoogleSignIn = {
+                    val intent = Intent(context, GoogleSignInActivity::class.java).apply {
+                        putExtra(GoogleSignInActivity.EXTRA_EMAIL, emailInput.trim())
+                    }
+                    webSignInLauncher.launch(intent)
+                },
+                onGrantCalendar = {
+                    calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
+                },
+                onSaveGeminiKey = { key ->
+                    questLogModule.saveSourceToken(QuestLogModule.TOKEN_GEMINI, key)
+                },
+                onSaveGoogleApiToken = { tok ->
+                    questLogModule.saveSourceToken(QuestLogModule.TOKEN_GTASKS, tok)
+                },
                 onOpenModule = { summary ->
                     when (summary.id) {
                         KeepebbleModule.MODULE_ID -> currentRoute = CoreRoute.KEEPEBBLE
@@ -872,11 +892,22 @@ private fun DashboardScreen(
     bridgeWatchName: String?,
     batteryUnrestricted: Boolean,
     updateState: UpdateUiState,
+    keepSignedIn: Boolean,
+    keepEmail: String?,
+    questLogState: QuestLogUiState,
+    onGoogleSignIn: () -> Unit,
+    onGrantCalendar: () -> Unit,
+    onSaveGeminiKey: (String?) -> Unit,
+    onSaveGoogleApiToken: (String?) -> Unit,
     onOpenModule: (PebbleModuleSummary) -> Unit,
     onOpenWatchConnection: () -> Unit,
     onOpenBackgroundSettings: () -> Unit,
     onOpenUpdates: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var googleHubExpanded by remember { mutableStateOf(false) }
+    var geminiInput by remember { mutableStateOf("") }
+    var googleTokenInput by remember { mutableStateOf("") }
     val liveModulesCount = modules.count { !it.isPlaceholder && it.isEnabled }
     val watchSummary = when {
         bridgeWatchName != null -> bridgeWatchName
@@ -954,6 +985,175 @@ private fun DashboardScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = RxTextSecondary,
                             )
+                        }
+                    }
+                }
+            }
+
+            // Unified Google & Gemini Hub across all RxDev apps
+            item {
+                val connectedCount = listOf(
+                    keepSignedIn,
+                    questLogState.hasCalendarPermission,
+                    questLogState.hasGoogleTasksToken,
+                    questLogState.hasGeminiKey,
+                ).count { it }
+                RxCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { googleHubExpanded = !googleHubExpanded },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Google & Gemini Hub",
+                                    fontWeight = FontWeight.Bold,
+                                    color = RxTextPrimary,
+                                )
+                                Text(
+                                    text = "$connectedCount/4 connected (Keep · Calendar · Tasks/Gmail · Gemini)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (connectedCount == 4) Color(0xFF66BB6A) else RxTextSecondary,
+                                )
+                            }
+                            Icon(
+                                imageVector = if (googleHubExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Expand Google & Gemini Hub",
+                                tint = RxTextSecondary,
+                            )
+                        }
+
+                        if (googleHubExpanded) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = RxBorder)
+
+                            // 1. Google Account (Keep)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Google Keep Account", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
+                                    Text(
+                                        text = if (keepSignedIn) "Signed in: ${keepEmail ?: "Connected"}" else "Not signed in",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (keepSignedIn) Color(0xFF66BB6A) else RxTextSecondary,
+                                    )
+                                }
+                                OutlinedButton(onClick = onGoogleSignIn) {
+                                    Text(if (keepSignedIn) "Switch" else "Sign In")
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // 2. Calendar
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Google Calendar", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
+                                    Text(
+                                        text = if (questLogState.hasCalendarPermission) "Granted (automatic)" else "Tap to grant calendar access",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (questLogState.hasCalendarPermission) Color(0xFF66BB6A) else RxTextSecondary,
+                                    )
+                                }
+                                if (!questLogState.hasCalendarPermission) {
+                                    Button(
+                                        onClick = onGrantCalendar,
+                                        colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                    ) {
+                                        Text("Grant")
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // 3. Gemini AI (1 key for all apps)
+                            Text("Gemini AI Key", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
+                            Text(
+                                text = if (questLogState.hasGeminiKey) "Connected (auto-locating quests)" else "Free 30-second key from Google AI Studio",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (questLogState.hasGeminiKey) Color(0xFF66BB6A) else RxTextSecondary,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = geminiInput,
+                                    onValueChange = { geminiInput = it },
+                                    label = { Text(if (questLogState.hasGeminiKey) "Replace Gemini key" else "Paste AIza... key") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+                                        }
+                                    },
+                                ) {
+                                    Text("Get Key")
+                                }
+                                Button(
+                                    enabled = geminiInput.isNotBlank(),
+                                    onClick = {
+                                        onSaveGeminiKey(geminiInput.trim())
+                                        geminiInput = ""
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                ) {
+                                    Text("Save")
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // 4. Combined Google Tasks + Gmail OAuth Token
+                            Text("Google Tasks + Gmail (1 Token)", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
+                            Text(
+                                text = if (questLogState.hasGoogleTasksToken) "Connected (shared by Tasks & Gmail)" else "1 OAuth token powers both Tasks & Gmail",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (questLogState.hasGoogleTasksToken) Color(0xFF66BB6A) else RxTextSecondary,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = googleTokenInput,
+                                    onValueChange = { googleTokenInput = it },
+                                    label = { Text(if (questLogState.hasGoogleTasksToken) "Replace OAuth token" else "Paste OAuth token") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.google.com/oauthplayground")))
+                                        }
+                                    },
+                                ) {
+                                    Text("Get Token")
+                                }
+                                Button(
+                                    enabled = googleTokenInput.isNotBlank(),
+                                    onClick = {
+                                        onSaveGoogleApiToken(googleTokenInput.trim())
+                                        googleTokenInput = ""
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                ) {
+                                    Text("Save")
+                                }
+                            }
                         }
                     }
                 }

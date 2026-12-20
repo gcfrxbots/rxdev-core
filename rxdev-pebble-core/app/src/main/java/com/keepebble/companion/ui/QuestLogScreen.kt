@@ -1,8 +1,10 @@
 package com.keepebble.companion.ui
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.location.LocationManager
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -142,6 +144,7 @@ fun QuestLogScreen(
     onRemoveLearnedRule: (String) -> Unit,
     onAutoResolveLocations: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val settings = state.settings
     var showHomeMapPicker by remember { mutableStateOf(false) }
     var newQuestTitle by remember { mutableStateOf("") }
@@ -150,7 +153,7 @@ fun QuestLogScreen(
     var gtasksTokenInput by remember { mutableStateOf("") }
     var geminiKeyInput by remember { mutableStateOf("") }
     var gmailTokenInput by remember { mutableStateOf("") }
-    var tokenHelpTopic by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var tokenHelpTopic by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
 
     Scaffold(
         containerColor = RxBgDark,
@@ -360,10 +363,12 @@ fun QuestLogScreen(
                             },
                             onClearToken = { onSaveSourceToken(QuestLogModule.TOKEN_TODOIST, null) },
                             onHelpClick = {
-                                tokenHelpTopic = "How to Get a Todoist Token" to
-                                    "1. Open Todoist in a browser or app.\n" +
-                                    "2. Go to Settings -> Integrations -> Developer.\n" +
-                                    "3. Copy your API token and paste it here."
+                                tokenHelpTopic = Triple(
+                                    "How to Get a Todoist Token",
+                                    "1. Open Todoist Settings -> Integrations -> Developer.\n" +
+                                        "2. Copy your API token and paste it here.",
+                                    "https://app.todoist.com/app/settings/integrations/developer",
+                                )
                             },
                         )
 
@@ -382,10 +387,13 @@ fun QuestLogScreen(
                             },
                             onClearToken = { onSaveSourceToken(QuestLogModule.TOKEN_TICKTICK, null) },
                             onHelpClick = {
-                                tokenHelpTopic = "How to Get a TickTick OAuth Token" to
+                                tokenHelpTopic = Triple(
+                                    "How to Get a TickTick OAuth Token",
                                     "1. Sign in at developer.ticktick.com -> Manage Apps.\n" +
-                                    "2. Create a personal app (redirect URL: https://localhost).\n" +
-                                    "3. Authorize your account to obtain an OAuth access token and paste it here."
+                                        "2. Create a personal app (redirect URL: https://localhost).\n" +
+                                        "3. Authorize your account to obtain an OAuth access token and paste it here.",
+                                    "https://developer.ticktick.com/manage",
+                                )
                             },
                         )
 
@@ -404,11 +412,14 @@ fun QuestLogScreen(
                             },
                             onClearToken = { onSaveSourceToken(QuestLogModule.TOKEN_GTASKS, null) },
                             onHelpClick = {
-                                tokenHelpTopic = "How to Get a Google Tasks OAuth Token" to
-                                    "1. Open developers.google.com/oauthplayground.\n" +
-                                    "2. Find Google Tasks API v1 and check https://www.googleapis.com/auth/tasks.\n" +
-                                    "3. Click Authorize APIs, then Exchange authorization code for tokens.\n" +
-                                    "4. Copy the Access token and paste it here."
+                                tokenHelpTopic = Triple(
+                                    "How to Get a Google Tasks (+ Gmail) Token",
+                                    "1. Tap 'Open Link' below for OAuth Playground.\n" +
+                                        "2. Check Google Tasks API v1 (tasks) AND optionally Gmail API v1 (gmail.readonly) in one shot.\n" +
+                                        "3. Click Authorize APIs -> Exchange for tokens -> Copy Access token.\n\n" +
+                                        "1 token powers both Google Tasks and Gmail!",
+                                    "https://developers.google.com/oauthplayground",
+                                )
                             },
                         )
 
@@ -440,11 +451,13 @@ fun QuestLogScreen(
                             },
                             onClearToken = { onSaveSourceToken(QuestLogModule.TOKEN_GEMINI, null) },
                             onHelpClick = {
-                                tokenHelpTopic = "How to Get a Free Gemini API Key" to
-                                    "1. Open aistudio.google.com/apikey in your browser.\n" +
-                                    "2. Sign in with Google and tap 'Create API key'.\n" +
-                                    "3. Copy the key (starts with AIza...) and paste it here.\n\n" +
-                                    "Once saved, Quest Log automatically resolves locations for your quests!"
+                                tokenHelpTopic = Triple(
+                                    "How to Get a Free Gemini API Key",
+                                    "1. Tap 'Open Link' below for Google AI Studio.\n" +
+                                        "2. Sign in with Google and tap 'Create API key'.\n" +
+                                        "3. Copy the key (starts with AIza...) and paste it here.",
+                                    "https://aistudio.google.com/apikey",
+                                )
                             },
                         )
 
@@ -463,12 +476,12 @@ fun QuestLogScreen(
                             },
                             onClearToken = { onSaveSourceToken(QuestLogModule.TOKEN_GMAIL, null) },
                             onHelpClick = {
-                                tokenHelpTopic = "How to Connect Gmail (Optional)" to
-                                    "Lets Gemini check appointment/order emails for exact addresses.\n\n" +
-                                    "1. Open developers.google.com/oauthplayground.\n" +
-                                    "2. Select Gmail API v1 -> https://www.googleapis.com/auth/gmail.readonly.\n" +
-                                    "3. Authorize & exchange for an Access token, then paste it here.\n\n" +
-                                    "Note: Google Maps search history/Timeline has no public API, so Quest Log uses Gemini + Calendar + OSM + optional Gmail instead."
+                                tokenHelpTopic = Triple(
+                                    "How to Connect Gmail (Optional)",
+                                    "Tip: If you already included gmail.readonly in your Google Tasks token, you don't need a separate token here!\n\n" +
+                                        "Otherwise, tap 'Open Link' -> select Gmail API v1 (gmail.readonly) -> Authorize & copy the Access token.",
+                                    "https://developers.google.com/oauthplayground",
+                                )
                             },
                         )
 
@@ -665,7 +678,7 @@ fun QuestLogScreen(
         }
     }
 
-    tokenHelpTopic?.let { (helpTitle, helpBody) ->
+    tokenHelpTopic?.let { (helpTitle, helpBody, helpUrl) ->
         AlertDialog(
             onDismissRequest = { tokenHelpTopic = null },
             containerColor = RxCharcoal,
@@ -673,6 +686,21 @@ fun QuestLogScreen(
             textContentColor = RxTextSecondary,
             title = { Text(helpTitle, fontWeight = FontWeight.Bold) },
             text = { Text(helpBody, style = MaterialTheme.typography.bodyMedium) },
+            dismissButton = if (helpUrl != null) {
+                {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(helpUrl)))
+                            }
+                        },
+                    ) {
+                        Text("Open Link", color = RxTextPrimary)
+                    }
+                }
+            } else {
+                null
+            },
             confirmButton = {
                 TextButton(onClick = { tokenHelpTopic = null }) {
                     Text("Got it", color = RxRedBright, fontWeight = FontWeight.Bold)
