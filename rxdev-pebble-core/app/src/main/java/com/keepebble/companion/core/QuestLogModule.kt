@@ -17,6 +17,7 @@ import com.keepebble.companion.questlog.StoredManualQuest
 import com.keepebble.companion.ui.MainActivity
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
+import com.keepebble.core.questlog.GeminiLocationClient
 import com.keepebble.core.questlog.LearnedLocationRule
 import com.keepebble.core.questlog.QuestLocationMatcher
 import com.keepebble.core.questlog.QuestLogProtocol
@@ -49,6 +50,9 @@ data class QuestLogUiState(
     val hasTodoistToken: Boolean = false,
     val hasTickTickToken: Boolean = false,
     val hasGoogleTasksToken: Boolean = false,
+    val hasGeminiKey: Boolean = false,
+    val hasGmailToken: Boolean = false,
+    val aiResolving: Boolean = false,
     val quests: List<QuestLogProtocol.QuestItem> = emptyList(),
     val pendingAssignQuest: QuestLogProtocol.QuestItem? = null,
     val lastSyncStatus: String = "Ready",
@@ -70,6 +74,7 @@ class QuestLogModule(
     private val scope: CoroutineScope,
     private val integrationsClient: TodoIntegrationsClient = TodoIntegrationsClient(),
     private val osmClient: OsmPlacesClient = OsmPlacesClient(),
+    private val geminiClient: GeminiLocationClient = GeminiLocationClient(),
 ) : PebbleAppModule {
 
     private val appContext = context.applicationContext
@@ -86,6 +91,8 @@ class QuestLogModule(
             hasTodoistToken = !credentialStore.getQuestSourceToken(TOKEN_TODOIST).isNullOrBlank(),
             hasTickTickToken = !credentialStore.getQuestSourceToken(TOKEN_TICKTICK).isNullOrBlank(),
             hasGoogleTasksToken = !credentialStore.getQuestSourceToken(TOKEN_GTASKS).isNullOrBlank(),
+            hasGeminiKey = !credentialStore.getQuestSourceToken(TOKEN_GEMINI).isNullOrBlank(),
+            hasGmailToken = !credentialStore.getQuestSourceToken(TOKEN_GMAIL).isNullOrBlank(),
         ),
     )
     val uiState: StateFlow<QuestLogUiState> = _uiState.asStateFlow()
@@ -99,6 +106,7 @@ class QuestLogModule(
     private var watchOpen = false
     @Volatile
     private var lastStreamedQuests: List<QuestLogProtocol.QuestItem> = emptyList()
+    private val aiAttemptedQuestIds = HashSet<String>()
     private var persistentSender: DefaultPebbleSender? = null
 
     init {
@@ -122,6 +130,8 @@ class QuestLogModule(
                 hasTodoistToken = !credentialStore.getQuestSourceToken(TOKEN_TODOIST).isNullOrBlank(),
                 hasTickTickToken = !credentialStore.getQuestSourceToken(TOKEN_TICKTICK).isNullOrBlank(),
                 hasGoogleTasksToken = !credentialStore.getQuestSourceToken(TOKEN_GTASKS).isNullOrBlank(),
+                hasGeminiKey = !credentialStore.getQuestSourceToken(TOKEN_GEMINI).isNullOrBlank(),
+                hasGmailToken = !credentialStore.getQuestSourceToken(TOKEN_GMAIL).isNullOrBlank(),
             )
         }
         scope.launch(Dispatchers.IO) {
@@ -139,7 +149,19 @@ class QuestLogModule(
 
     fun saveSourceToken(sourceKey: String, token: String?) {
         credentialStore.saveQuestSourceToken(sourceKey, token)
+        if (sourceKey == TOKEN_GEMINI || sourceKey == TOKEN_GMAIL) {
+            aiAttemptedQuestIds.clear()
+        }
         refreshStateFromPrefs()
+    }
+
+    fun autoResolveLocationsNow() {
+        aiAttemptedQuestIds.clear()
+        _uiState.update { it.copy(aiResolving = true, lastError = null) }
+        scope.launch(Dispatchers.IO) {
+            refreshQuests(pushToWatch = watchOpen)
+            _uiState.update { it.copy(aiResolving = false) }
+        }
     }
 
     fun addManualQuest(title: String, description: String = "", dueEpochMs: Long? = null) {
@@ -403,7 +425,17 @@ class QuestLogModule(
                 )
             }
 
-        val sorted = QuestLogProtocol.sortChronological(resolved).take(QuestLogProtocol.MAX_QUESTS)
+        val geminiKey = credentialStore.getQuestSourceToken(TOKEN_GEMINI)
+        val gmailToken = credentialStore.getQuestSourceToken(TOKEN_GMAIL)
+        val resolvedWithAi = if (!geminiKey.isNullOrBlank()) {
+            val aiRes = autoResolveWithGemini(resolved, st, geminiKey, gmailToken)
+            if (aiRes.error != null) errors.add(aiRes.error)
+            aiRes.quests
+        } else {
+            resolved
+        }
+
+        val sorted = QuestLogProtocol.sortChronological(resolvedWithAi).take(QuestLogProtocol.MAX_QUESTS)
         lastStreamedQuests = sorted
         _uiState.update {
             it.copy(
@@ -515,6 +547,101 @@ class QuestLogModule(
             )
         }
         refreshQuests(pushToWatch = watchOpen)
+    }
+
+    private data class AiResolutionResult(
+        val quests: List<QuestLogProtocol.QuestItem>,
+        val error: String? = null,
+    )
+
+    private suspend fun autoResolveWithGemini(
+        quests: List<QuestLogProtocol.QuestItem>,
+        settings: QuestLogSettings,
+        geminiKey: String,
+        gmailToken: String?,
+    ): AiResolutionResult {
+        val candidates = quests.filter { q ->
+            val loc = q.location
+            (loc == null || (loc.lat == 0.0 && loc.lon == 0.0)) && q.id !in aiAttemptedQuestIds
+        }.take(12)
+        if (candidates.isEmpty()) return AiResolutionResult(quests)
+
+        candidates.forEach { aiAttemptedQuestIds.add(it.id) }
+        val nearLoc = getBestLastKnownLocation()
+        val nearLat = nearLoc?.latitude ?: settings.homeLocation?.lat
+        val nearLon = nearLoc?.longitude ?: settings.homeLocation?.lon
+
+        val inputs = coroutineScope {
+            candidates.map { q ->
+                async {
+                    val snippets = if (!gmailToken.isNullOrBlank()) {
+                        geminiClient.fetchGmailSnippets(gmailToken, q.title, maxMessages = 2)
+                    } else {
+                        emptyList()
+                    }
+                    GeminiLocationClient.QuestInput(
+                        id = q.id,
+                        title = q.title,
+                        description = q.description,
+                        dueLabel = q.dueLabel,
+                        existingLocationHint = q.location?.label.orEmpty(),
+                        gmailSnippets = snippets,
+                    )
+                }
+            }.map { it.await() }
+        }
+
+        val learnedLabels = settings.learnedRules.map { it.label } +
+            settings.explicitLocations.values.map { it.label }
+
+        val inferredRes = geminiClient.inferLocations(
+            apiKey = geminiKey,
+            quests = inputs,
+            homeLabel = settings.homeLocation?.label,
+            nearLat = nearLat,
+            nearLon = nearLon,
+            learnedPlaceLabels = learnedLabels,
+        )
+        if (inferredRes.isFailure) {
+            return AiResolutionResult(quests, inferredRes.exceptionOrNull()?.message)
+        }
+
+        val inferredById = inferredRes.getOrDefault(emptyList()).associateBy { it.id }
+        val newOverrides = HashMap(settings.explicitLocations)
+        var changed = false
+
+        val updated = quests.map { q ->
+            val inf = inferredById[q.id] ?: return@map q
+            val resolvedLoc: QuestLogProtocol.QuestLocation? = when (inf.kind) {
+                GeminiLocationClient.InferredKind.HOME -> settings.homeLocation
+                GeminiLocationClient.InferredKind.PLACE -> {
+                    var found: QuestLogProtocol.QuestLocation? = null
+                    for (query in inf.queries.take(3)) {
+                        found = resolveHintCoordinates(query)
+                        if (found != null) break
+                    }
+                    if (found != null && inf.label.isNotBlank()) {
+                        found.copy(label = inf.label)
+                    } else {
+                        found
+                    }
+                }
+                GeminiLocationClient.InferredKind.UNKNOWN -> null
+            }
+            if (resolvedLoc != null && !(resolvedLoc.lat == 0.0 && resolvedLoc.lon == 0.0)) {
+                newOverrides[q.id] = resolvedLoc
+                changed = true
+                q.copy(location = resolvedLoc)
+            } else {
+                q
+            }
+        }
+
+        if (changed) {
+            val saved = prefs.update { it.copy(explicitLocations = newOverrides) }
+            _uiState.update { it.copy(settings = saved) }
+        }
+        return AiResolutionResult(updated)
     }
 
     private suspend fun resolveHintCoordinates(hint: String): QuestLogProtocol.QuestLocation? {
@@ -672,6 +799,8 @@ class QuestLogModule(
         const val TOKEN_TODOIST = "todoist"
         const val TOKEN_TICKTICK = "ticktick"
         const val TOKEN_GTASKS = "gtasks"
+        const val TOKEN_GEMINI = "gemini"
+        const val TOKEN_GMAIL = "gmail"
         const val EXTRA_ROUTE = "route"
         const val ROUTE_QUESTLOG = "questlog"
         const val EXTRA_ASSIGN_QUEST_ID = "assign_quest_id"

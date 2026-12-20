@@ -744,6 +744,7 @@ private fun RxDevPebbleCoreApp(
                 onDismissAssignLocation = { questLogModule.dismissAssignLocationPrompt() },
                 onAssignLocation = { q, loc, learn -> questLogModule.assignLocationToQuest(q, loc, learn) },
                 onRemoveLearnedRule = { key -> questLogModule.removeLearnedRule(key) },
+                onAutoResolveLocations = { questLogModule.autoResolveLocationsNow() },
             )
         }
     }

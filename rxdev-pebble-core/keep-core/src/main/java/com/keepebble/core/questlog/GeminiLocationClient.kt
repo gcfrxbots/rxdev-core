@@ -1,0 +1,291 @@
+package com.keepebble.core.questlog
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * Uses Google Gemini (gemini-2.5-flash) to infer real-world locations or Home assignments
+ * for Quest Log tasks, optionally enriched with recent Gmail confirmation/reservation snippets.
+ */
+class GeminiLocationClient(
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build(),
+    private val geminiBaseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    private val gmailBaseUrl: String = "https://gmail.googleapis.com/gmail/v1/users/me",
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    enum class InferredKind { HOME, PLACE, UNKNOWN }
+
+    data class QuestInput(
+        val id: String,
+        val title: String,
+        val description: String = "",
+        val dueLabel: String = "",
+        val existingLocationHint: String = "",
+        val gmailSnippets: List<String> = emptyList(),
+    )
+
+    data class InferredLocation(
+        val id: String,
+        val kind: InferredKind,
+        val label: String,
+        val queries: List<String>,
+    )
+
+    suspend fun fetchGmailSnippets(
+        gmailBearerToken: String,
+        queryText: String,
+        maxMessages: Int = 3,
+    ): List<String> = withContext(Dispatchers.IO) {
+        val token = gmailBearerToken.trim()
+        val keywords = extractSearchKeywords(queryText)
+        if (token.isEmpty() || keywords.isEmpty()) return@withContext emptyList()
+
+        val encodedQ = URLEncoder.encode(keywords, "UTF-8")
+        val listReq = Request.Builder()
+            .url("$gmailBaseUrl/messages?q=$encodedQ&maxResults=$maxMessages")
+            .header("Authorization", "Bearer $token")
+            .build()
+
+        val ids = mutableListOf<String>()
+        try {
+            http.newCall(listReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val body = resp.body?.string().orEmpty()
+                val arr = json.parseToJsonElement(body).jsonObject["messages"]?.jsonArray
+                    ?: return@withContext emptyList()
+                for (el in arr) {
+                    val id = el.jsonObject["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (id.isNotBlank()) ids.add(id)
+                }
+            }
+        } catch (_: Throwable) {
+            return@withContext emptyList()
+        }
+
+        val snippets = mutableListOf<String>()
+        for (id in ids.take(maxMessages)) {
+            try {
+                val msgReq = Request.Builder()
+                    .url("$gmailBaseUrl/messages/$id?format=metadata&metadataHeaders=Subject&metadataHeaders=From")
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                http.newCall(msgReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    val snippet = obj["snippet"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    var subject = ""
+                    val headers = obj["payload"]?.jsonObject?.get("headers")?.jsonArray
+                    if (headers != null) {
+                        for (hEl in headers) {
+                            val ho = hEl.jsonObject
+                            if (ho["name"]?.jsonPrimitive?.contentOrNull.equals("Subject", ignoreCase = true)) {
+                                subject = ho["value"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                                break
+                            }
+                        }
+                    }
+                    val combined = listOf(subject, snippet).filter { it.isNotBlank() }.joinToString(" — ")
+                    if (combined.isNotBlank()) snippets.add(combined.take(260))
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        snippets
+    }
+
+    suspend fun inferLocations(
+        apiKey: String,
+        quests: List<QuestInput>,
+        homeLabel: String?,
+        nearLat: Double?,
+        nearLon: Double?,
+        learnedPlaceLabels: List<String> = emptyList(),
+    ): Result<List<InferredLocation>> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Missing Gemini API key"))
+        if (quests.isEmpty()) return@withContext Result.success(emptyList())
+
+        val prompt = buildPrompt(quests, homeLabel, nearLat, nearLon, learnedPlaceLabels)
+        val payload = buildJsonObject {
+            put(
+                "contents",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put(
+                                "parts",
+                                buildJsonArray {
+                                    add(buildJsonObject { put("text", prompt) })
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            put(
+                "generationConfig",
+                buildJsonObject {
+                    put("temperature", 0.1)
+                    put("responseMimeType", "application/json")
+                },
+            )
+        }
+
+        val req = Request.Builder()
+            .url("$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        try {
+            http.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = runCatching {
+                        json.parseToJsonElement(body).jsonObject["error"]
+                            ?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                    }.getOrNull().orEmpty().ifBlank { "HTTP ${resp.code}" }
+                    return@withContext Result.failure(IllegalStateException("Gemini error: $errMsg"))
+                }
+                val text = extractCandidateText(body)
+                return@withContext Result.success(parseInferredLocations(text))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    internal fun buildPrompt(
+        quests: List<QuestInput>,
+        homeLabel: String?,
+        nearLat: Double?,
+        nearLon: Double?,
+        learnedPlaceLabels: List<String>,
+    ): String {
+        val questsJson = buildJsonArray {
+            for (q in quests) {
+                add(
+                    buildJsonObject {
+                        put("id", q.id)
+                        put("title", q.title)
+                        if (q.description.isNotBlank()) put("notes", q.description.take(200))
+                        if (q.dueLabel.isNotBlank()) put("due", q.dueLabel)
+                        if (q.existingLocationHint.isNotBlank()) put("hint", q.existingLocationHint)
+                        if (q.gmailSnippets.isNotEmpty()) {
+                            put("emails", buildJsonArray { q.gmailSnippets.forEach { add(it) } })
+                        }
+                    },
+                )
+            }
+        }
+        val coordsInfo = if (nearLat != null && nearLon != null) {
+            "User approximate coordinates: $nearLat, $nearLon."
+        } else {
+            "User coordinates unavailable."
+        }
+        val learnedInfo = if (learnedPlaceLabels.isNotEmpty()) {
+            "Known user places: ${learnedPlaceLabels.distinct().take(15).joinToString(", ")}."
+        } else {
+            ""
+        }
+
+        return """
+            You are a location-resolution assistant for a personal task list app.
+            For each task, determine the most likely physical location.
+            $coordsInfo
+            Home location label: ${homeLabel ?: "Home"}.
+            $learnedInfo
+
+            Return ONLY a JSON array of objects, one per task:
+            [
+              {
+                "id": "<task id>",
+                "kind": "HOME" | "PLACE" | "UNKNOWN",
+                "label": "<short clean display name, e.g. 'CVS Pharmacy' or 'Home'>",
+                "queries": ["<best geocoding/OSM search query or exact street address>", "<fallback query>"]
+              }
+            ]
+
+            Rules:
+            - Use "HOME" for chores, cleaning, cooking, sleeping, calling/emailing someone from home, or anything clearly done at home.
+            - Use "PLACE" when the task, notes, hint, or email snippet mentions or implies a real-world store, restaurant, clinic, office, gym, airport, or street address.
+            - If an email snippet has a specific street address or business name, put that exact address/name first in "queries".
+            - For generic errands (e.g. "groceries", "get gas", "pick up prescription"), suggest 2-3 likely nearby chain/category search queries (e.g. ["grocery store", "supermarket"] or ["pharmacy", "CVS"]).
+            - Use "UNKNOWN" only if there is truly no physical place implied.
+
+            Tasks:
+            $questsJson
+        """.trimIndent()
+    }
+
+    internal fun extractCandidateText(rawResponse: String): String {
+        val root = runCatching { json.parseToJsonElement(rawResponse).jsonObject }.getOrNull() ?: return "[]"
+        val candidates = root["candidates"]?.jsonArray ?: return "[]"
+        val first = candidates.firstOrNull()?.jsonObject ?: return "[]"
+        val parts = first["content"]?.jsonObject?.get("parts")?.jsonArray ?: return "[]"
+        return parts.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }.trim()
+    }
+
+    internal fun parseInferredLocations(jsonText: String): List<InferredLocation> {
+        val cleaned = jsonText
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val arr = runCatching { json.parseToJsonElement(cleaned) as? JsonArray }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<InferredLocation>()
+        for (el in arr) {
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: continue
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (id.isEmpty()) continue
+            val kind = when (obj["kind"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()) {
+                "HOME" -> InferredKind.HOME
+                "PLACE" -> InferredKind.PLACE
+                else -> InferredKind.UNKNOWN
+            }
+            val label = obj["label"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val queries = obj["queries"]?.let { qEl ->
+                runCatching { qEl.jsonArray }.getOrNull()
+            }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: emptyList()
+            out.add(InferredLocation(id = id, kind = kind, label = label, queries = queries))
+        }
+        return out
+    }
+
+    companion object {
+        private val STOP_WORDS = setOf(
+            "the", "and", "for", "with", "from", "that", "this", "your", "have",
+            "about", "into", "pick", "take", "make", "get", "buy", "goto", "need",
+        )
+
+        internal fun extractSearchKeywords(text: String): String {
+            return text.lowercase()
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.length >= 3 && it !in STOP_WORDS }
+                .distinct()
+                .take(4)
+                .joinToString(" ")
+        }
+    }
+}

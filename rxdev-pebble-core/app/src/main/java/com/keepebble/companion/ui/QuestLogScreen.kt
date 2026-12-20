@@ -140,6 +140,7 @@ fun QuestLogScreen(
     onDismissAssignLocation: () -> Unit,
     onAssignLocation: (QuestLogProtocol.QuestItem, QuestLogProtocol.QuestLocation, Boolean) -> Unit,
     onRemoveLearnedRule: (String) -> Unit,
+    onAutoResolveLocations: () -> Unit = {},
 ) {
     val settings = state.settings
     var showHomeMapPicker by remember { mutableStateOf(false) }
@@ -147,6 +148,8 @@ fun QuestLogScreen(
     var todoistTokenInput by remember { mutableStateOf("") }
     var ticktickTokenInput by remember { mutableStateOf("") }
     var gtasksTokenInput by remember { mutableStateOf("") }
+    var geminiKeyInput by remember { mutableStateOf("") }
+    var gmailTokenInput by remember { mutableStateOf("") }
     var tokenHelpTopic by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     Scaffold(
@@ -408,6 +411,88 @@ fun QuestLogScreen(
                                     "4. Copy the Access token and paste it here."
                             },
                         )
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = RxBorder)
+
+                        // Gemini AI + Optional Gmail Location Finder
+                        Text(
+                            "Gemini AI Location Finder",
+                            fontWeight = FontWeight.Bold,
+                            color = RxTextPrimary,
+                        )
+                        Text(
+                            "Automatically figures out real-world addresses for tasks & errands (using your Home, GPS, Calendar, and optional Gmail emails).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+
+                        TokenSourceRow(
+                            title = "Gemini API Key",
+                            connected = state.hasGeminiKey,
+                            enabled = state.hasGeminiKey,
+                            tokenInput = geminiKeyInput,
+                            onTokenChange = { geminiKeyInput = it },
+                            onToggleEnabled = { },
+                            onSaveToken = {
+                                onSaveSourceToken(QuestLogModule.TOKEN_GEMINI, geminiKeyInput.trim())
+                                geminiKeyInput = ""
+                            },
+                            onClearToken = { onSaveSourceToken(QuestLogModule.TOKEN_GEMINI, null) },
+                            onHelpClick = {
+                                tokenHelpTopic = "How to Get a Free Gemini API Key" to
+                                    "1. Open aistudio.google.com/apikey in your browser.\n" +
+                                    "2. Sign in with Google and tap 'Create API key'.\n" +
+                                    "3. Copy the key (starts with AIza...) and paste it here.\n\n" +
+                                    "Once saved, Quest Log automatically resolves locations for your quests!"
+                            },
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        TokenSourceRow(
+                            title = "Gmail Read-Only (Optional)",
+                            connected = state.hasGmailToken,
+                            enabled = state.hasGmailToken,
+                            tokenInput = gmailTokenInput,
+                            onTokenChange = { gmailTokenInput = it },
+                            onToggleEnabled = { },
+                            onSaveToken = {
+                                onSaveSourceToken(QuestLogModule.TOKEN_GMAIL, gmailTokenInput.trim())
+                                gmailTokenInput = ""
+                            },
+                            onClearToken = { onSaveSourceToken(QuestLogModule.TOKEN_GMAIL, null) },
+                            onHelpClick = {
+                                tokenHelpTopic = "How to Connect Gmail (Optional)" to
+                                    "Lets Gemini check appointment/order emails for exact addresses.\n\n" +
+                                    "1. Open developers.google.com/oauthplayground.\n" +
+                                    "2. Select Gmail API v1 -> https://www.googleapis.com/auth/gmail.readonly.\n" +
+                                    "3. Authorize & exchange for an Access token, then paste it here.\n\n" +
+                                    "Note: Google Maps search history/Timeline has no public API, so Quest Log uses Gemini + Calendar + OSM + optional Gmail instead."
+                            },
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = onAutoResolveLocations,
+                            enabled = state.hasGeminiKey && !state.aiResolving && !state.syncing,
+                            colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (state.aiResolving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Finding Locations with Gemini...")
+                            } else {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Auto-Find Missing Locations (Gemini)")
+                            }
+                        }
                     }
                 }
             }

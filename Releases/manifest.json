@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-19T21:59:19Z",
+    "updatedAtUtc":  "2026-12-20T03:01:36Z",
     "core":  {
-                 "versionCode":  21,
-                 "versionName":  "1.12.2",
+                 "versionCode":  22,
+                 "versionName":  "1.13.0",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "adbe6358e2bbb36a3cdc2389feafb57bb49d1fa119b9a201aa2fecb251d35f6c",
-                 "sizeBytes":  13577814,
-                 "notes":  "v1.12.2: Native Compose OSM tile map picker (replaces WebView)"
+                 "sha256":  "27496c985b00c175f3274cc552ca9b8f8bb18b17e145dbae722d23cf699fc3d7",
+                 "sizeBytes":  13594198,
+                 "notes":  "v1.13.0: Gemini AI auto-location resolver for Quest Log (+ optional Gmail email lookup)"
              },
     "watchapps":  [
                       {
@@ -70,7 +70,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
                           "sha256":  "83592b157d7015f395a738f9c907383ae18b1518c0846a4c7277c13982a75962",
                           "sizeBytes":  17669,
-                          "notes":  "v1.2.0: Authentic Pebble Time 2 Timeline UI with Skyrim theme and animated sidebar notch"
+                          "notes":  "Quest Log Skyrim timeline release"
                       }
                   ]
 }
