@@ -286,6 +286,93 @@ class OsmPlacesClient(
         }
     }
 
+    /**
+     * Fallback text search using OpenStreetMap Nominatim when Photon returns no hits
+     * or when no anchor coordinates are available.
+     */
+    suspend fun searchTextNominatimOsm(
+        query: String,
+        lat: Double? = null,
+        lon: Double? = null,
+        limit: Int = 3,
+    ): Result<List<ClairvoyanceProtocol.NearbyPoi>> = withContext(Dispatchers.IO) {
+        try {
+            val cleanQuery = query.trim()
+            require(cleanQuery.isNotEmpty()) { "Search query is required" }
+
+            val cap = limit.coerceIn(1, 5)
+            val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
+            val viewbox = if (lat != null && lon != null) {
+                val dLat = 0.45
+                val dLon = 0.55
+                String.format(
+                    java.util.Locale.US,
+                    "&viewbox=%.5f,%.5f,%.5f,%.5f&bounded=0",
+                    lon - dLon,
+                    lat + dLat,
+                    lon + dLon,
+                    lat - dLat,
+                )
+            } else {
+                ""
+            }
+            val url = "https://nominatim.openstreetmap.org/search?q=$encodedQuery&format=jsonv2&limit=$cap$viewbox"
+
+            val fastClient = httpClient.newBuilder()
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "RxDevPebbleCore-QuestLog/1.14")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            val places = fastClient.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    throw HttpStatusException(res.code, "Nominatim HTTP ${res.code}")
+                }
+                val arr = json.parseToJsonElement(raw).jsonArray
+                arr.mapNotNull { elem ->
+                    val obj = elem as? JsonObject ?: return@mapNotNull null
+                    val pLat = obj["lat"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: return@mapNotNull null
+                    val pLon = obj["lon"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: return@mapNotNull null
+                    val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val shortName = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: displayName.substringBefore(",").trim().ifEmpty { cleanQuery }
+                    val primary = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val iconId = ClairvoyanceProtocol.mapGooglePlaceTypeToIconId(primary, emptyList())
+                    val cat = ClairvoyanceProtocol.classifyCategory(primary, emptyList(), iconId)
+                    val dist = if (lat != null && lon != null) {
+                        ClairvoyanceProtocol.haversineMeters(lat, lon, pLat, pLon).roundToInt().coerceIn(0, 65535)
+                    } else {
+                        0
+                    }
+                    ClairvoyanceProtocol.NearbyPoi(
+                        id = "nom:${obj["osm_id"]?.jsonPrimitive?.contentOrNull ?: "$pLat,$pLon"}",
+                        name = shortName,
+                        lat = pLat,
+                        lon = pLon,
+                        iconId = iconId,
+                        bearingDeg = 0,
+                        distanceMeters = dist,
+                        primaryType = primary,
+                        category = cat,
+                    )
+                }
+            }
+            Result.success(places)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun searchNearbyOsmOverpass(
         lat: Double,
         lon: Double,

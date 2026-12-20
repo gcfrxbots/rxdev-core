@@ -677,8 +677,8 @@ class QuestLogModule(
         var changed = false
 
         val updated = quests.map { q ->
-            val inf = inferredById[q.id] ?: return@map q
-            val resolvedLoc: QuestLogProtocol.QuestLocation? = when (inf.kind) {
+            val inf = inferredById[q.id]
+            val resolvedLoc: QuestLogProtocol.QuestLocation? = when (inf?.kind) {
                 GeminiLocationClient.InferredKind.HOME -> settings.homeLocation
                 GeminiLocationClient.InferredKind.PLACE -> {
                     var found: QuestLogProtocol.QuestLocation? = null
@@ -686,13 +686,22 @@ class QuestLogModule(
                         found = resolveHintCoordinates(query, nearLat, nearLon)
                         if (found != null) break
                     }
+                    if (found == null) {
+                        extractLocalPlaceHint(q.title)?.let { hint ->
+                            found = resolveHintCoordinates(hint, nearLat, nearLon)
+                        }
+                    }
                     if (found != null && inf.label.isNotBlank()) {
                         found.copy(label = inf.label)
                     } else {
                         found
                     }
                 }
-                GeminiLocationClient.InferredKind.UNKNOWN -> null
+                else -> {
+                    extractLocalPlaceHint(q.title)?.let { hint ->
+                        resolveHintCoordinates(hint, nearLat, nearLon)
+                    }
+                }
             }
             if (resolvedLoc != null && !(resolvedLoc.lat == 0.0 && resolvedLoc.lon == 0.0)) {
                 newOverrides[q.id] = resolvedLoc
@@ -708,6 +717,16 @@ class QuestLogModule(
             _uiState.update { it.copy(settings = saved) }
         }
         return AiResolutionResult(updated)
+    }
+
+    private fun extractLocalPlaceHint(title: String): String? {
+        val cleaned = title.trim()
+            .replace(
+                Regex("^(go to|visit|stop by|head to|drive to|walk to|shop at|eat at|pick up at|pick up from|meet at|at)\\s+(the\\s+)?", RegexOption.IGNORE_CASE),
+                "",
+            )
+            .trim()
+        return cleaned.takeIf { it.length >= 3 }
     }
 
     private suspend fun resolveHintCoordinates(
@@ -729,6 +748,16 @@ class QuestLogModule(
                     isHome = false,
                 )
             }
+        }
+        val nominatim = osmClient.searchTextNominatimOsm(hint, anchorLat, anchorLon, limit = 1)
+            .getOrNull()?.firstOrNull()
+        if (nominatim != null) {
+            return QuestLogProtocol.QuestLocation(
+                label = nominatim.name.ifBlank { hint },
+                lat = nominatim.lat,
+                lon = nominatim.lon,
+                isHome = false,
+            )
         }
         if (Geocoder.isPresent()) {
             @Suppress("DEPRECATION")

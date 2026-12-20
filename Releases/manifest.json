@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T19:03:30Z",
+    "updatedAtUtc":  "2026-12-20T19:26:23Z",
     "core":  {
-                 "versionCode":  25,
-                 "versionName":  "1.14.2",
+                 "versionCode":  26,
+                 "versionName":  "1.14.3",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "de9922c0d6b8b49f171950742845eeeef5bd91779956d4603988b4cd67b11b85",
+                 "sha256":  "3a3b791f4e01877a71f8489997c7c6c6a54e3f49da7bcf50f37cd2b1485a858c",
                  "sizeBytes":  13610582,
-                 "notes":  "v1.14.2: Update GeminiLocationClient to gemini-3.5-flash-lite + Interactions API"
+                 "notes":  "v1.14.3: Fix Gemini empty-output fallback, add OSM Nominatim fallback, and extract local place hints (e.g. \u0027Go to Food Lion\u0027)"
              },
     "watchapps":  [
                       {
@@ -70,7 +70,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
                           "sha256":  "7af8a3cb56553da740be2afa19531fe960f618f136a0d584942d9be383de87d0",
                           "sizeBytes":  19577,
-                          "notes":  "v1.4.0: Multi-quest right sidebar symbols in Quest Info, Skyrim diamond dividers, and snappy RPG animations"
+                          "notes":  "Quest Log Skyrim timeline release"
                       }
                   ]
 }

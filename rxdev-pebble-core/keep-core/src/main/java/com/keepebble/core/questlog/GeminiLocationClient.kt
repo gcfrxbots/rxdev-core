@@ -136,15 +136,19 @@ class GeminiLocationClient(
             model = "gemini-3.5-flash-lite",
             prompt = prompt,
         )
-        if (interactionsRes.isSuccess) return@withContext interactionsRes
+        if (interactionsRes.isSuccess && !interactionsRes.getOrNull().isNullOrEmpty()) {
+            return@withContext interactionsRes
+        }
 
         // 2. Fallback to generateContent on gemini-3.5-flash-lite
         val primary = callGeminiEndpoint(
             url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
             prompt = prompt,
         )
-        if (primary.isSuccess) return@withContext primary
-        interactionsRes
+        if (primary.isSuccess && !primary.getOrNull().isNullOrEmpty()) {
+            return@withContext primary
+        }
+        if (primary.isFailure) primary else interactionsRes
     }
 
     private fun callInteractionsEndpoint(
@@ -336,11 +340,16 @@ class GeminiLocationClient(
     }
 
     internal fun parseInferredLocations(jsonText: String): List<InferredLocation> {
-        val cleaned = jsonText
+        var cleaned = jsonText
             .removePrefix("```json")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
+        val firstBracket = cleaned.indexOf('[')
+        val lastBracket = cleaned.lastIndexOf(']')
+        if (firstBracket >= 0 && lastBracket > firstBracket && !cleaned.startsWith("{")) {
+            cleaned = cleaned.substring(firstBracket, lastBracket + 1)
+        }
         val rootEl = runCatching { json.parseToJsonElement(cleaned) }.getOrNull() ?: return emptyList()
         val arr = when (rootEl) {
             is JsonArray -> rootEl
