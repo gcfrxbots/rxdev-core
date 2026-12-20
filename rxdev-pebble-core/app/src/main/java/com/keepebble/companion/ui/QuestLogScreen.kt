@@ -104,6 +104,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.keepebble.companion.core.PebbleModuleSummary
 import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.QuestLogUiState
+import com.keepebble.companion.core.RecommendedQuestItem
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
 import com.keepebble.core.questlog.QuestLocationMatcher
@@ -147,10 +148,16 @@ fun QuestLogScreen(
     onRemoveLearnedRule: (String) -> Unit,
     onAutoResolveLocations: () -> Unit = {},
     onFindLocationWithAi: (QuestLogProtocol.QuestItem) -> Unit = {},
+    onToggleSmsContext: (Boolean) -> Unit = {},
+    onToggleContactsContext: (Boolean) -> Unit = {},
+    onSuggestQuests: () -> Unit = {},
+    onAcceptRecommendation: (RecommendedQuestItem) -> Unit = {},
+    onDismissRecommendation: (RecommendedQuestItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings = state.settings
     var showHomeMapPicker by remember { mutableStateOf(false) }
+    var showNewQuestsDialog by remember { mutableStateOf(false) }
     var newQuestTitle by remember { mutableStateOf("") }
     var todoistTokenInput by remember { mutableStateOf("") }
     var ticktickTokenInput by remember { mutableStateOf("") }
@@ -210,6 +217,51 @@ fun QuestLogScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { Spacer(Modifier.height(4.dp)) }
+
+            // "New Quests" AI Recommendations Pop-up Banner at the top
+            if (state.recommendedQuests.isNotEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = RxRedContainer),
+                        border = BorderStroke(1.dp, RxRedBright),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showNewQuestsDialog = true },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = RxAmber,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "New Quests (${state.recommendedQuests.size})",
+                                    fontWeight = FontWeight.Bold,
+                                    color = RxTextPrimary,
+                                )
+                                Text(
+                                    text = "Tap to review Gemini suggestions from your messages & calendar",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(onClick = { showNewQuestsDialog = true }) {
+                                Text("View", color = RxAmber, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
 
             // Header Watch Link Card
             item {
@@ -490,6 +542,65 @@ fun QuestLogScreen(
                         )
 
                         Spacer(Modifier.height(8.dp))
+
+                        // AI Context Sources (Opt-in toggles for SMS & Contacts)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("SMS Text Messages", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
+                                Text(
+                                    text = if (state.hasSmsPermission && settings.smsContextEnabled) {
+                                        "Enabled (reads recent texts for plans & errands)"
+                                    } else {
+                                        "Off · Tap to grant SMS access for AI context"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxTextSecondary,
+                                )
+                            }
+                            Switch(
+                                checked = state.hasSmsPermission && settings.smsContextEnabled,
+                                onCheckedChange = onToggleSmsContext,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = RxRed,
+                                ),
+                            )
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Contact Addresses", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
+                                Text(
+                                    text = if (state.hasContactsPermission && settings.contactsContextEnabled) {
+                                        "Enabled (resolves 'Dad's house', etc.)"
+                                    } else {
+                                        "Off · Tap to grant Contacts access for addresses"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxTextSecondary,
+                                )
+                            }
+                            Switch(
+                                checked = state.hasContactsPermission && settings.contactsContextEnabled,
+                                onCheckedChange = onToggleContactsContext,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = RxRed,
+                                ),
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = onAutoResolveLocations,
                             enabled = state.hasGeminiKey && !state.aiResolving && !state.syncing,
@@ -508,6 +619,31 @@ fun QuestLogScreen(
                                 Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Auto-Find Missing Locations (Gemini)")
+                            }
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                onSuggestQuests()
+                                showNewQuestsDialog = true
+                            },
+                            enabled = state.hasGeminiKey && !state.aiRecommending,
+                            border = BorderStroke(1.dp, RxRedBright),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (state.aiRecommending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RxRedBright,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Scanning Texts & Emails...")
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = RxRedBright, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Suggest New Quests (Gemini)")
                             }
                         }
                     }
@@ -706,6 +842,74 @@ fun QuestLogScreen(
 
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    if (showNewQuestsDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewQuestsDialog = false },
+            containerColor = RxCharcoal,
+            titleContentColor = RxTextPrimary,
+            textContentColor = RxTextSecondary,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = RxAmber, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("New Quests", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.aiRecommending) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = RxRedBright)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Scanning your texts, emails & calendar...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (state.recommendedQuests.isEmpty()) {
+                        Text(
+                            "No new quest suggestions right now. Enable SMS/Gmail/Calendar above and tap Suggest New Quests.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        state.recommendedQuests.forEach { rec ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = RxCharcoalElevated),
+                                border = BorderStroke(1.dp, RxBorder),
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(rec.title, fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                                    if (rec.reason.isNotBlank()) {
+                                        Text(rec.reason, style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+                                    }
+                                    Text(
+                                        text = rec.location?.let { "Location: ${it.label}" } ?: "No location inferred",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (rec.location != null) RxActiveGreen else RxTextSecondary,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { onAcceptRecommendation(rec) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                        ) {
+                                            Text("Add Quest")
+                                        }
+                                        TextButton(onClick = { onDismissRecommendation(rec) }) {
+                                            Text("Dismiss", color = RxTextSecondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNewQuestsDialog = false }) {
+                    Text("Close", color = RxRedBright, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
     }
 
     tokenHelpTopic?.let { (helpTitle, helpBody, helpUrl) ->

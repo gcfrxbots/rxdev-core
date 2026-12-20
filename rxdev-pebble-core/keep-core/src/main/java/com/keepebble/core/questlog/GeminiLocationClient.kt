@@ -53,6 +53,15 @@ class GeminiLocationClient(
         val queries: List<String>,
     )
 
+    data class RecommendedQuest(
+        val title: String,
+        val reason: String,
+        val dueLabel: String,
+        val kind: InferredKind,
+        val locationLabel: String,
+        val queries: List<String>,
+    )
+
     suspend fun fetchGmailSnippets(
         gmailBearerToken: String,
         queryText: String,
@@ -115,6 +124,64 @@ class GeminiLocationClient(
         snippets
     }
 
+    suspend fun fetchRecentGmailSnippets(
+        gmailBearerToken: String,
+        maxMessages: Int = 12,
+    ): List<String> = withContext(Dispatchers.IO) {
+        val token = gmailBearerToken.trim()
+        if (token.isEmpty()) return@withContext emptyList()
+        val listReq = Request.Builder()
+            .url("$gmailBaseUrl/messages?q=in:inbox&maxResults=$maxMessages")
+            .header("Authorization", "Bearer $token")
+            .build()
+        val ids = mutableListOf<String>()
+        try {
+            http.newCall(listReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["messages"]?.jsonArray
+                    ?: return@withContext emptyList()
+                for (el in arr) {
+                    val id = el.jsonObject["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (id.isNotBlank()) ids.add(id)
+                }
+            }
+        } catch (_: Throwable) {
+            return@withContext emptyList()
+        }
+        val snippets = mutableListOf<String>()
+        for (id in ids.take(maxMessages)) {
+            try {
+                val msgReq = Request.Builder()
+                    .url("$gmailBaseUrl/messages/$id?format=metadata&metadataHeaders=Subject&metadataHeaders=From")
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                http.newCall(msgReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    val snippet = obj["snippet"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    var subject = ""
+                    var from = ""
+                    val headers = obj["payload"]?.jsonObject?.get("headers")?.jsonArray
+                    if (headers != null) {
+                        for (hEl in headers) {
+                            val ho = hEl.jsonObject
+                            when (ho["name"]?.jsonPrimitive?.contentOrNull?.lowercase()) {
+                                "subject" -> subject = ho["value"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                                "from" -> from = ho["value"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                            }
+                        }
+                    }
+                    val combined = listOf(from.substringBefore("<").trim(), subject, snippet)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" — ")
+                    if (combined.isNotBlank()) snippets.add(combined.take(240))
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        snippets
+    }
+
     suspend fun inferLocations(
         apiKey: String,
         quests: List<QuestInput>,
@@ -122,33 +189,97 @@ class GeminiLocationClient(
         nearLat: Double?,
         nearLon: Double?,
         learnedPlaceLabels: List<String> = emptyList(),
+        smsSnippets: List<String> = emptyList(),
+        contactAddresses: List<String> = emptyList(),
     ): Result<List<InferredLocation>> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Missing Gemini API key"))
         if (quests.isEmpty()) return@withContext Result.success(emptyList())
 
-        val prompt = buildPrompt(quests, homeLabel, nearLat, nearLon, learnedPlaceLabels)
+        val prompt = buildPrompt(
+            quests = quests,
+            homeLabel = homeLabel,
+            nearLat = nearLat,
+            nearLon = nearLon,
+            learnedPlaceLabels = learnedPlaceLabels,
+            smsSnippets = smsSnippets,
+            contactAddresses = contactAddresses,
+        )
 
-        // 1. Recommended Interactions API on gemini-3.5-flash-lite
+        val rawRes = callGeminiRaw(key, prompt)
+        if (rawRes.isFailure) return@withContext Result.failure(rawRes.exceptionOrNull()!!)
+        Result.success(parseInferredLocations(rawRes.getOrDefault("[]")))
+    }
+
+    suspend fun recommendQuests(
+        apiKey: String,
+        existingTitles: List<String>,
+        smsSnippets: List<String>,
+        gmailSnippets: List<String>,
+        calendarTitles: List<String>,
+        contactAddresses: List<String>,
+        homeLabel: String?,
+        nearLat: Double?,
+        nearLon: Double?,
+        learnedPlaceLabels: List<String>,
+    ): Result<List<RecommendedQuest>> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Missing Gemini API key"))
+        if (smsSnippets.isEmpty() && gmailSnippets.isEmpty() && calendarTitles.isEmpty()) {
+            return@withContext Result.success(emptyList())
+        }
+
+        val prompt = """
+            You are a proactive personal quest recommender for a smartwatch task list app.
+            Analyze the user's recent text messages, emails, calendar events, and contacts to suggest up to 4 NEW actionable tasks/errands they haven't added yet.
+            For example, if a text says "Can you buy cheese on your way home?", recommend {"title":"Buy cheese","reason":"From text: buy cheese","due":"Today","kind":"PLACE","locationLabel":"Grocery Store","queries":["grocery store","supermarket"]}.
+
+            Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
+            Home label: ${homeLabel ?: "Home"}
+            Known user places: ${learnedPlaceLabels.distinct().take(15).joinToString(", ")}
+            Already on list (do NOT duplicate): ${existingTitles.take(25).joinToString(" | ")}
+            Recent SMS texts: ${JSONArrayString(smsSnippets.take(25))}
+            Recent Gmail emails: ${JSONArrayString(gmailSnippets.take(15))}
+            Upcoming Calendar: ${JSONArrayString(calendarTitles.take(15))}
+            Contacts with addresses: ${JSONArrayString(contactAddresses.take(15))}
+
+            Return ONLY a JSON array of up to 4 objects:
+            [
+              {
+                "title": "<short actionable task, e.g. 'Buy cheese'>",
+                "reason": "<short source note, e.g. 'Text from Sarah: grab cheese'>",
+                "due": "<e.g. 'Today', 'Tonight', 'Tomorrow', or 'Anytime'>",
+                "kind": "HOME" | "PLACE" | "UNKNOWN",
+                "locationLabel": "<short place name, e.g. 'Grocery Store' or 'Home'>",
+                "queries": ["<local OSM search query>", "<fallback query>"]
+              }
+            ]
+        """.trimIndent()
+
+        val rawRes = callGeminiRaw(key, prompt)
+        if (rawRes.isFailure) return@withContext Result.failure(rawRes.exceptionOrNull()!!)
+        Result.success(parseRecommendedQuests(rawRes.getOrDefault("[]")))
+    }
+
+    private fun JSONArrayString(items: List<String>): String =
+        buildJsonArray { items.forEach { add(it) } }.toString()
+
+    private fun callGeminiRaw(key: String, prompt: String): Result<String> {
         val interactionsRes = callInteractionsEndpoint(
             url = interactionsUrl,
             apiKey = key,
             model = "gemini-3.5-flash-lite",
             prompt = prompt,
         )
-        if (interactionsRes.isSuccess && !interactionsRes.getOrNull().isNullOrEmpty()) {
-            return@withContext interactionsRes
+        if (interactionsRes.isSuccess && !interactionsRes.getOrNull().isNullOrBlank()) {
+            return interactionsRes
         }
 
-        // 2. Fallback to generateContent on gemini-3.5-flash-lite
         val primary = callGeminiEndpoint(
             url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
             prompt = prompt,
         )
-        if (primary.isSuccess && !primary.getOrNull().isNullOrEmpty()) {
-            return@withContext primary
-        }
-        if (primary.isFailure) primary else interactionsRes
+        return if (primary.isSuccess) primary else interactionsRes
     }
 
     private fun callInteractionsEndpoint(
@@ -156,7 +287,7 @@ class GeminiLocationClient(
         apiKey: String,
         model: String,
         prompt: String,
-    ): Result<List<InferredLocation>> {
+    ): Result<String> {
         val payload = buildJsonObject {
             put("model", model)
             put("input", prompt)
@@ -184,7 +315,7 @@ class GeminiLocationClient(
                     return Result.failure(IllegalStateException("Gemini error: $errMsg"))
                 }
                 val text = extractInteractionText(body)
-                Result.success(parseInferredLocations(text))
+                Result.success(text)
             }
         } catch (t: Throwable) {
             Result.failure(t)
@@ -194,7 +325,7 @@ class GeminiLocationClient(
     private fun callGeminiEndpoint(
         url: String,
         prompt: String,
-    ): Result<List<InferredLocation>> {
+    ): Result<String> {
         val payload = buildJsonObject {
             put(
                 "contents",
@@ -236,7 +367,7 @@ class GeminiLocationClient(
                     return Result.failure(IllegalStateException("Gemini error: $errMsg"))
                 }
                 val text = extractCandidateText(body)
-                Result.success(parseInferredLocations(text))
+                Result.success(text)
             }
         } catch (t: Throwable) {
             Result.failure(t)
@@ -249,6 +380,8 @@ class GeminiLocationClient(
         nearLat: Double?,
         nearLon: Double?,
         learnedPlaceLabels: List<String>,
+        smsSnippets: List<String> = emptyList(),
+        contactAddresses: List<String> = emptyList(),
     ): String {
         val questsJson = buildJsonArray {
             for (q in quests) {
@@ -276,6 +409,16 @@ class GeminiLocationClient(
         } else {
             ""
         }
+        val smsInfo = if (smsSnippets.isNotEmpty()) {
+            "Recent text messages (use if a task mentions a person/plan discussed by text): ${JSONArrayString(smsSnippets.take(20))}"
+        } else {
+            ""
+        }
+        val contactInfo = if (contactAddresses.isNotEmpty()) {
+            "Contacts with addresses: ${JSONArrayString(contactAddresses.take(20))}"
+        } else {
+            ""
+        }
 
         return """
             You are a location-resolution assistant for a personal task list app.
@@ -283,6 +426,8 @@ class GeminiLocationClient(
             $coordsInfo
             Home location label: ${homeLabel ?: "Home"}.
             $learnedInfo
+            $smsInfo
+            $contactInfo
 
             Return ONLY a JSON array of objects, one per task:
             [
@@ -374,6 +519,46 @@ class GeminiLocationClient(
             }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
             out.add(InferredLocation(id = id, kind = kind, label = label, queries = queries))
+        }
+        return out
+    }
+
+    internal fun parseRecommendedQuests(jsonText: String): List<RecommendedQuest> {
+        var cleaned = jsonText
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val firstBracket = cleaned.indexOf('[')
+        val lastBracket = cleaned.lastIndexOf(']')
+        if (firstBracket >= 0 && lastBracket > firstBracket && !cleaned.startsWith("{")) {
+            cleaned = cleaned.substring(firstBracket, lastBracket + 1)
+        }
+        val rootEl = runCatching { json.parseToJsonElement(cleaned) }.getOrNull() ?: return emptyList()
+        val arr = when (rootEl) {
+            is JsonArray -> rootEl
+            else -> runCatching {
+                rootEl.jsonObject.values.firstOrNull { it is JsonArray }?.jsonArray
+            }.getOrNull()
+        } ?: return emptyList()
+        val out = mutableListOf<RecommendedQuest>()
+        for (el in arr) {
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: continue
+            val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (title.isEmpty()) continue
+            val reason = obj["reason"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val due = obj["due"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { "Anytime" }
+            val kind = when (obj["kind"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()) {
+                "HOME" -> InferredKind.HOME
+                "PLACE" -> InferredKind.PLACE
+                else -> InferredKind.UNKNOWN
+            }
+            val locLabel = obj["locationLabel"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val queries = obj["queries"]?.let { qEl ->
+                runCatching { qEl.jsonArray }.getOrNull()
+            }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: emptyList()
+            out.add(RecommendedQuest(title, reason, due, kind, locLabel, queries))
         }
         return out
     }

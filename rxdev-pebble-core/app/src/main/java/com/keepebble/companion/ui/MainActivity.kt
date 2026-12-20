@@ -125,6 +125,7 @@ import com.keepebble.companion.core.ShutterbeamModule
 import com.keepebble.companion.core.ShutterbeamUiState
 import com.keepebble.companion.data.KeepRepository
 import com.keepebble.companion.data.KeepUiState
+import com.keepebble.companion.questlog.DeviceContextReader
 import com.keepebble.companion.pebble.BackgroundReliabilityHelper
 import com.keepebble.companion.pebble.EmulatorBridgeClient
 import com.keepebble.companion.pebble.KeepSyncForegroundService
@@ -302,6 +303,24 @@ private fun RxDevPebbleCoreApp(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
         clairvoyanceModule.refreshStateFromPrefs()
+    }
+
+    val smsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            questLogModule.updateSettings { it.copy(smsContextEnabled = true) }
+        }
+        questLogModule.refreshStateFromPrefs()
+    }
+
+    val contactsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            questLogModule.updateSettings { it.copy(contactsContextEnabled = true) }
+        }
+        questLogModule.refreshStateFromPrefs()
     }
 
     var emailInput by remember { mutableStateOf(uiState.email.orEmpty()) }
@@ -766,6 +785,23 @@ private fun RxDevPebbleCoreApp(
                 onRemoveLearnedRule = { key -> questLogModule.removeLearnedRule(key) },
                 onAutoResolveLocations = { questLogModule.autoResolveLocationsNow() },
                 onFindLocationWithAi = { q -> questLogModule.findLocationForQuestWithAi(q) },
+                onToggleSmsContext = { enabled ->
+                    if (enabled && !DeviceContextReader.hasSmsPermission(context)) {
+                        smsPermLauncher.launch(Manifest.permission.READ_SMS)
+                    } else {
+                        questLogModule.updateSettings { it.copy(smsContextEnabled = enabled) }
+                    }
+                },
+                onToggleContactsContext = { enabled ->
+                    if (enabled && !DeviceContextReader.hasContactsPermission(context)) {
+                        contactsPermLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    } else {
+                        questLogModule.updateSettings { it.copy(contactsContextEnabled = enabled) }
+                    }
+                },
+                onSuggestQuests = { questLogModule.suggestQuestsNow() },
+                onAcceptRecommendation = { rec -> questLogModule.acceptRecommendedQuest(rec) },
+                onDismissRecommendation = { rec -> questLogModule.dismissRecommendedQuest(rec) },
             )
         }
     }

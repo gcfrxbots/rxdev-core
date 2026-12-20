@@ -57,12 +57,16 @@ data class QuestLogSettings(
     val todoistEnabled: Boolean = true,
     val ticktickEnabled: Boolean = true,
     val googleTasksEnabled: Boolean = true,
+    val smsContextEnabled: Boolean = false,
+    val contactsContextEnabled: Boolean = false,
+    val aiRecommendEnabled: Boolean = true,
     val activeQuestId: String? = null,
     val homeLocation: QuestLogProtocol.QuestLocation? = null,
     val explicitLocations: Map<String, QuestLogProtocol.QuestLocation> = emptyMap(),
     val learnedRules: List<LearnedLocationRule> = emptyList(),
     val manualQuests: List<StoredManualQuest> = emptyList(),
     val dismissedQuestIds: Set<String> = emptySet(),
+    val dismissedRecommendationKeys: Set<String> = emptySet(),
 )
 
 class QuestLogPreferences(context: Context) {
@@ -102,12 +106,16 @@ class QuestLogPreferences(context: Context) {
             todoistEnabled = prefs.getBoolean(KEY_TODOIST_ENABLED, true),
             ticktickEnabled = prefs.getBoolean(KEY_TICKTICK_ENABLED, true),
             googleTasksEnabled = prefs.getBoolean(KEY_GTASKS_ENABLED, true),
+            smsContextEnabled = prefs.getBoolean(KEY_SMS_ENABLED, false),
+            contactsContextEnabled = prefs.getBoolean(KEY_CONTACTS_ENABLED, false),
+            aiRecommendEnabled = prefs.getBoolean(KEY_AI_RECOMMEND_ENABLED, true),
             activeQuestId = prefs.getString(KEY_ACTIVE_QUEST_ID, null)?.takeIf { it.isNotBlank() },
             homeLocation = homeLoc,
             explicitLocations = explicitMap,
             learnedRules = rules,
             manualQuests = manuals,
             dismissedQuestIds = prefs.getStringSet(KEY_DISMISSED_IDS, emptySet()).orEmpty().toSet(),
+            dismissedRecommendationKeys = prefs.getStringSet(KEY_DISMISSED_REC_KEYS, emptySet()).orEmpty().toSet(),
         )
     }
 
@@ -119,8 +127,12 @@ class QuestLogPreferences(context: Context) {
             .putBoolean(KEY_TODOIST_ENABLED, next.todoistEnabled)
             .putBoolean(KEY_TICKTICK_ENABLED, next.ticktickEnabled)
             .putBoolean(KEY_GTASKS_ENABLED, next.googleTasksEnabled)
+            .putBoolean(KEY_SMS_ENABLED, next.smsContextEnabled)
+            .putBoolean(KEY_CONTACTS_ENABLED, next.contactsContextEnabled)
+            .putBoolean(KEY_AI_RECOMMEND_ENABLED, next.aiRecommendEnabled)
             .putString(KEY_ACTIVE_QUEST_ID, next.activeQuestId)
             .putStringSet(KEY_DISMISSED_IDS, next.dismissedQuestIds)
+            .putStringSet(KEY_DISMISSED_REC_KEYS, next.dismissedRecommendationKeys)
 
         if (next.homeLocation != null) {
             val sHome = StoredQuestLocation(
@@ -155,11 +167,15 @@ class QuestLogPreferences(context: Context) {
         private const val KEY_TODOIST_ENABLED = "todoist_enabled"
         private const val KEY_TICKTICK_ENABLED = "ticktick_enabled"
         private const val KEY_GTASKS_ENABLED = "gtasks_enabled"
+        private const val KEY_SMS_ENABLED = "sms_context_enabled"
+        private const val KEY_CONTACTS_ENABLED = "contacts_context_enabled"
+        private const val KEY_AI_RECOMMEND_ENABLED = "ai_recommend_enabled"
         private const val KEY_ACTIVE_QUEST_ID = "active_quest_id"
         private const val KEY_HOME_LOC = "home_loc_json"
         private const val KEY_EXPLICIT_LOCS = "explicit_locs_json"
         private const val KEY_LEARNED_RULES = "learned_rules_json"
         private const val KEY_MANUAL_QUESTS = "manual_quests_json"
         private const val KEY_DISMISSED_IDS = "dismissed_ids"
+        private const val KEY_DISMISSED_REC_KEYS = "dismissed_rec_keys"
     }
 }

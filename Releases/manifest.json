@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T20:59:10Z",
+    "updatedAtUtc":  "2026-12-20T21:06:42Z",
     "core":  {
-                 "versionCode":  28,
-                 "versionName":  "1.14.5",
+                 "versionCode":  29,
+                 "versionName":  "1.15.0",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "902d72259ee9bb828768966d3f0f2830e92b555ea83113c25511d7e207f89a18",
-                 "sizeBytes":  13610582,
-                 "notes":  "v1.14.5: Use OpenStreetMap tiles directly (remove Carto), teach Gemini holidays/observances are HOME, and reject far-away place matches (\u003e50 mi)"
+                 "sha256":  "b3a5b4d911ab56f26b9a795b8c8d4e8811259412157155cc207ac08baba0b21a",
+                 "sizeBytes":  13627086,
+                 "notes":  "v1.15.0: Opt-in SMS \u0026 Contacts context for Gemini + \u0027New Quests\u0027 AI recommendations popup"
              },
     "watchapps":  [
                       {

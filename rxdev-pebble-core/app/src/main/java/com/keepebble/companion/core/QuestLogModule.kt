@@ -11,6 +11,7 @@ import com.keepebble.companion.data.CredentialStore
 import com.keepebble.companion.pebble.EmulatorBridgeClient
 import com.keepebble.companion.pebble.WatchMessageProcessor.Companion.getUInt
 import com.keepebble.companion.questlog.CalendarProviderClient
+import com.keepebble.companion.questlog.DeviceContextReader
 import com.keepebble.companion.questlog.QuestLogPreferences
 import com.keepebble.companion.questlog.QuestLogSettings
 import com.keepebble.companion.questlog.StoredManualQuest
@@ -42,19 +43,31 @@ import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 import java.util.UUID
 
+data class RecommendedQuestItem(
+    val key: String,
+    val title: String,
+    val reason: String,
+    val dueLabel: String,
+    val location: QuestLogProtocol.QuestLocation?,
+)
+
 data class QuestLogUiState(
     val settings: QuestLogSettings = QuestLogSettings(),
     val watchActive: Boolean = false,
     val syncing: Boolean = false,
     val hasCalendarPermission: Boolean = false,
+    val hasSmsPermission: Boolean = false,
+    val hasContactsPermission: Boolean = false,
     val hasTodoistToken: Boolean = false,
     val hasTickTickToken: Boolean = false,
     val hasGoogleTasksToken: Boolean = false,
     val hasGeminiKey: Boolean = false,
     val hasGmailToken: Boolean = false,
     val aiResolving: Boolean = false,
+    val aiRecommending: Boolean = false,
     val resolvingQuestId: String? = null,
     val quests: List<QuestLogProtocol.QuestItem> = emptyList(),
+    val recommendedQuests: List<RecommendedQuestItem> = emptyList(),
     val pendingAssignQuest: QuestLogProtocol.QuestItem? = null,
     val lastSyncStatus: String = "Ready",
     val lastError: String? = null,
@@ -89,6 +102,8 @@ class QuestLogModule(
         QuestLogUiState(
             settings = prefs.load(),
             hasCalendarPermission = CalendarProviderClient.hasCalendarPermission(appContext),
+            hasSmsPermission = DeviceContextReader.hasSmsPermission(appContext),
+            hasContactsPermission = DeviceContextReader.hasContactsPermission(appContext),
             hasTodoistToken = !credentialStore.getQuestSourceToken(TOKEN_TODOIST).isNullOrBlank(),
             hasTickTickToken = !credentialStore.getQuestSourceToken(TOKEN_TICKTICK).isNullOrBlank(),
             hasGoogleTasksToken = !credentialStore.getQuestSourceToken(TOKEN_GTASKS).isNullOrBlank(),
@@ -128,6 +143,8 @@ class QuestLogModule(
             it.copy(
                 settings = prefs.load(),
                 hasCalendarPermission = CalendarProviderClient.hasCalendarPermission(appContext),
+                hasSmsPermission = DeviceContextReader.hasSmsPermission(appContext),
+                hasContactsPermission = DeviceContextReader.hasContactsPermission(appContext),
                 hasTodoistToken = !credentialStore.getQuestSourceToken(TOKEN_TODOIST).isNullOrBlank(),
                 hasTickTickToken = !credentialStore.getQuestSourceToken(TOKEN_TICKTICK).isNullOrBlank(),
                 hasGoogleTasksToken = !credentialStore.getQuestSourceToken(TOKEN_GTASKS).isNullOrBlank(),
@@ -163,6 +180,148 @@ class QuestLogModule(
             refreshQuests(pushToWatch = watchOpen, allowGps = true, allowAi = true)
             _uiState.update { it.copy(aiResolving = false) }
         }
+    }
+
+    fun suggestQuestsNow() {
+        _uiState.update { it.copy(aiRecommending = true, lastError = null) }
+        scope.launch(Dispatchers.IO) {
+            suggestQuestsInternal(allowGps = true)
+            _uiState.update { it.copy(aiRecommending = false) }
+        }
+    }
+
+    fun acceptRecommendedQuest(rec: RecommendedQuestItem) {
+        val id = "manual:${UUID.randomUUID().toString().take(8)}"
+        val now = System.currentTimeMillis()
+        val updated = prefs.update { st ->
+            val nextManuals = st.manualQuests + StoredManualQuest(
+                id = id,
+                title = rec.title,
+                description = rec.reason,
+                dueEpochMs = null,
+                dueLabel = rec.dueLabel,
+            )
+            val nextExplicit = if (rec.location != null) {
+                st.explicitLocations + (id to rec.location)
+            } else {
+                st.explicitLocations
+            }
+            st.copy(
+                manualQuests = nextManuals,
+                explicitLocations = nextExplicit,
+                dismissedRecommendationKeys = st.dismissedRecommendationKeys + rec.key,
+            )
+        }
+        _uiState.update { st ->
+            st.copy(
+                settings = updated,
+                recommendedQuests = st.recommendedQuests.filterNot { it.key == rec.key },
+                lastSyncStatus = "Added quest: ${rec.title}",
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            refreshQuests(pushToWatch = watchOpen, allowGps = false, allowAi = false)
+        }
+    }
+
+    fun dismissRecommendedQuest(rec: RecommendedQuestItem) {
+        val updated = prefs.update { st ->
+            st.copy(dismissedRecommendationKeys = st.dismissedRecommendationKeys + rec.key)
+        }
+        _uiState.update { st ->
+            st.copy(
+                settings = updated,
+                recommendedQuests = st.recommendedQuests.filterNot { it.key == rec.key },
+            )
+        }
+    }
+
+    private suspend fun suggestQuestsInternal(allowGps: Boolean) {
+        val geminiKey = credentialStore.getQuestSourceToken(TOKEN_GEMINI)
+        if (geminiKey.isNullOrBlank()) {
+            _uiState.update { it.copy(lastError = "Add a Gemini API key in Google & Gemini Hub first") }
+            return
+        }
+        val settings = prefs.load()
+        val gmailToken = credentialStore.getQuestSourceToken(TOKEN_GMAIL)
+            ?.takeIf { it.isNotBlank() }
+            ?: credentialStore.getQuestSourceToken(TOKEN_GTASKS)
+
+        val sms = if (settings.smsContextEnabled) {
+            DeviceContextReader.fetchRecentSmsSnippets(appContext, daysBack = 7, maxMessages = 25)
+        } else {
+            emptyList()
+        }
+        val contacts = if (settings.contactsContextEnabled) {
+            DeviceContextReader.fetchContactAddresses(appContext, maxEntries = 20)
+        } else {
+            emptyList()
+        }
+        val gmail = if (!gmailToken.isNullOrBlank()) {
+            geminiClient.fetchRecentGmailSnippets(gmailToken, maxMessages = 12)
+        } else {
+            emptyList()
+        }
+        val calTitles = lastStreamedQuests
+            .filter { it.source == QuestLogProtocol.QuestSource.CALENDAR }
+            .map { "${it.title} (${it.dueLabel})" }
+
+        val nearLoc = if (allowGps) getBestLastKnownLocation() else null
+        val nearLat = nearLoc?.latitude ?: settings.homeLocation?.lat
+        val nearLon = nearLoc?.longitude ?: settings.homeLocation?.lon
+        val learnedLabels = settings.learnedRules.map { it.label } +
+            settings.explicitLocations.values.map { it.label }
+
+        val recRes = geminiClient.recommendQuests(
+            apiKey = geminiKey,
+            existingTitles = _uiState.value.quests.map { it.title },
+            smsSnippets = sms,
+            gmailSnippets = gmail,
+            calendarTitles = calTitles,
+            contactAddresses = contacts,
+            homeLabel = settings.homeLocation?.label,
+            nearLat = nearLat,
+            nearLon = nearLon,
+            learnedPlaceLabels = learnedLabels,
+        )
+        if (recRes.isFailure) {
+            _uiState.update { it.copy(lastError = recRes.exceptionOrNull()?.message) }
+            return
+        }
+
+        val items = recRes.getOrDefault(emptyList()).mapNotNull { rec ->
+            val key = rec.title.lowercase().trim()
+            if (key in settings.dismissedRecommendationKeys) return@mapNotNull null
+            val resolvedLoc: QuestLogProtocol.QuestLocation? = when (rec.kind) {
+                GeminiLocationClient.InferredKind.HOME -> settings.homeLocation
+                GeminiLocationClient.InferredKind.PLACE -> {
+                    var found: QuestLogProtocol.QuestLocation? = null
+                    for (query in rec.queries.take(3)) {
+                        found = resolveHintCoordinates(query, nearLat, nearLon, allowGps = allowGps)
+                        if (found != null) break
+                    }
+                    if (found != null && nearLat != null && nearLon != null &&
+                        ClairvoyanceProtocol.haversineMeters(nearLat, nearLon, found.lat, found.lon) > MAX_AUTO_PLACE_DISTANCE_M
+                    ) {
+                        found = null
+                    }
+                    if (found != null && rec.locationLabel.isNotBlank()) {
+                        found.copy(label = rec.locationLabel)
+                    } else {
+                        found
+                    }
+                }
+                GeminiLocationClient.InferredKind.UNKNOWN -> null
+            }
+            RecommendedQuestItem(
+                key = key,
+                title = rec.title,
+                reason = rec.reason,
+                dueLabel = rec.dueLabel,
+                location = resolvedLoc,
+            )
+        }
+        _uiState.update { it.copy(recommendedQuests = items) }
     }
 
     fun findLocationForQuestWithAi(quest: QuestLogProtocol.QuestItem) {
@@ -664,6 +823,16 @@ class QuestLogModule(
 
         val learnedLabels = settings.learnedRules.map { it.label } +
             settings.explicitLocations.values.map { it.label }
+        val smsSnippets = if (settings.smsContextEnabled) {
+            DeviceContextReader.fetchRecentSmsSnippets(appContext, daysBack = 7, maxMessages = 20)
+        } else {
+            emptyList()
+        }
+        val contactAddresses = if (settings.contactsContextEnabled) {
+            DeviceContextReader.fetchContactAddresses(appContext, maxEntries = 20)
+        } else {
+            emptyList()
+        }
 
         val inferredRes = geminiClient.inferLocations(
             apiKey = geminiKey,
@@ -672,6 +841,8 @@ class QuestLogModule(
             nearLat = nearLat,
             nearLon = nearLon,
             learnedPlaceLabels = learnedLabels,
+            smsSnippets = smsSnippets,
+            contactAddresses = contactAddresses,
         )
         if (inferredRes.isFailure) {
             return AiResolutionResult(quests, inferredRes.exceptionOrNull()?.message)
