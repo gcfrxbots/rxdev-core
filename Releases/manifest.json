@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T21:24:20Z",
+    "updatedAtUtc":  "2026-12-20T21:54:59Z",
     "core":  {
-                 "versionCode":  30,
-                 "versionName":  "1.15.1",
+                 "versionCode":  31,
+                 "versionName":  "1.15.2",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "a022fa410eeda951508946f97b576022538fe49643918adcae8c226f3516698c",
-                 "sizeBytes":  13643466,
-                 "notes":  "v1.15.1: Fix SMS recommendation fallback \u0026 Gemini empty-output fallback (verified on Android emulator)"
+                 "sha256":  "d022e90e2881099e07cf893469e623ac9b912862e0ce1a64b189ec84127223cd",
+                 "sizeBytes":  13643470,
+                 "notes":  "v1.15.2: Default quests to Home unless another location is specifically inferred, search SMS/emails for specifics (e.g. barber shop), and interactive watch suggestion accept/skip"
              },
     "watchapps":  [
                       {
@@ -62,15 +62,15 @@
                           "id":  "questlog",
                           "name":  "Quest Log",
                           "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.5.0",
+                          "version":  "1.6.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "questlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "36d3180610e5cb35bfececc20a4479ccd03ae3074c56ea1064e8f50eadaec164",
-                          "sizeBytes":  20653,
-                          "notes":  "v1.5.0: Scroll up past top quest for \u0027New Quests\u0027 + classic Pebble hand-drawn Skyrim line-art sketches"
+                          "sha256":  "c08cdc5adbd0ddcaa0dc05d38295147b3be39048677713c31947644e6028e575",
+                          "sizeBytes":  22157,
+                          "notes":  "v1.6.0: Small dark \u0027New Quests\u0027 top popup + interactive \u0027NEW QUEST?\u0027 accept/skip modal"
                       }
                   ]
 }

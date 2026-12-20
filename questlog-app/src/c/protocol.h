@@ -26,12 +26,15 @@
 #define MSG_W2P_COMPLETE_QUEST   7
 #define MSG_W2P_AI_FIND_LOCATION 8
 #define MSG_W2P_SUGGEST_QUESTS   9
+#define MSG_W2P_ACCEPT_SUGGESTION 10
+#define MSG_W2P_DISMISS_SUGGESTION 11
 
 // Phone -> Watch opcodes
 #define MSG_P2W_QUEST_BATCH   10
 #define MSG_P2W_QUEST_DETAIL  11
 #define MSG_P2W_STATUS        12
 #define MSG_P2W_ACTIVATED     13
+#define MSG_P2W_SUGGESTION    14
 
 // Status codes
 #define STATUS_READY    0

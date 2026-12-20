@@ -614,11 +614,34 @@ class QuestLogModule(
             }
             QuestLogProtocol.MSG_W2P_SUGGEST_QUESTS -> {
                 scope.launch(Dispatchers.IO) {
-                    val added = suggestQuestsFromWatch()
-                    if (added > 0) {
-                        refreshQuests(pushToWatch = true, allowGps = true, allowAi = false)
+                    suggestQuestsInternal(allowGps = true)
+                    val first = _uiState.value.recommendedQuests.firstOrNull()
+                    if (first != null) {
+                        sendSuggestionToWatch(0, first)
                     } else {
                         sendStatus(QuestLogProtocol.STATUS_READY, "No new quests found")
+                    }
+                }
+            }
+            QuestLogProtocol.MSG_W2P_ACCEPT_SUGGESTION -> {
+                val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: 0
+                val rec = _uiState.value.recommendedQuests.getOrNull(idx) ?: return
+                acceptRecommendedQuest(rec)
+                scope.launch(Dispatchers.IO) {
+                    val next = _uiState.value.recommendedQuests.firstOrNull()
+                    if (next != null) {
+                        sendSuggestionToWatch(0, next)
+                    }
+                }
+            }
+            QuestLogProtocol.MSG_W2P_DISMISS_SUGGESTION -> {
+                val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: 0
+                val rec = _uiState.value.recommendedQuests.getOrNull(idx) ?: return
+                dismissRecommendedQuest(rec)
+                scope.launch(Dispatchers.IO) {
+                    val next = _uiState.value.recommendedQuests.firstOrNull()
+                    if (next != null) {
+                        sendSuggestionToWatch(0, next)
                     }
                 }
             }
@@ -877,12 +900,16 @@ class QuestLogModule(
 
         val learnedLabels = settings.learnedRules.map { it.label } +
             settings.explicitLocations.values.map { it.label }
-        val smsSnippets = if (settings.smsContextEnabled) {
-            DeviceContextReader.fetchRecentSmsSnippets(appContext, daysBack = 7, maxMessages = 20)
+        val smsEnabled = settings.smsContextEnabled || DeviceContextReader.hasSmsPermission(appContext)
+        val smsSnippets = if (smsEnabled) {
+            val recent = DeviceContextReader.fetchRecentSmsSnippets(appContext, daysBack = 14, maxMessages = 15)
+            val kw = candidates.flatMap { it.title.split(Regex("\\s+")) }.distinct()
+            val matched = DeviceContextReader.searchSmsMatching(appContext, kw, maxMessages = 10)
+            (matched + recent).distinct().take(25)
         } else {
             emptyList()
         }
-        val contactAddresses = if (settings.contactsContextEnabled) {
+        val contactAddresses = if (settings.contactsContextEnabled || DeviceContextReader.hasContactsPermission(appContext)) {
             DeviceContextReader.fetchContactAddresses(appContext, maxEntries = 20)
         } else {
             emptyList()
@@ -932,7 +959,7 @@ class QuestLogModule(
                     if (found != null && inf.label.isNotBlank()) {
                         found.copy(label = inf.label)
                     } else {
-                        found
+                        found ?: settings.homeLocation
                     }
                 }
                 else -> {
@@ -942,9 +969,9 @@ class QuestLogModule(
                     if (hintFound != null && nearLat != null && nearLon != null &&
                         ClairvoyanceProtocol.haversineMeters(nearLat, nearLon, hintFound.lat, hintFound.lon) > MAX_AUTO_PLACE_DISTANCE_M
                     ) {
-                        null
+                        settings.homeLocation
                     } else {
-                        hintFound
+                        hintFound ?: settings.homeLocation
                     }
                 }
             }
@@ -1072,6 +1099,18 @@ class QuestLogModule(
         val dict: PebbleDictionary = mapOf(
             QuestLogProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(QuestLogProtocol.MSG_P2W_ACTIVATED),
             QuestLogProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text(locationLabel.take(36)),
+        )
+        sendDictionary(dict)
+    }
+
+    private suspend fun sendSuggestionToWatch(index: Int, rec: RecommendedQuestItem) {
+        val dict: PebbleDictionary = mapOf(
+            QuestLogProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(QuestLogProtocol.MSG_P2W_SUGGESTION),
+            QuestLogProtocol.KEY_QUEST_INDEX to PebbleDictionaryItem.UInt8(index.toUByte()),
+            QuestLogProtocol.KEY_QUEST_TITLE to PebbleDictionaryItem.Text(rec.title.take(44)),
+            QuestLogProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text((rec.location?.label ?: "Home").take(28)),
+            QuestLogProtocol.KEY_QUEST_DUE to PebbleDictionaryItem.Text(rec.dueLabel.take(20)),
+            QuestLogProtocol.KEY_TEXT to PebbleDictionaryItem.Text(rec.reason.take(80)),
         )
         sendDictionary(dict)
     }

@@ -90,6 +90,45 @@ object DeviceContextReader {
         return out
     }
 
+    fun searchSmsMatching(
+        context: Context,
+        keywords: List<String>,
+        maxMessages: Int = 5,
+    ): List<String> {
+        if (!hasSmsPermission(context) || keywords.isEmpty()) return emptyList()
+        val lowerKeys = keywords.map { it.lowercase() }.filter { it.length >= 3 }
+        if (lowerKeys.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        runCatching {
+            val projection = arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.TYPE)
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${Telephony.Sms.DATE} DESC",
+            )?.use { c ->
+                val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                var scanned = 0
+                while (c.moveToNext() && out.size < maxMessages && scanned < 200) {
+                    scanned++
+                    val body = c.getString(bodyIdx)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                    if (body.length < 4) continue
+                    val lowerBody = body.lowercase()
+                    if (lowerKeys.any { lowerBody.contains(it) }) {
+                        val isSent = c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT
+                        val addr = c.getString(addrIdx)?.trim().orEmpty()
+                        val sender = if (isSent) "Me" else (addr.ifEmpty { "Text" })
+                        out.add("$sender: ${body.take(180)}")
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     fun fetchContactAddresses(
         context: Context,
         maxEntries: Int = 25,

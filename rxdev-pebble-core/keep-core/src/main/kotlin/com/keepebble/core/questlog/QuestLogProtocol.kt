@@ -33,12 +33,15 @@ object QuestLogProtocol {
     const val MSG_W2P_COMPLETE_QUEST: UByte = 7u
     const val MSG_W2P_AI_FIND_LOCATION: UByte = 8u
     const val MSG_W2P_SUGGEST_QUESTS: UByte = 9u
+    const val MSG_W2P_ACCEPT_SUGGESTION: UByte = 10u
+    const val MSG_W2P_DISMISS_SUGGESTION: UByte = 11u
 
     // Phone -> Watch opcodes
     const val MSG_P2W_QUEST_BATCH: UByte = 10u
     const val MSG_P2W_QUEST_DETAIL: UByte = 11u
     const val MSG_P2W_STATUS: UByte = 12u
     const val MSG_P2W_ACTIVATED: UByte = 13u
+    const val MSG_P2W_SUGGESTION: UByte = 14u
 
     // Status codes
     const val STATUS_READY: UByte = 0u

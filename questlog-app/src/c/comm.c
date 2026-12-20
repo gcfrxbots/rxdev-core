@@ -15,6 +15,7 @@ typedef struct {
 static QuestLogDataCb s_data_cb = NULL;
 static QuestLogDetailCb s_detail_cb = NULL;
 static QuestLogActivatedCb s_activated_cb = NULL;
+static QuestLogSuggestRxCb s_suggest_rx_cb = NULL;
 static OutboxItem s_queue[OUTBOX_CAP];
 static uint8_t s_q_count = 0;
 static bool s_in_flight = false;
@@ -74,7 +75,9 @@ static void dispatch_next(void) {
       head->msg_type == MSG_W2P_SET_ACTIVE_QUEST ||
       head->msg_type == MSG_W2P_ASSIGN_LOCATION ||
       head->msg_type == MSG_W2P_COMPLETE_QUEST ||
-      head->msg_type == MSG_W2P_AI_FIND_LOCATION) {
+      head->msg_type == MSG_W2P_AI_FIND_LOCATION ||
+      head->msg_type == MSG_W2P_ACCEPT_SUGGESTION ||
+      head->msg_type == MSG_W2P_DISMISS_SUGGESTION) {
     dict_write_uint8(iter, KEY_QUEST_INDEX, head->arg);
   }
   s_in_flight = true;
@@ -160,6 +163,23 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       break;
     }
 
+    case MSG_P2W_SUGGESTION: {
+      Tuple *idx_t = dict_find(iter, KEY_QUEST_INDEX);
+      Tuple *title_t = dict_find(iter, KEY_QUEST_TITLE);
+      Tuple *loc_t = dict_find(iter, KEY_QUEST_LOC);
+      Tuple *due_t = dict_find(iter, KEY_QUEST_DUE);
+      Tuple *txt_t = dict_find(iter, KEY_TEXT);
+      if (s_suggest_rx_cb) {
+        s_suggest_rx_cb(
+            idx_t ? (uint8_t)tuple_to_i32(idx_t) : 0,
+            title_t ? title_t->value->cstring : "",
+            loc_t ? loc_t->value->cstring : "",
+            due_t ? due_t->value->cstring : "",
+            txt_t ? txt_t->value->cstring : "");
+      }
+      break;
+    }
+
     default:
       break;
   }
@@ -218,10 +238,12 @@ void comm_deinit(void) {
 
 void comm_set_callbacks(QuestLogDataCb data_cb,
                         QuestLogDetailCb detail_cb,
-                        QuestLogActivatedCb activated_cb) {
+                        QuestLogActivatedCb activated_cb,
+                        QuestLogSuggestRxCb suggest_rx_cb) {
   s_data_cb = data_cb;
   s_detail_cb = detail_cb;
   s_activated_cb = activated_cb;
+  s_suggest_rx_cb = suggest_rx_cb;
 }
 
 void comm_send_start(void) {
@@ -258,4 +280,12 @@ void comm_send_ai_find_location(uint8_t quest_index) {
 
 void comm_send_suggest_quests(void) {
   enqueue_msg(MSG_W2P_SUGGEST_QUESTS, 0, 2);
+}
+
+void comm_send_accept_suggestion(uint8_t idx) {
+  enqueue_msg(MSG_W2P_ACCEPT_SUGGESTION, idx, 3);
+}
+
+void comm_send_dismiss_suggestion(uint8_t idx) {
+  enqueue_msg(MSG_W2P_DISMISS_SUGGESTION, idx, 3);
 }
