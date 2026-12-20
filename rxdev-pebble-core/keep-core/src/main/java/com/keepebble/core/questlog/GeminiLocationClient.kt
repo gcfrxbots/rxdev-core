@@ -295,11 +295,12 @@ class GeminiLocationClient(
             ]
 
             Rules:
-            - Use "HOME" for chores, cleaning, cooking, sleeping, calling/emailing someone from home, or anything clearly done at home.
-            - Use "PLACE" when the task, notes, hint, or email snippet mentions or implies a real-world store, restaurant, clinic, office, gym, airport, or street address.
+            - Use "HOME" for chores, cleaning, cooking, sleeping, calling/emailing someone from home, OR holidays, observances, birthdays, anniversaries, and all-day calendar reminders (e.g. "New Year's Day", "Christmas", "Thanksgiving", "Mom's Birthday", "Pay rent"). Do NOT look up a holiday or observance name as a physical business or landmark!
+            - Use "PLACE" ONLY when the task, notes, hint, or email snippet clearly refers to a real-world store, restaurant, clinic, office, gym, airport, or street address you need to travel to.
             - If an email snippet has a specific street address or business name, put that exact address/name first in "queries".
             - For generic errands (e.g. "groceries", "get gas", "pick up prescription"), suggest 2-3 likely nearby chain/category search queries (e.g. ["grocery store", "supermarket"] or ["pharmacy", "CVS"]).
-            - Use "UNKNOWN" only if there is truly no physical place implied.
+            - Prefer local places near the user's coordinates; never suggest a far-away landmark with a matching phrase.
+            - Use "UNKNOWN" if there is no clear physical destination.
 
             Tasks:
             $questsJson

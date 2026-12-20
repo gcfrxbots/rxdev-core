@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T20:46:51Z",
+    "updatedAtUtc":  "2026-12-20T20:59:10Z",
     "core":  {
-                 "versionCode":  27,
-                 "versionName":  "1.14.4",
+                 "versionCode":  28,
+                 "versionName":  "1.14.5",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "44ab2239688009873e4fd8c547a0d3d16e9ea4c9d25416b3291936b79b10f1f0",
+                 "sha256":  "902d72259ee9bb828768966d3f0f2830e92b555ea83113c25511d7e207f89a18",
                  "sizeBytes":  13610582,
-                 "notes":  "v1.14.4: Stop background location/sync activity unless a Pebble watchapp is open (or explicitly triggered in UI)"
+                 "notes":  "v1.14.5: Use OpenStreetMap tiles directly (remove Carto), teach Gemini holidays/observances are HOME, and reject far-away place matches (\u003e50 mi)"
              },
     "watchapps":  [
                       {

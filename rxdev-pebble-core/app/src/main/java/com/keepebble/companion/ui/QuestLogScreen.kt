@@ -1157,14 +1157,14 @@ private fun tileYToLat(y: Double, zoom: Int): Double {
 
 private suspend fun fetchOsmTileBitmap(z: Int, x: Int, y: Int): ImageBitmap? = withContext(Dispatchers.IO) {
     val urls = listOf(
-        "https://a.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png",
         "https://tile.openstreetmap.org/$z/$x/$y.png",
+        "https://a.tile.openstreetmap.fr/hot/$z/$x/$y.png",
     )
     for (url in urls) {
         try {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "RxDevPebbleCore/1.13 (Android)")
+                .header("User-Agent", "RxDevPebbleCore/1.14 (https://github.com/gcfrxbots/rxdev-pebble-core)")
                 .build()
             mapTileClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {

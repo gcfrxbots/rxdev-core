@@ -697,6 +697,13 @@ class QuestLogModule(
                             found = resolveHintCoordinates(hint, nearLat, nearLon, allowGps = allowGps)
                         }
                     }
+                    if (found != null && nearLat != null && nearLon != null) {
+                        val distM = ClairvoyanceProtocol.haversineMeters(nearLat, nearLon, found.lat, found.lon)
+                        val isExplicitTravel = q.title.contains(Regex("\\b(flight|airport|hotel|trip|vacation)\\b", RegexOption.IGNORE_CASE))
+                        if (!isExplicitTravel && distM > MAX_AUTO_PLACE_DISTANCE_M) {
+                            found = null
+                        }
+                    }
                     if (found != null && inf.label.isNotBlank()) {
                         found.copy(label = inf.label)
                     } else {
@@ -704,8 +711,15 @@ class QuestLogModule(
                     }
                 }
                 else -> {
-                    extractLocalPlaceHint(q.title)?.let { hint ->
+                    val hintFound = extractLocalPlaceHint(q.title)?.let { hint ->
                         resolveHintCoordinates(hint, nearLat, nearLon, allowGps = allowGps)
+                    }
+                    if (hintFound != null && nearLat != null && nearLon != null &&
+                        ClairvoyanceProtocol.haversineMeters(nearLat, nearLon, hintFound.lat, hintFound.lon) > MAX_AUTO_PLACE_DISTANCE_M
+                    ) {
+                        null
+                    } else {
+                        hintFound
                     }
                 }
             }
@@ -904,6 +918,7 @@ class QuestLogModule(
     companion object {
         const val MODULE_ID = "questlog"
         private const val TAG = "QuestLogModule"
+        private const val MAX_AUTO_PLACE_DISTANCE_M = 80_000.0 // ~50 miles
         const val TOKEN_TODOIST = "todoist"
         const val TOKEN_TICKTICK = "ticktick"
         const val TOKEN_GTASKS = "gtasks"
