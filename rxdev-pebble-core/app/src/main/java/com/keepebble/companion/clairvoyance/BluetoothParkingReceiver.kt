@@ -43,15 +43,22 @@ class BluetoothParkingReceiver : BroadcastReceiver() {
         val appCtx = context.applicationContext
         val prefs = ClairvoyancePreferences(appCtx)
         val settings = prefs.load()
+        if (!settings.enabled) return
         val targetAddr = settings.parkingBtAddress?.trim().orEmpty()
         if (targetAddr.isEmpty()) return
+
+        val app = appCtx as? KeepebbleApplication
+        val watchAppOpen = app?.pebbleCoreRouter?.activeWatchSessions?.value?.isNotEmpty() == true
+        if (!watchAppOpen) {
+            Log.d(TAG, "Ignoring BT event ($action): no Pebble watchapp open")
+            return
+        }
 
         val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             ?: return
         val deviceAddr = runCatching { device.address }.getOrNull().orEmpty()
         if (!deviceAddr.equals(targetAddr, ignoreCase = true)) return
 
-        val app = appCtx as? KeepebbleApplication
         val module = app?.clairvoyanceModule
         val now = System.currentTimeMillis()
 

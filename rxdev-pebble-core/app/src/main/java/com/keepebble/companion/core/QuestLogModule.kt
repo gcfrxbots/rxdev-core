@@ -117,7 +117,7 @@ class QuestLogModule(
             }
         }
         scope.launch(Dispatchers.IO) {
-            refreshQuests(pushToWatch = false)
+            refreshQuests(pushToWatch = false, allowGps = false, allowAi = false)
         }
     }
 
@@ -160,7 +160,7 @@ class QuestLogModule(
         aiAttemptedQuestIds.clear()
         _uiState.update { it.copy(aiResolving = true, lastError = null) }
         scope.launch(Dispatchers.IO) {
-            refreshQuests(pushToWatch = watchOpen)
+            refreshQuests(pushToWatch = watchOpen, allowGps = true, allowAi = true)
             _uiState.update { it.copy(aiResolving = false) }
         }
     }
@@ -195,6 +195,7 @@ class QuestLogModule(
             geminiKey = geminiKey,
             gmailToken = gmailToken,
             ignoreAttemptCache = true,
+            allowGps = true,
         )
         _uiState.update { it.copy(resolvingQuestId = null) }
         if (res.error != null) {
@@ -411,7 +412,11 @@ class QuestLogModule(
         }
     }
 
-    private suspend fun refreshQuests(pushToWatch: Boolean) = syncMutex.withLock {
+    private suspend fun refreshQuests(
+        pushToWatch: Boolean,
+        allowGps: Boolean = watchOpen,
+        allowAi: Boolean = watchOpen,
+    ) = syncMutex.withLock {
         _uiState.update { it.copy(syncing = true, lastError = null) }
         val st = prefs.load()
         val nowMs = System.currentTimeMillis()
@@ -491,8 +496,8 @@ class QuestLogModule(
         val gmailToken = credentialStore.getQuestSourceToken(TOKEN_GMAIL)
             ?.takeIf { it.isNotBlank() }
             ?: gtasksToken
-        val resolvedWithAi = if (!geminiKey.isNullOrBlank()) {
-            val aiRes = autoResolveWithGemini(resolved, st, geminiKey, gmailToken)
+        val resolvedWithAi = if (allowAi && !geminiKey.isNullOrBlank()) {
+            val aiRes = autoResolveWithGemini(resolved, st, geminiKey, gmailToken, allowGps = allowGps)
             if (aiRes.error != null) errors.add(aiRes.error)
             aiRes.quests
         } else {
@@ -624,6 +629,7 @@ class QuestLogModule(
         geminiKey: String,
         gmailToken: String?,
         ignoreAttemptCache: Boolean = false,
+        allowGps: Boolean = watchOpen,
     ): AiResolutionResult {
         val candidates = quests.filter { q ->
             val loc = q.location
@@ -632,7 +638,7 @@ class QuestLogModule(
         }.take(QuestLogProtocol.MAX_QUESTS)
         if (candidates.isEmpty()) return AiResolutionResult(quests)
 
-        val nearLoc = getBestLastKnownLocation()
+        val nearLoc = if (allowGps) getBestLastKnownLocation() else null
         val nearLat = nearLoc?.latitude ?: settings.homeLocation?.lat
         val nearLon = nearLoc?.longitude ?: settings.homeLocation?.lon
 
@@ -683,12 +689,12 @@ class QuestLogModule(
                 GeminiLocationClient.InferredKind.PLACE -> {
                     var found: QuestLogProtocol.QuestLocation? = null
                     for (query in inf.queries.take(3)) {
-                        found = resolveHintCoordinates(query, nearLat, nearLon)
+                        found = resolveHintCoordinates(query, nearLat, nearLon, allowGps = allowGps)
                         if (found != null) break
                     }
                     if (found == null) {
                         extractLocalPlaceHint(q.title)?.let { hint ->
-                            found = resolveHintCoordinates(hint, nearLat, nearLon)
+                            found = resolveHintCoordinates(hint, nearLat, nearLon, allowGps = allowGps)
                         }
                     }
                     if (found != null && inf.label.isNotBlank()) {
@@ -699,7 +705,7 @@ class QuestLogModule(
                 }
                 else -> {
                     extractLocalPlaceHint(q.title)?.let { hint ->
-                        resolveHintCoordinates(hint, nearLat, nearLon)
+                        resolveHintCoordinates(hint, nearLat, nearLon, allowGps = allowGps)
                     }
                 }
             }
@@ -733,8 +739,9 @@ class QuestLogModule(
         hint: String,
         fallbackLat: Double? = null,
         fallbackLon: Double? = null,
+        allowGps: Boolean = watchOpen,
     ): QuestLogProtocol.QuestLocation? {
-        val loc = getBestLastKnownLocation()
+        val loc = if (allowGps) getBestLastKnownLocation() else null
         val anchorLat = loc?.latitude ?: fallbackLat
         val anchorLon = loc?.longitude ?: fallbackLon
         if (anchorLat != null && anchorLon != null) {

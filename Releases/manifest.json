@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-pebble-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T19:26:23Z",
+    "updatedAtUtc":  "2026-12-20T20:46:51Z",
     "core":  {
-                 "versionCode":  26,
-                 "versionName":  "1.14.3",
+                 "versionCode":  27,
+                 "versionName":  "1.14.4",
                  "file":  "rxdev-pebble-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "3a3b791f4e01877a71f8489997c7c6c6a54e3f49da7bcf50f37cd2b1485a858c",
+                 "sha256":  "44ab2239688009873e4fd8c547a0d3d16e9ea4c9d25416b3291936b79b10f1f0",
                  "sizeBytes":  13610582,
-                 "notes":  "v1.14.3: Fix Gemini empty-output fallback, add OSM Nominatim fallback, and extract local place hints (e.g. \u0027Go to Food Lion\u0027)"
+                 "notes":  "v1.14.4: Stop background location/sync activity unless a Pebble watchapp is open (or explicitly triggered in UI)"
              },
     "watchapps":  [
                       {

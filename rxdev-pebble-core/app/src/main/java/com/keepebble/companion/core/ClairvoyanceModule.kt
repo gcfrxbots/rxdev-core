@@ -184,6 +184,10 @@ class ClairvoyanceModule(
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            if (!watchOpen) {
+                stopCompassSession()
+                return
+            }
             scope.launch {
                 handleLocationUpdate(location, forceFetch = false)
             }
@@ -640,6 +644,7 @@ class ClairvoyanceModule(
         locationOverride: Location? = null,
         declOverride: Int? = null,
     ) {
+        if (!watchOpen) return
         val loc = locationOverride ?: getBestLastKnownLocation() ?: lastFetchLocation ?: return
         val decl = declOverride ?: _uiState.value.declinationDeg
         val settings = prefs.load()
@@ -946,6 +951,7 @@ class ClairvoyanceModule(
         forceRetry: Boolean,
         locationOverride: Location? = null,
     ) = navResolveMutex.withLock {
+        if (!watchOpen) return@withLock
         _uiState.update { it.copy(mapsNavDetected = snap.navActive) }
 
         val currentDest = activeDestination
