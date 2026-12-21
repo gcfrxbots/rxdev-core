@@ -50,6 +50,16 @@ data class RecommendedQuestItem(
     val dueLabel: String,
     val dueEpochMs: Long? = null,
     val location: QuestLogProtocol.QuestLocation?,
+    val locationCategory: String = "",
+    val needsLocationPrompt: Boolean = false,
+    val locationPromptQuestion: String = "",
+)
+
+data class PendingLocationPrompt(
+    val questId: String,
+    val questTitle: String,
+    val category: String,
+    val question: String,
 )
 
 data class QuestLogUiState(
@@ -66,10 +76,12 @@ data class QuestLogUiState(
     val hasGmailToken: Boolean = false,
     val aiResolving: Boolean = false,
     val aiRecommending: Boolean = false,
+    val resolvingPromptAnswer: Boolean = false,
     val resolvingQuestId: String? = null,
     val quests: List<QuestLogProtocol.QuestItem> = emptyList(),
     val recommendedQuests: List<RecommendedQuestItem> = emptyList(),
     val pendingAssignQuest: QuestLogProtocol.QuestItem? = null,
+    val pendingLocationPrompt: PendingLocationPrompt? = null,
     val lastSyncStatus: String = "Ready",
     val lastError: String? = null,
 )
@@ -191,19 +203,168 @@ class QuestLogModule(
         }
     }
 
-    fun acceptRecommendedQuest(rec: RecommendedQuestItem) {
+    fun clearAllQuests() {
+        val currentExternalIds = lastStreamedQuests
+            .filter { it.source != QuestLogProtocol.QuestSource.MANUAL }
+            .map { it.id }
+            .toSet()
+        aiAttemptedQuestIds.clear()
+        val updated = prefs.update { st ->
+            st.copy(
+                manualQuests = emptyList(),
+                explicitLocations = emptyMap(),
+                activeQuestId = null,
+                dismissedQuestIds = st.dismissedQuestIds + currentExternalIds,
+                dismissedRecommendationKeys = emptySet(),
+            )
+        }
+        lastStreamedQuests = emptyList()
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                quests = emptyList(),
+                recommendedQuests = emptyList(),
+                pendingAssignQuest = null,
+                pendingLocationPrompt = null,
+                lastSyncStatus = "All quests cleared",
+                lastError = null,
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            if (watchOpen) {
+                sendQuestBatchToWatch(emptyList())
+                sendStatus(QuestLogProtocol.STATUS_READY, "Quests cleared")
+            }
+        }
+    }
+
+    fun removePreferredCategoryPlace(category: String) {
+        val key = category.trim().lowercase()
+        updateSettings { st ->
+            st.copy(preferredCategoryPlaces = st.preferredCategoryPlaces - key)
+        }
+    }
+
+    fun dismissLocationPrompt(useHomeFallback: Boolean = false) {
+        val prompt = _uiState.value.pendingLocationPrompt ?: return
+        _uiState.update { it.copy(pendingLocationPrompt = null) }
+        if (useHomeFallback) {
+            val home = prefs.load().homeLocation ?: return
+            prefs.update { st ->
+                st.copy(explicitLocations = st.explicitLocations + (prompt.questId to home))
+            }
+            scope.launch(Dispatchers.IO) {
+                refreshQuests(pushToWatch = watchOpen, allowGps = false, allowAi = false)
+            }
+        }
+    }
+
+    fun submitLocationPromptAnswer(prompt: PendingLocationPrompt, answerText: String) {
+        val clean = answerText.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { it.copy(resolvingPromptAnswer = true, lastError = null) }
+        scope.launch(Dispatchers.IO) {
+            val settings = prefs.load()
+            val geminiKey = credentialStore.getQuestSourceToken(TOKEN_GEMINI)
+            val nearLat = settings.homeLocation?.lat ?: getBestLastKnownLocation()?.latitude
+            val nearLon = settings.homeLocation?.lon ?: getBestLastKnownLocation()?.longitude
+
+            val resolvedPlace = if (!geminiKey.isNullOrBlank()) {
+                geminiClient.resolveUserPlaceAnswer(
+                    apiKey = geminiKey,
+                    userAnswer = clean,
+                    category = prompt.category,
+                    homeLabel = settings.homeLocation?.label,
+                    nearLat = nearLat,
+                    nearLon = nearLon,
+                ).getOrNull()
+            } else {
+                null
+            }
+
+            val queries = resolvedPlace?.queries ?: listOf(clean)
+            var foundLoc: QuestLogProtocol.QuestLocation? = null
+            for (q in queries) {
+                foundLoc = resolveHintCoordinates(q, nearLat, nearLon, allowGps = true)
+                if (foundLoc != null) break
+            }
+            val finalLoc = (foundLoc ?: QuestLogProtocol.QuestLocation(
+                label = resolvedPlace?.label ?: clean,
+                lat = nearLat ?: 0.0,
+                lon = nearLon ?: 0.0,
+                isHome = false,
+            )).let { loc ->
+                if (!resolvedPlace?.label.isNullOrBlank()) loc.copy(label = resolvedPlace!!.label) else loc
+            }
+
+            val catKey = prompt.category.trim().lowercase()
+            val patternKey = QuestLocationMatcher.extractPatternKey(prompt.questTitle)
+            val updated = prefs.update { st ->
+                val nextExplicit = st.explicitLocations + (prompt.questId to finalLoc)
+                val nextPreferred = if (catKey.isNotBlank()) {
+                    st.preferredCategoryPlaces + (catKey to finalLoc)
+                } else {
+                    st.preferredCategoryPlaces
+                }
+                val nextRules = if (patternKey.length >= 3) {
+                    val filtered = st.learnedRules.filterNot { it.patternKey == patternKey }
+                    listOf(
+                        LearnedLocationRule(
+                            patternKey = patternKey,
+                            label = finalLoc.label,
+                            lat = finalLoc.lat,
+                            lon = finalLoc.lon,
+                            isHome = finalLoc.isHome,
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                    ) + filtered
+                } else {
+                    st.learnedRules
+                }
+                st.copy(
+                    explicitLocations = nextExplicit,
+                    preferredCategoryPlaces = nextPreferred,
+                    learnedRules = nextRules,
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    settings = updated,
+                    pendingLocationPrompt = null,
+                    resolvingPromptAnswer = false,
+                    lastSyncStatus = "Saved ${finalLoc.label} for ${prompt.category.ifBlank { prompt.questTitle }}",
+                )
+            }
+            refreshQuests(pushToWatch = watchOpen, allowGps = false, allowAi = false)
+        }
+    }
+
+    fun acceptRecommendedQuest(rec: RecommendedQuestItem, fromWatch: Boolean = false) {
         val id = "manual:${UUID.randomUUID().toString().take(8)}"
         val now = System.currentTimeMillis()
+        val guaranteedDueMs = rec.dueEpochMs ?: (now + 24L * 60L * 60L * 1000L)
+        val guaranteedDueLabel = if (rec.dueLabel.isNotBlank() && !rec.dueLabel.equals("Anytime", ignoreCase = true)) {
+            rec.dueLabel
+        } else {
+            TodoIntegrationsClient.formatDueLabel(guaranteedDueMs, now).first
+        }
+
+        val currentSettings = prefs.load()
+        val catKey = rec.locationCategory.trim().lowercase()
+        val savedPreferred = if (catKey.isNotBlank()) currentSettings.preferredCategoryPlaces[catKey] else null
+        val shouldPrompt = rec.needsLocationPrompt && savedPreferred == null && catKey.isNotBlank()
+        val effectiveLocation = savedPreferred ?: if (shouldPrompt) null else rec.location
+
         val updated = prefs.update { st ->
             val nextManuals = st.manualQuests + StoredManualQuest(
                 id = id,
                 title = rec.title,
                 description = rec.reason,
-                dueEpochMs = rec.dueEpochMs,
-                dueLabel = rec.dueLabel,
+                dueEpochMs = guaranteedDueMs,
+                dueLabel = guaranteedDueLabel,
             )
-            val nextExplicit = if (rec.location != null) {
-                st.explicitLocations + (id to rec.location)
+            val nextExplicit = if (effectiveLocation != null) {
+                st.explicitLocations + (id to effectiveLocation)
             } else {
                 st.explicitLocations
             }
@@ -213,13 +374,38 @@ class QuestLogModule(
                 dismissedRecommendationKeys = st.dismissedRecommendationKeys + rec.key,
             )
         }
+
+        val prompt = if (shouldPrompt) {
+            PendingLocationPrompt(
+                questId = id,
+                questTitle = rec.title,
+                category = catKey,
+                question = rec.locationPromptQuestion.ifBlank { "Where is your preferred $catKey?" },
+            )
+        } else {
+            null
+        }
+
         _uiState.update { st ->
             st.copy(
                 settings = updated,
                 recommendedQuests = st.recommendedQuests.filterNot { it.key == rec.key },
+                pendingLocationPrompt = prompt ?: st.pendingLocationPrompt,
                 lastSyncStatus = "Added quest: ${rec.title}",
             )
         }
+
+        if (shouldPrompt && fromWatch) {
+            scope.launch(Dispatchers.IO) {
+                sendStatus(QuestLogProtocol.STATUS_READY, "Set location on phone")
+            }
+            val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+                putExtra(EXTRA_ROUTE, ROUTE_QUESTLOG)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            runCatching { appContext.startActivity(launchIntent) }
+        }
+
         scope.launch(Dispatchers.IO) {
             refreshQuests(pushToWatch = watchOpen, allowGps = false, allowAi = false)
         }
@@ -308,12 +494,17 @@ class QuestLogModule(
             return
         }
 
+        val now = System.currentTimeMillis()
         val items = recRes.getOrDefault(emptyList()).mapNotNull { rec ->
             val key = rec.title.lowercase().trim()
             if (key in settings.dismissedRecommendationKeys) return@mapNotNull null
-            val resolvedLoc: QuestLogProtocol.QuestLocation? = when (rec.kind) {
-                GeminiLocationClient.InferredKind.HOME -> settings.homeLocation
-                GeminiLocationClient.InferredKind.PLACE -> {
+            val catKey = rec.locationCategory.trim().lowercase()
+            val savedPref = if (catKey.isNotBlank()) settings.preferredCategoryPlaces[catKey] else null
+            val resolvedLoc: QuestLogProtocol.QuestLocation? = when {
+                savedPref != null -> savedPref
+                rec.needsLocationPrompt -> null
+                rec.kind == GeminiLocationClient.InferredKind.HOME -> settings.homeLocation
+                rec.kind == GeminiLocationClient.InferredKind.PLACE -> {
                     var found: QuestLogProtocol.QuestLocation? = null
                     for (query in rec.queries.take(3)) {
                         found = resolveHintCoordinates(query, nearLat, nearLon, allowGps = allowGps)
@@ -330,15 +521,24 @@ class QuestLogModule(
                         found
                     }
                 }
-                GeminiLocationClient.InferredKind.UNKNOWN -> null
+                else -> null
+            }
+            val guaranteedDueMs = rec.dueEpochMs ?: (now + 24L * 60L * 60L * 1000L)
+            val guaranteedDueLabel = if (rec.dueLabel.isNotBlank() && !rec.dueLabel.equals("Anytime", ignoreCase = true)) {
+                rec.dueLabel
+            } else {
+                TodoIntegrationsClient.formatDueLabel(guaranteedDueMs, now).first
             }
             RecommendedQuestItem(
                 key = key,
                 title = rec.title,
                 reason = rec.reason,
-                dueLabel = rec.dueLabel,
-                dueEpochMs = rec.dueEpochMs,
+                dueLabel = guaranteedDueLabel,
+                dueEpochMs = guaranteedDueMs,
                 location = resolvedLoc,
+                locationCategory = catKey,
+                needsLocationPrompt = rec.needsLocationPrompt && savedPref == null,
+                locationPromptQuestion = rec.locationPromptQuestion,
             )
         }.toMutableList()
 
@@ -428,12 +628,14 @@ class QuestLogModule(
     fun addManualQuest(title: String, description: String = "", dueEpochMs: Long? = null) {
         val clean = title.trim()
         if (clean.isEmpty()) return
-        val (dueLabel, _) = TodoIntegrationsClient.formatDueLabel(dueEpochMs)
+        val now = System.currentTimeMillis()
+        val effectiveDueMs = dueEpochMs ?: (now + 24L * 60L * 60L * 1000L)
+        val (dueLabel, _) = TodoIntegrationsClient.formatDueLabel(effectiveDueMs, now)
         val newItem = StoredManualQuest(
             id = "manual_${System.currentTimeMillis()}",
             title = clean,
             description = description.trim(),
-            dueEpochMs = dueEpochMs,
+            dueEpochMs = effectiveDueMs,
             dueLabel = dueLabel,
         )
         updateSettings { st -> st.copy(manualQuests = listOf(newItem) + st.manualQuests) }
@@ -520,6 +722,12 @@ class QuestLogModule(
     fun activateQuestFromPhone(quest: QuestLogProtocol.QuestItem, launchWatchClairvoyance: Boolean = true) {
         scope.launch(Dispatchers.IO) {
             activateQuestInternal(quest, launchWatchClairvoyance)
+        }
+    }
+
+    fun deleteQuestFromPhone(quest: QuestLogProtocol.QuestItem) {
+        scope.launch(Dispatchers.IO) {
+            completeQuestInternal(quest)
         }
     }
 
@@ -634,7 +842,7 @@ class QuestLogModule(
             QuestLogProtocol.MSG_W2P_ACCEPT_SUGGESTION -> {
                 val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: 0
                 val rec = _uiState.value.recommendedQuests.getOrNull(idx) ?: return
-                acceptRecommendedQuest(rec)
+                acceptRecommendedQuest(rec, fromWatch = true)
             }
             QuestLogProtocol.MSG_W2P_DISMISS_SUGGESTION -> {
                 val idx = data.getUInt(QuestLogProtocol.KEY_QUEST_INDEX)?.toInt() ?: 0
@@ -740,7 +948,22 @@ class QuestLogModule(
             resolved
         }
 
-        val sorted = QuestLogProtocol.sortChronological(resolvedWithAi).take(QuestLogProtocol.MAX_QUESTS)
+        // Guarantee every quest has a concrete due date so nothing shows "Anytime" and everything sorts chronologically
+        val dated = resolvedWithAi.map { q ->
+            if (q.dueEpochMs != null && !q.dueLabel.equals("Anytime", ignoreCase = true)) {
+                q
+            } else {
+                val fallbackMs = q.dueEpochMs ?: (nowMs + 24L * 60L * 60L * 1000L)
+                val (lbl, over) = TodoIntegrationsClient.formatDueLabel(fallbackMs, nowMs)
+                q.copy(
+                    dueEpochMs = fallbackMs,
+                    dueLabel = if (q.dueLabel.isNotBlank() && !q.dueLabel.equals("Anytime", ignoreCase = true)) q.dueLabel else lbl,
+                    isOverdue = q.isOverdue || over,
+                )
+            }
+        }
+
+        val sorted = QuestLogProtocol.sortChronological(dated).take(QuestLogProtocol.MAX_QUESTS)
         lastStreamedQuests = sorted
         _uiState.update {
             it.copy(
@@ -936,9 +1159,12 @@ class QuestLogModule(
 
         val updated = quests.map { q ->
             val inf = inferredById[q.id]
-            val resolvedLoc: QuestLogProtocol.QuestLocation? = when (inf?.kind) {
-                GeminiLocationClient.InferredKind.HOME -> settings.homeLocation
-                GeminiLocationClient.InferredKind.PLACE -> {
+            val catKey = inf?.locationCategory?.trim()?.lowercase().orEmpty()
+            val savedPref = if (catKey.isNotBlank()) settings.preferredCategoryPlaces[catKey] else null
+            val resolvedLoc: QuestLogProtocol.QuestLocation? = when {
+                savedPref != null -> savedPref
+                inf?.kind == GeminiLocationClient.InferredKind.HOME -> settings.homeLocation
+                inf?.kind == GeminiLocationClient.InferredKind.PLACE -> {
                     var found: QuestLogProtocol.QuestLocation? = null
                     for (query in inf.queries.take(3)) {
                         found = resolveHintCoordinates(query, nearLat, nearLon, allowGps = allowGps)
@@ -975,12 +1201,18 @@ class QuestLogModule(
                     }
                 }
             }
+            val inferredDueMs = if (q.dueEpochMs == null && inf?.dueEpochMs != null) inf.dueEpochMs else q.dueEpochMs
+            val inferredDueLabel = if ((q.dueLabel.isBlank() || q.dueLabel.equals("Anytime", ignoreCase = true)) && !inf?.dueLabel.isNullOrBlank()) {
+                inf!!.dueLabel
+            } else {
+                q.dueLabel
+            }
             if (resolvedLoc != null && !(resolvedLoc.lat == 0.0 && resolvedLoc.lon == 0.0)) {
                 newOverrides[q.id] = resolvedLoc
                 changed = true
-                q.copy(location = resolvedLoc)
+                q.copy(location = resolvedLoc, dueEpochMs = inferredDueMs, dueLabel = inferredDueLabel)
             } else {
-                q
+                q.copy(dueEpochMs = inferredDueMs, dueLabel = inferredDueLabel)
             }
         }
 

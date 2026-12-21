@@ -63,6 +63,7 @@ data class QuestLogSettings(
     val activeQuestId: String? = null,
     val homeLocation: QuestLogProtocol.QuestLocation? = null,
     val explicitLocations: Map<String, QuestLogProtocol.QuestLocation> = emptyMap(),
+    val preferredCategoryPlaces: Map<String, QuestLogProtocol.QuestLocation> = emptyMap(),
     val learnedRules: List<LearnedLocationRule> = emptyList(),
     val manualQuests: List<StoredManualQuest> = emptyList(),
     val dismissedQuestIds: Set<String> = emptySet(),
@@ -82,6 +83,14 @@ class QuestLogPreferences(context: Context) {
 
         val explicitMap = runCatching {
             val raw = prefs.getString(KEY_EXPLICIT_LOCS, null)
+            if (raw.isNullOrBlank()) emptyMap() else {
+                json.decodeFromString<Map<String, StoredQuestLocation>>(raw)
+                    .mapValues { it.value.toProtocol() }
+            }
+        }.getOrDefault(emptyMap())
+
+        val preferredCatMap = runCatching {
+            val raw = prefs.getString(KEY_PREFERRED_CATEGORY_PLACES, null)
             if (raw.isNullOrBlank()) emptyMap() else {
                 json.decodeFromString<Map<String, StoredQuestLocation>>(raw)
                     .mapValues { it.value.toProtocol() }
@@ -112,6 +121,7 @@ class QuestLogPreferences(context: Context) {
             activeQuestId = prefs.getString(KEY_ACTIVE_QUEST_ID, null)?.takeIf { it.isNotBlank() },
             homeLocation = homeLoc,
             explicitLocations = explicitMap,
+            preferredCategoryPlaces = preferredCatMap,
             learnedRules = rules,
             manualQuests = manuals,
             dismissedQuestIds = prefs.getStringSet(KEY_DISMISSED_IDS, emptySet()).orEmpty().toSet(),
@@ -151,6 +161,11 @@ class QuestLogPreferences(context: Context) {
         }
         editor.putString(KEY_EXPLICIT_LOCS, json.encodeToString(sExplicit))
 
+        val sPreferred = next.preferredCategoryPlaces.mapValues { (_, v) ->
+            StoredQuestLocation(v.label, v.lat, v.lon, v.isHome)
+        }
+        editor.putString(KEY_PREFERRED_CATEGORY_PLACES, json.encodeToString(sPreferred))
+
         val sRules = next.learnedRules.take(80).map {
             StoredLearnedRule(it.patternKey, it.label, it.lat, it.lon, it.isHome, it.updatedAtMs)
         }
@@ -173,6 +188,7 @@ class QuestLogPreferences(context: Context) {
         private const val KEY_ACTIVE_QUEST_ID = "active_quest_id"
         private const val KEY_HOME_LOC = "home_loc_json"
         private const val KEY_EXPLICIT_LOCS = "explicit_locs_json"
+        private const val KEY_PREFERRED_CATEGORY_PLACES = "preferred_cat_places_json"
         private const val KEY_LEARNED_RULES = "learned_rules_json"
         private const val KEY_MANUAL_QUESTS = "manual_quests_json"
         private const val KEY_DISMISSED_IDS = "dismissed_ids"

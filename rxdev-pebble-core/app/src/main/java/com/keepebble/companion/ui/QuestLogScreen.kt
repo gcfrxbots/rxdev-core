@@ -102,6 +102,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.keepebble.companion.core.PebbleModuleSummary
+import com.keepebble.companion.core.PendingLocationPrompt
 import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.QuestLogUiState
 import com.keepebble.companion.core.RecommendedQuestItem
@@ -153,11 +154,20 @@ fun QuestLogScreen(
     onSuggestQuests: () -> Unit = {},
     onAcceptRecommendation: (RecommendedQuestItem) -> Unit = {},
     onDismissRecommendation: (RecommendedQuestItem) -> Unit = {},
+    onClearAllQuests: () -> Unit = {},
+    onDeleteQuest: (QuestLogProtocol.QuestItem) -> Unit = {},
+    onSubmitLocationPrompt: (PendingLocationPrompt, String) -> Unit = { _, _ -> },
+    onDismissLocationPrompt: (Boolean) -> Unit = {},
+    onRemovePreferredPlace: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings = state.settings
     var showHomeMapPicker by remember { mutableStateOf(false) }
     var showNewQuestsDialog by remember { mutableStateOf(false) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var setupExpanded by remember { mutableStateOf(false) }
+    var moreTodoAppsExpanded by remember { mutableStateOf(false) }
+    var promptAnswerInput by remember { mutableStateOf("") }
     var newQuestTitle by remember { mutableStateOf("") }
     var todoistTokenInput by remember { mutableStateOf("") }
     var ticktickTokenInput by remember { mutableStateOf("") }
@@ -299,80 +309,140 @@ fun QuestLogScreen(
                         }
 
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Button(
                                 onClick = onLaunchWatch,
                                 enabled = settings.enabled,
                                 colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Text("Open on Watch")
+                                Text("Watch", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = onSyncNow,
                                 enabled = !state.syncing,
                                 border = BorderStroke(1.dp, RxBorder),
                             ) {
-                                Text("Sync All")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Home Address Card
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = RxCharcoal),
-                    border = BorderStroke(1.dp, if (settings.homeLocation != null) RxBorder else RxRedDeep),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Home, contentDescription = null, tint = RxRedBright)
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Home Base Location", fontWeight = FontWeight.Bold, color = RxTextPrimary)
-                                Text(
-                                    text = settings.homeLocation?.let {
-                                        "${it.label} (${String.format(Locale.US, "%.4f, %.4f", it.lat, it.lon)})"
-                                    } ?: "Used automatically for home chores & errands",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = RxTextSecondary,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { showHomeMapPicker = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Pick Home on Map")
+                                Text("Sync", maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = onSetHomeFromGps,
-                                border = BorderStroke(1.dp, RxBorder),
+                                onClick = { showClearConfirmDialog = true },
+                                enabled = state.quests.isNotEmpty() || state.recommendedQuests.isNotEmpty(),
+                                border = BorderStroke(1.dp, RxErrorRed.copy(alpha = 0.6f)),
                             ) {
-                                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Delete, contentDescription = "Clear All", tint = RxErrorRed, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("GPS")
+                                Text("Clear", color = RxErrorRed, maxLines = 1)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                onSuggestQuests()
+                                showNewQuestsDialog = true
+                            },
+                            enabled = state.hasGeminiKey && !state.aiRecommending,
+                            border = BorderStroke(1.dp, RxAmber.copy(alpha = 0.8f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (state.aiRecommending) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = RxAmber)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Scanning Texts & Emails...", color = RxAmber)
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = RxAmber, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Find New Quests (Gemini)", color = RxAmber, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
             }
 
-            // Quest Sources Card (Calendar + Todoist + TickTick + Google Tasks)
+            // Collapsible Sources, Home & AI Setup Card (keeps main Quest Log clean & focused)
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = RxCharcoal),
                     border = BorderStroke(1.dp, RxBorder),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Quest Sources", fontWeight = FontWeight.Bold, color = RxTextPrimary)
-                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { setupExpanded = !setupExpanded },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Sources, Home & Gemini Setup", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                                val summaryParts = buildList {
+                                    if (settings.homeLocation != null) add("Home")
+                                    if (state.hasCalendarPermission && settings.calendarEnabled) add("Calendar")
+                                    if (state.hasGeminiKey) add("Gemini")
+                                    if (state.hasTodoistToken) add("Todoist")
+                                    if (state.hasTickTickToken) add("TickTick")
+                                    if (state.hasGoogleTasksToken) add("Tasks")
+                                }
+                                Text(
+                                    text = if (summaryParts.isEmpty()) "Tap to connect Calendar, Gemini & Home" else "Ready: ${summaryParts.joinToString(" · ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (summaryParts.isEmpty()) RxAmber else RxTextSecondary,
+                                )
+                            }
+                            Text(
+                                text = if (setupExpanded) "Hide" else "Edit",
+                                color = RxRedBright,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        if (setupExpanded) {
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(color = RxBorder)
+                            Spacer(Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Home, contentDescription = null, tint = RxRedBright)
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Home Base Location", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                                    Text(
+                                        text = settings.homeLocation?.let {
+                                            "${it.label} (${String.format(Locale.US, "%.4f, %.4f", it.lat, it.lon)})"
+                                        } ?: "Used automatically for home chores & errands",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RxTextSecondary,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { showHomeMapPicker = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Pick Home on Map")
+                                }
+                                OutlinedButton(
+                                    onClick = onSetHomeFromGps,
+                                    border = BorderStroke(1.dp, RxBorder),
+                                ) {
+                                    Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("GPS")
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(color = RxBorder)
+                            Spacer(Modifier.height(12.dp))
+                            Text("Quest Sources", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                            Spacer(Modifier.height(8.dp))
 
                         // Android Calendar
                         Row(
@@ -406,6 +476,29 @@ fun QuestLogScreen(
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = RxBorder)
 
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { moreTodoAppsExpanded = !moreTodoAppsExpanded }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Todoist / TickTick / Google Tasks",
+                                fontWeight = FontWeight.SemiBold,
+                                color = RxTextPrimary,
+                            )
+                            Text(
+                                text = if (moreTodoAppsExpanded) "Hide" else "Connect",
+                                color = RxRedBright,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+
+                        if (moreTodoAppsExpanded) {
+                        Spacer(Modifier.height(8.dp))
                         TokenSourceRow(
                             title = "Todoist",
                             connected = state.hasTodoistToken,
@@ -478,6 +571,7 @@ fun QuestLogScreen(
                                 )
                             },
                         )
+                        }
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = RxBorder)
 
@@ -646,6 +740,7 @@ fun QuestLogScreen(
                                 Text("Suggest New Quests (Gemini)")
                             }
                         }
+                        }
                     }
                 }
             }
@@ -665,7 +760,7 @@ fun QuestLogScreen(
                         OutlinedTextField(
                             value = newQuestTitle,
                             onValueChange = { newQuestTitle = it },
-                            label = { Text("Add quick quest (e.g. Go to grocery store)") },
+                            label = { Text("Add quick quest...") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -798,6 +893,50 @@ fun QuestLogScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text("Pick on Map")
                                 }
+                                IconButton(onClick = { onDeleteQuest(quest) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete Quest", tint = RxTextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Preferred Places (Saved answers like "grocery store -> Food Lion")
+            if (settings.preferredCategoryPlaces.isNotEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = RxCharcoal),
+                        border = BorderStroke(1.dp, RxBorder),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Preferred Places", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                            Text(
+                                "Saved from your answers — reused automatically for future errands",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            settings.preferredCategoryPlaces.forEach { (cat, loc) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${cat.replaceFirstChar { it.uppercase() }} → ${loc.label}",
+                                            color = RxTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(onClick = { onRemovePreferredPlace(cat) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove preferred place", tint = RxTextSecondary)
+                                    }
+                                }
                             }
                         }
                     }
@@ -842,6 +981,106 @@ fun QuestLogScreen(
 
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            containerColor = RxCharcoal,
+            titleContentColor = RxTextPrimary,
+            textContentColor = RxTextSecondary,
+            title = { Text("Start From Scratch?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This will remove all current quests and clear the active quest on your watch. Your Home address and Preferred Places will be kept.")
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("Cancel", color = RxTextSecondary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirmDialog = false
+                        onClearAllQuests()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RxErrorRed, contentColor = Color.White),
+                ) {
+                    Text("Clear All Quests")
+                }
+            },
+        )
+    }
+
+    state.pendingLocationPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { onDismissLocationPrompt(false) },
+            containerColor = RxCharcoal,
+            titleContentColor = RxTextPrimary,
+            textContentColor = RxTextSecondary,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = RxAmber, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Set Preferred Place", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Quest: ${prompt.questTitle}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RxAmber,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(prompt.question, color = RxTextPrimary)
+                    OutlinedTextField(
+                        value = promptAnswerInput,
+                        onValueChange = { promptAnswerInput = it },
+                        label = { Text("e.g. Food Lion or 123 Main St") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Gemini will find the nearest match to your Home and remember it for all future ${prompt.category} quests.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RxTextSecondary,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        promptAnswerInput = ""
+                        onDismissLocationPrompt(true)
+                    },
+                    enabled = !state.resolvingPromptAnswer,
+                ) {
+                    Text("Use Home", color = RxTextSecondary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val ans = promptAnswerInput.trim()
+                        if (ans.isNotEmpty()) {
+                            onSubmitLocationPrompt(prompt, ans)
+                            promptAnswerInput = ""
+                        }
+                    },
+                    enabled = promptAnswerInput.isNotBlank() && !state.resolvingPromptAnswer,
+                    colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                ) {
+                    if (state.resolvingPromptAnswer) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Finding...")
+                    } else {
+                        Text("Save & Route")
+                    }
+                }
+            },
+        )
     }
 
     if (showNewQuestsDialog) {

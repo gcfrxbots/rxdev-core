@@ -51,6 +51,11 @@ class GeminiLocationClient(
         val kind: InferredKind,
         val label: String,
         val queries: List<String>,
+        val locationCategory: String = "",
+        val needsLocationPrompt: Boolean = false,
+        val locationPromptQuestion: String = "",
+        val dueLabel: String = "",
+        val dueEpochMs: Long? = null,
     )
 
     data class RecommendedQuest(
@@ -60,6 +65,14 @@ class GeminiLocationClient(
         val dueEpochMs: Long? = null,
         val kind: InferredKind,
         val locationLabel: String,
+        val queries: List<String>,
+        val locationCategory: String = "",
+        val needsLocationPrompt: Boolean = false,
+        val locationPromptQuestion: String = "",
+    )
+
+    data class ResolvedUserPlace(
+        val label: String,
         val queries: List<String>,
     )
 
@@ -237,8 +250,16 @@ class GeminiLocationClient(
             Current local date/time: $nowStr.
             Analyze the user's recent personal text messages (from saved contacts), high-priority primary emails, calendar events, and contacts to suggest up to 3 NEW actionable tasks/errands they haven't added yet.
             STRICTLY IGNORE spam, marketing, newsletters, shipping/bank alerts, OTP codes, and automated notifications.
-            IMPORTANT: Whenever a text or email mentions a specific date or time (e.g. "Dec 18 at 2pm", "Tomorrow at 5pm", "Friday 3:30pm"), ALWAYS preserve it accurately in "due" (e.g. "Dec 18 2:00 PM") AND provide "dueIso" (e.g. "2026-12-18T14:00").
-            For example, if a contact texts "Can you buy some cheese for tonight?", recommend {"title":"Buy cheese","reason":"From text: buy some cheese","due":"Tonight","dueIso":"","kind":"PLACE","locationLabel":"Grocery Store","queries":["grocery store","supermarket"]}.
+
+            DATE & TIME RULES (CRITICAL):
+            - EVERY recommended quest MUST have a concrete date/time in "due" and "dueIso" (yyyy-MM-ddTHH:mm). NEVER return "Anytime" or an empty "dueIso".
+            - If a text or email mentions a specific date/time (e.g. "Dec 18 at 2pm", "Tomorrow at 5pm"), preserve it accurately.
+            - If no exact time is given, logically infer urgency from the message/context (e.g. within 1 day for urgent errands/groceries, within 3 days, or within 1 week) and pick a sensible upcoming dueIso relative to $nowStr.
+
+            LOCATION RULES (CRITICAL):
+            - If the task happens at Home (chores, cleaning, calls, personal reminders, holidays), set "kind": "HOME", "needsLocationPrompt": false.
+            - If the source message/email explicitly names a specific business or street address (e.g. "Haircut at Great Clips on Main St"), set "kind": "PLACE", "needsLocationPrompt": false, and provide "queries".
+            - If the task is obviously away from Home AND the specific store/venue is NOT named (e.g. "Buy cheese" -> grocery store, "Get gas" -> gas station, "Pick up prescription" -> pharmacy), set "kind": "PLACE", "needsLocationPrompt": true, "locationCategory": "<short category like 'grocery store'>", and "locationPromptQuestion": "Where is your preferred <category>?".
 
             Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
             Home label: ${homeLabel ?: "Home"}
@@ -254,16 +275,61 @@ class GeminiLocationClient(
               {
                 "title": "<short actionable task, e.g. 'Buy cheese'>",
                 "reason": "<short source note, e.g. 'Text from Sarah: grab cheese'>",
-                "due": "<exact date/time if mentioned, e.g. 'Dec 18 2:00 PM', else 'Today' or 'Anytime'>",
-                "dueIso": "<ISO local datetime yyyy-MM-ddTHH:mm if mentioned, else ''>",
+                "due": "<human label, e.g. 'Today 6:00 PM' or 'Dec 22'>",
+                "dueIso": "<REQUIRED ISO local datetime yyyy-MM-ddTHH:mm>",
                 "kind": "HOME" | "PLACE" | "UNKNOWN",
                 "locationLabel": "<short place name, e.g. 'Grocery Store' or 'Home'>",
+                "locationCategory": "<short category if generic errand, e.g. 'grocery store', else ''>",
+                "needsLocationPrompt": true | false,
+                "locationPromptQuestion": "<e.g. 'Where is your preferred grocery store?' if needsLocationPrompt is true, else ''>",
                 "queries": ["<local OSM search query>", "<fallback query>"]
               }
             ]
         """.trimIndent()
 
         callGeminiWithParser(key, prompt) { parseRecommendedQuests(it) }
+    }
+
+    suspend fun resolveUserPlaceAnswer(
+        apiKey: String,
+        userAnswer: String,
+        category: String,
+        homeLabel: String? = null,
+        nearLat: Double? = null,
+        nearLon: Double? = null,
+    ): Result<ResolvedUserPlace> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        val answer = userAnswer.trim()
+        if (key.isEmpty() || answer.isEmpty()) {
+            return@withContext Result.success(ResolvedUserPlace(answer.ifEmpty { category }, listOf(answer)))
+        }
+        val prompt = """
+            The user was asked: "Where is your preferred ${category.ifBlank { "place" }}?"
+            They replied: "$answer"
+            User approximate home coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"} (${homeLabel ?: "Home"}).
+            Convert their reply into a clean short display label and 2 local geocoding/OSM search queries so we can find the nearest matching place to their home.
+            Return ONLY a JSON array with 1 object:
+            [{"label": "<clean name e.g. 'Food Lion'>", "queries": ["<best search query>", "<fallback query>"]}]
+        """.trimIndent()
+
+        val res = callGeminiWithParser(key, prompt) { jsonText ->
+            var cleaned = jsonText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val firstBracket = cleaned.indexOf('[')
+            val lastBracket = cleaned.lastIndexOf(']')
+            if (firstBracket >= 0 && lastBracket > firstBracket && !cleaned.startsWith("{")) {
+                cleaned = cleaned.substring(firstBracket, lastBracket + 1)
+            }
+            val arr = runCatching { json.parseToJsonElement(cleaned).jsonArray }.getOrNull() ?: return@callGeminiWithParser emptyList()
+            arr.mapNotNull { el ->
+                val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val lbl = obj["label"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { answer }
+                val qs = obj["queries"]?.let { qEl -> runCatching { qEl.jsonArray }.getOrNull() }
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?: listOf(answer)
+                ResolvedUserPlace(lbl, qs.ifEmpty { listOf(answer) })
+            }
+        }
+        res.map { it.firstOrNull() ?: ResolvedUserPlace(answer, listOf(answer)) }
     }
 
     private fun JSONArrayString(items: List<String>): String =
@@ -433,8 +499,11 @@ class GeminiLocationClient(
             ""
         }
 
+        val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date())
         return """
-            Based on the user's current location and what you know about them (Home address, known places, texts from contacts, and primary emails), what physical location would be most optimal for each task?
+            Based on the user's current location and what you know about them (Home address, known places, texts from contacts, and primary emails), what physical location and logical due date would be most optimal for each task?
+            Current local date/time: $nowStr.
             $coordsInfo
             Home location label: ${homeLabel ?: "Home"}.
             $learnedInfo
@@ -447,15 +516,21 @@ class GeminiLocationClient(
                 "id": "<task id>",
                 "kind": "HOME" | "PLACE" | "UNKNOWN",
                 "label": "<short clean display name, e.g. 'Grocery Store' or 'Home'>",
+                "locationCategory": "<short category if generic errand like 'grocery store', else ''>",
+                "needsLocationPrompt": true | false,
+                "locationPromptQuestion": "<e.g. 'Where is your preferred grocery store?' if needsLocationPrompt is true, else ''>",
+                "due": "<human date label e.g. 'Today 6:00 PM' or 'Dec 23'>",
+                "dueIso": "<ISO local datetime yyyy-MM-ddTHH:mm>",
                 "queries": ["<best geocoding/OSM search query or exact street address>", "<fallback query>"]
               }
             ]
 
             Rules:
             - Ask yourself: "Based on the user's current location and what I know about them, what location would be most optimal for this task?"
-            - For errands/shopping (e.g. "Can you go buy some cheese?", "Go to grocery store"), return "PLACE" with queries for the local store type (e.g. ["grocery store", "supermarket"]), so it resolves to their nearest local grocery store.
-            - For appointments/services (e.g. "Get hair cut"), check the texts, emails, and contacts FIRST for the user's specific barber shop/salon name or address; otherwise return "PLACE" with ["barber shop", "hair salon"].
-            - DEFAULT TO "HOME" for chores, cleaning, cooking, calling/emailing, personal reminders, holidays/observances (e.g. "New Year's Day"), or anything without a clear external destination.
+            - If a task has no due date, infer a logical due date relative to $nowStr (e.g. within 1 day for urgent errands, within 1 week for general tasks) and return both "due" and "dueIso".
+            - For generic errands/shopping where no specific store is named (e.g. "Buy cheese"), set "kind": "PLACE", "needsLocationPrompt": true, "locationCategory": "grocery store", "locationPromptQuestion": "Where is your preferred grocery store?", and "queries": ["grocery store", "supermarket"].
+            - For appointments/services (e.g. "Get hair cut"), check the texts, emails, and contacts FIRST for the user's specific barber shop/salon name or address; if not found, set "needsLocationPrompt": true, "locationCategory": "barber shop".
+            - DEFAULT TO "HOME" for chores, cleaning, cooking, calling/emailing, personal reminders, holidays/observances (e.g. "New Year's Day"), or anything without a clear external destination ("needsLocationPrompt": false).
             - Prefer local places near the user's coordinates; never suggest a far-away landmark.
 
             Tasks:
@@ -525,11 +600,29 @@ class GeminiLocationClient(
                 else -> InferredKind.UNKNOWN
             }
             val label = obj["label"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val locationCategory = obj["locationCategory"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val needsPrompt = obj["needsLocationPrompt"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase() == "true"
+            val promptQ = obj["locationPromptQuestion"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val due = obj["due"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val dueIso = obj["dueIso"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val dueEpochMs = parseDueIso(dueIso)
             val queries = obj["queries"]?.let { qEl ->
                 runCatching { qEl.jsonArray }.getOrNull()
             }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
-            out.add(InferredLocation(id = id, kind = kind, label = label, queries = queries))
+            out.add(
+                InferredLocation(
+                    id = id,
+                    kind = kind,
+                    label = label,
+                    queries = queries,
+                    locationCategory = locationCategory,
+                    needsLocationPrompt = needsPrompt,
+                    locationPromptQuestion = promptQ,
+                    dueLabel = due,
+                    dueEpochMs = dueEpochMs,
+                ),
+            )
         }
         return out
     }
@@ -558,7 +651,7 @@ class GeminiLocationClient(
             val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (title.isEmpty()) continue
             val reason = obj["reason"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            val due = obj["due"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { "Anytime" }
+            val due = obj["due"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { "Tomorrow" }
             val dueIso = obj["dueIso"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val dueEpochMs = parseDueIso(dueIso)
             val kind = when (obj["kind"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()) {
@@ -567,11 +660,27 @@ class GeminiLocationClient(
                 else -> InferredKind.UNKNOWN
             }
             val locLabel = obj["locationLabel"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val locationCategory = obj["locationCategory"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val needsPrompt = obj["needsLocationPrompt"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase() == "true"
+            val promptQ = obj["locationPromptQuestion"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val queries = obj["queries"]?.let { qEl ->
                 runCatching { qEl.jsonArray }.getOrNull()
             }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
-            out.add(RecommendedQuest(title, reason, due, dueEpochMs, kind, locLabel, queries))
+            out.add(
+                RecommendedQuest(
+                    title = title,
+                    reason = reason,
+                    dueLabel = due,
+                    dueEpochMs = dueEpochMs,
+                    kind = kind,
+                    locationLabel = locLabel,
+                    queries = queries,
+                    locationCategory = locationCategory,
+                    needsLocationPrompt = needsPrompt,
+                    locationPromptQuestion = promptQ,
+                ),
+            )
         }
         return out
     }

@@ -1,76 +1,76 @@
 {
-    "schemaVersion":  1,
-    "repo":  "gcfrxbots/rxdev-pebble-core",
-    "branch":  "main",
-    "updatedAtUtc":  "2026-12-20T23:40:49Z",
-    "core":  {
-                 "versionCode":  33,
-                 "versionName":  "1.15.4",
-                 "file":  "rxdev-pebble-core.apk",
-                 "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-                 "sha256":  "b96d88aad3871156d3e11c9888295deb71e603b534e4199a41056bfd7b55b9d7",
-                 "sizeBytes":  13643470,
-                 "notes":  "v1.15.4: Extract exact dates/times (due + dueIso) from texts/emails, preserve dueLabel when dueEpochMs is null, and send refresh status toast"
-             },
-    "watchapps":  [
-                      {
-                          "id":  "keepebble",
-                          "name":  "Keepebble",
-                          "watchappUuid":  "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
-                          "version":  "1.0.0",
-                          "platforms":  [
-                                            "emery",
-                                            "basalt",
-                                            "chalk",
-                                            "diorite"
-                                        ],
-                          "file":  "keepebble.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/keepebble.pbw",
-                          "sha256":  "81e39d4beb6a805179b33cd0e5e561e38429a9f33f5c9e579149bd512831b28f",
-                          "sizeBytes":  142821,
-                          "notes":  "Keepebble watchapp release"
-                      },
-                      {
-                          "id":  "shutterbeam",
-                          "name":  "Shutterbeam",
-                          "watchappUuid":  "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
-                          "version":  "1.3.0",
-                          "platforms":  [
-                                            "emery"
-                                        ],
-                          "file":  "shutterbeam.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/shutterbeam.pbw",
-                          "sha256":  "871f3e2ff4144b5fd4803d01ac64f48bf18edd960edc90b3fc898f4fdb5306b8",
-                          "sizeBytes":  14746,
-                          "notes":  "Shutterbeam watchapp release"
-                      },
-                      {
-                          "id":  "clairvoyance",
-                          "name":  "Clairvoyance",
-                          "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "1.9.0",
-                          "platforms":  [
-                                            "emery"
-                                        ],
-                          "file":  "clairvoyance.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/clairvoyance.pbw",
-                          "sha256":  "7e426ae95b71f4d4cafa621477f4e4e1116ef95adcc4a938c9bec5430fb4cbc6",
-                          "sizeBytes":  37622,
-                          "notes":  "Clairvoyance Skyrim compass release"
-                      },
-                      {
-                          "id":  "questlog",
-                          "name":  "Quest Log",
-                          "watchappUuid":  "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-                          "version":  "1.8.0",
-                          "platforms":  [
-                                            "emery"
-                                        ],
-                          "file":  "questlog.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-                          "sha256":  "8536264e09c273203ef36f2028cb6c0381fa06606b2142cb46b8bc323a51523a",
-                          "sizeBytes":  23745,
-                          "notes":  "v1.8.0: Full-width dark-red header + integrated pulldown shutter for New Quests + status toast popup"
-                      }
-                  ]
+  "schemaVersion": 1,
+  "repo": "gcfrxbots/rxdev-pebble-core",
+  "branch": "main",
+  "updatedAtUtc": "2026-12-21T04:10:00Z",
+  "core": {
+    "versionCode": 34,
+    "versionName": "1.15.5",
+    "file": "rxdev-pebble-core.apk",
+    "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
+    "sha256": "ae79fdd3ec90d5bcdb11c4316099517360f78b934b1a8949e6e3f8abb27e0304",
+    "sizeBytes": 13659854,
+    "notes": "v1.15.5: Clear All Quests reset, smart preferred-place location prompting with Gemini memory, guaranteed dates & chronological sorting, and cleaner collapsible Quest Log UI"
+  },
+  "watchapps": [
+    {
+      "id": "keepebble",
+      "name": "Keepebble",
+      "watchappUuid": "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
+      "version": "1.0.0",
+      "platforms": [
+        "emery",
+        "basalt",
+        "chalk",
+        "diorite"
+      ],
+      "file": "keepebble.pbw",
+      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/keepebble.pbw",
+      "sha256": "81e39d4beb6a805179b33cd0e5e561e38429a9f33f5c9e579149bd512831b28f",
+      "sizeBytes": 142821,
+      "notes": "Keepebble watchapp release"
+    },
+    {
+      "id": "shutterbeam",
+      "name": "Shutterbeam",
+      "watchappUuid": "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
+      "version": "1.3.0",
+      "platforms": [
+        "emery"
+      ],
+      "file": "shutterbeam.pbw",
+      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/shutterbeam.pbw",
+      "sha256": "871f3e2ff4144b5fd4803d01ac64f48bf18edd960edc90b3fc898f4fdb5306b8",
+      "sizeBytes": 14746,
+      "notes": "Shutterbeam watchapp release"
+    },
+    {
+      "id": "clairvoyance",
+      "name": "Clairvoyance",
+      "watchappUuid": "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
+      "version": "1.9.0",
+      "platforms": [
+        "emery"
+      ],
+      "file": "clairvoyance.pbw",
+      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/clairvoyance.pbw",
+      "sha256": "7e426ae95b71f4d4cafa621477f4e4e1116ef95adcc4a938c9bec5430fb4cbc6",
+      "sizeBytes": 37622,
+      "notes": "Clairvoyance Skyrim compass release"
+    },
+    {
+      "id": "questlog",
+      "name": "Quest Log",
+      "watchappUuid": "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
+      "version": "1.9.0",
+      "platforms": [
+        "emery"
+      ],
+      "file": "questlog.pbw",
+      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
+      "sha256": "55201bea2fd1d87b9867ef308c7737e1a2620f51a63ae70f45a4c8ad8815ad1d",
+      "sizeBytes": 23993,
+      "notes": "v1.9.0: Top-left diamond icon, ovular pulldown tab with animated New Quests shutter, cleaner whitespace & wrapped titles, and hand-drawn line art animations"
+    }
+  ]
 }

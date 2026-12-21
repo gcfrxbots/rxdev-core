@@ -802,6 +802,11 @@ private fun RxDevPebbleCoreApp(
                 onSuggestQuests = { questLogModule.suggestQuestsNow() },
                 onAcceptRecommendation = { rec -> questLogModule.acceptRecommendedQuest(rec) },
                 onDismissRecommendation = { rec -> questLogModule.dismissRecommendedQuest(rec) },
+                onClearAllQuests = { questLogModule.clearAllQuests() },
+                onDeleteQuest = { q -> questLogModule.deleteQuestFromPhone(q) },
+                onSubmitLocationPrompt = { prompt, ans -> questLogModule.submitLocationPromptAnswer(prompt, ans) },
+                onDismissLocationPrompt = { useHome -> questLogModule.dismissLocationPrompt(useHome) },
+                onRemovePreferredPlace = { cat -> questLogModule.removePreferredCategoryPlace(cat) },
             )
         }
     }

@@ -97,16 +97,6 @@ static void draw_gemini_sparkle(GContext *ctx, int16_t cx, int16_t cy, int16_t r
   }
 }
 
-// Skyrim diamond-tipped divider line:  ---◆---
-static void draw_skyrim_divider(GContext *ctx, int16_t x0, int16_t x1, int16_t y) {
-  int16_t mid = (int16_t)((x0 + x1) / 2);
-  graphics_context_set_stroke_color(ctx, COL_DIVIDER);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(x0, y), GPoint(mid - 6, y));
-  graphics_draw_line(ctx, GPoint(mid + 6, y), GPoint(x1, y));
-  draw_diamond(ctx, mid, y, 3, 3, COL_GOLD, COL_SIDEBAR);
-}
-
 // Hand-drawn moving Skyrim quest sketches in the right sidebar
 static void draw_sidebar_quest_icon(GContext *ctx, int16_t cx, int16_t cy,
                                     uint8_t flags, uint8_t source, bool is_current) {
@@ -280,9 +270,10 @@ static void detail_draw(Layer *layer, GContext *ctx) {
     snprintf(meta, sizeof(meta), "%s · %u/%u",
              src, (unsigned)(s_quest_idx + 1), (unsigned)st->quest_count);
   }
+  int16_t meta_w = (flags & FLAG_ACTIVE) ? (CONTENT_W - 55) : (CONTENT_W - 14);
   graphics_context_set_text_color(ctx, (flags & FLAG_IS_OVERDUE) ? COL_SIDEBAR : COL_INK_MUTED);
   graphics_draw_text(ctx, meta, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(x0 + 13, y + 2, CONTENT_W - 55, 18),
+                     GRect(x0 + 13, y + 2, meta_w, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   if (flags & FLAG_ACTIVE) {
@@ -293,30 +284,34 @@ static void detail_draw(Layer *layer, GContext *ctx) {
   }
   y = (int16_t)(y + 24);
 
-  // 2. Quest Title (big & bold)
+  // 2. Quest Title (clean wrapping & hand-drawn ink underline animation)
   graphics_context_set_text_color(ctx, COL_INK);
-  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(x0, y, CONTENT_W, 56),
+  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(x0, y, CONTENT_W, 46),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  y = (int16_t)(y + 56);
+  y = (int16_t)(y + 48);
+
+  int16_t line_w = (int16_t)((s_enter_step * 44) / 6);
+  if (line_w > 0) {
+    graphics_context_set_stroke_color(ctx, COL_GOLD);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(x0, y), GPoint(x0 + line_w, y));
+  }
+  y = (int16_t)(y + 6);
 
   // 3. Location line
   const char *loc_txt = loc[0] ? loc : "No location yet";
   graphics_context_set_text_color(ctx, loc[0] ? COL_SIDEBAR : COL_INK_MUTED);
-  graphics_draw_text(ctx, loc_txt, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(x0, y, CONTENT_W, 24),
+  graphics_draw_text(ctx, loc_txt, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(x0, y, CONTENT_W, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  y = (int16_t)(y + 28);
+  y = (int16_t)(y + 26);
 
-  // Skyrim diamond-tipped divider
-  draw_skyrim_divider(ctx, x0, (int16_t)(x0 + CONTENT_W), y);
-  y = (int16_t)(y + 6);
-
-  // 4. Notes (flows cleanly in same view)
+  // 4. Notes (clean parchment whitespace, no divider clutter)
   const char *body_txt = notes[0] ? notes : "SEL: Start · HOLD DN: Delete";
   graphics_context_set_text_color(ctx, COL_INK_MUTED);
   graphics_draw_text(ctx, body_txt, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(x0, y, CONTENT_W, FIND_BTN_Y - y - 6),
+                     GRect(x0, y, CONTENT_W, FIND_BTN_Y - y - 8),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   // 5. Action row: "Find Loc" (Gemini sparkle) + "Delete"
