@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
   "branch": "dev",
-  "updatedAtUtc": "2026-12-22T20:50:29Z",
+  "updatedAtUtc": "2026-12-22T20:52:35Z",
   "core": {
     "versionCode": 38,
     "versionName": "1.16.1-dev",
@@ -62,15 +62,15 @@
       "id": "clairvoyance",
       "name": "Clairvoyance",
       "watchappUuid": "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "platforms": [
         "emery"
       ],
       "file": "clairvoyance.pbw",
       "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.pbw",
-      "sha256": "8e9cf4511b130017085858e2d0189b6967b6b1ec134d5b645f8484410aff0bac",
-      "sizeBytes": 45136,
-      "notes": "v2.3.0: Dithered #F7E5CA parchment, inline animated day dividers, animated top shutter tab, vertical Add quest shutter, borderless quests, and bell-curve rail lumps"
+      "sha256": "7c25ed880fe8a1f3d11c614dfe934dd06e8bc919163c2183d9fc0d9da68c604e",
+      "sizeBytes": 45699,
+      "notes": "v2.4.0: Slimmer right-rail lumps, single-play inline day-divider trigger, and fly-in-from-right unfurling parchment scroll Quest Detail animation"
     }
   ]
 }
