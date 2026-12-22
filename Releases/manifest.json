@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
   "branch": "dev",
-  "updatedAtUtc": "2026-12-22T19:29:00Z",
+  "updatedAtUtc": "2026-12-22T19:40:09Z",
   "core": {
     "versionCode": 37,
     "versionName": "1.16.0-dev",
@@ -17,13 +17,13 @@
       "id": "clairvoyance_android",
       "name": "Clairvoyance",
       "packageName": "com.rxdev.clairvoyance",
-      "versionCode": 2,
-      "versionName": "2.0.1",
+      "versionCode": 3,
+      "versionName": "2.0.2",
       "file": "clairvoyance.apk",
       "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.apk",
-      "sha256": "8704851dd025520cb6bbeac59bbbbf7f4745442ba0e30d4e1b53579ba63d48dc",
-      "sizeBytes": 13121530,
-      "notes": "v2.0.1: Lighter #FCF6ED parchment background and fixed top status bar inset"
+      "sha256": "21b62655d9e441d91956e250e36a3de9e5258d54da69572dc5271da811d621a5",
+      "sizeBytes": 13137914,
+      "notes": "v2.0.2: Oblivion RPG UI, density-scaled vector compass icons, seamless obsidian status bar, animated unrolling scroll dialog, and token info guides"
     }
   ],
   "watchapps": [

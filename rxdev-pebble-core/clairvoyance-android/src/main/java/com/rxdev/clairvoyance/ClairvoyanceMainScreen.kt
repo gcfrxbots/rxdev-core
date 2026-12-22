@@ -1,7 +1,12 @@
 package com.rxdev.clairvoyance
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -11,9 +16,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,28 +32,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -57,6 +59,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,22 +70,57 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
+import com.keepebble.core.clairvoyance.ClairvoyanceProtocol.PoiCategory
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+// TES Oblivion / Skyrim brass & parchment accents
+private val CvBrass = Color(0xFFC8A054)
+private val CvBrassDark = Color(0xFF8C6930)
+private val CvScrollEdge = Color(0xFFE9DAC0)
+private val CvWoodRoller = Color(0xFF4A2525)
+
+private fun OblivionShape(bevelDp: Float = 8f) = GenericShape { size, _ ->
+    val b = (bevelDp * 2.4f).coerceAtMost(minOf(size.width, size.height) / 3f)
+    moveTo(b, 0f)
+    lineTo(size.width - b, 0f)
+    lineTo(size.width, b)
+    lineTo(size.width, size.height - b)
+    lineTo(size.width - b, size.height)
+    lineTo(b, size.height)
+    lineTo(0f, size.height - b)
+    lineTo(0f, b)
+    close()
+}
+
+private data class TokenGuide(
+    val title: String,
+    val steps: String,
+    val url: String,
+)
 
 @Composable
 fun ClairvoyanceMainScreen(
@@ -91,12 +129,14 @@ fun ClairvoyanceMainScreen(
     repo: ClairvoyanceRepository,
     onRequestPermission: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var manualPanDeg by remember { mutableFloatStateOf(0f) }
-    var showNewQuestMenu by remember { mutableStateOf(false) }
+    var showNewQuestScroll by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var showOracleDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var activeTokenGuide by remember { mutableStateOf<TokenGuide?>(null) }
     var editingQuest by remember { mutableStateOf<CvQuest?>(null) }
     var confirmOffLocQuest by remember {
         mutableStateOf(
@@ -107,20 +147,29 @@ fun ClairvoyanceMainScreen(
 
     Scaffold(
         containerColor = CvParchment,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showNewQuestMenu = true },
+            OblivionButton(
+                onClick = { showNewQuestScroll = true },
                 containerColor = CvCrimson,
                 contentColor = CvParchmentLight,
-                shape = RoundedCornerShape(18.dp),
+                innerBorderColor = CvBrass.copy(alpha = 0.75f),
+                bevelDp = 9f,
+                modifier = Modifier.navigationBarsPadding(),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ImportanceDiamondIcon(importance = 3, size = 20.dp, color = CvParchmentLight)
-                    Spacer(Modifier.width(6.dp))
-                    Text("New Quest", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "New Quest",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        fontSize = 15.sp,
+                    )
                 }
             }
         },
@@ -130,41 +179,59 @@ fun ClairvoyanceMainScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            // Top bar inside compass area
+            // Seamless obsidian status bar + compact RPG header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CvObsidian)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SkyrimQuestMarker(size = 18.dp, fill = CvParchment, stroke = CvCrimson)
+                    SkyrimQuestMarker(size = 20.dp, fill = CvParchment, stroke = CvCrimson)
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "CLAIRVOYANCE",
-                        color = CvParchment,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp,
-                        fontSize = 14.sp,
-                    )
+                    Column {
+                        Text(
+                            text = "CLAIRVOYANCE",
+                            fontFamily = FontFamily.Serif,
+                            color = CvParchment,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                            fontSize = 15.sp,
+                        )
+                    }
                 }
-                Row {
-                    IconButton(onClick = { scope.launch { repo.refreshAll(pushToWatch = state.watchActive) } }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { scope.launch { repo.refreshAll(pushToWatch = state.watchActive) } },
+                        modifier = Modifier.size(36.dp),
+                    ) {
                         if (state.syncing) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CvParchment)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CvBrass)
                         } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = CvParchment)
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = CvParchment, modifier = Modifier.size(20.dp))
                         }
                     }
-                    IconButton(onClick = { showSettingsDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Privacy & Integrations", tint = CvParchment)
+                    IconButton(
+                        onClick = { showSettingsDialog = true },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = "Privacy & Integrations", tint = CvParchment, modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
-            // Live Skyrim Compass Header
+            // Thin antique brass trim below top bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(CvBrassDark),
+            )
+
+            // Live Skyrim Compass Header with Real Vector POI Icons
             ClairvoyanceCompassHeader(
                 headingDeg = (state.headingDeg + manualPanDeg + 360f) % 360f,
                 pois = state.pois,
@@ -181,29 +248,34 @@ fun ClairvoyanceMainScreen(
                 onDismissBanner = { repo.clearXpBanner() },
             )
 
-            // Sort toggle & status bar
+            // Section header with ornate diamond divider & Oblivion sort plaques
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "QUESTS (${state.quests.size})",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = CvObsidian,
-                    letterSpacing = 1.sp,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ImportanceDiamondIcon(importance = 1, size = 12.dp, color = CvCrimson)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "QUEST LOG (${state.quests.size})",
+                        fontFamily = FontFamily.Serif,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = CvObsidian,
+                        letterSpacing = 1.2.sp,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SortChip(
+                    OblivionSortTab(
                         label = "Soonest",
                         selected = state.settings.sortMode == QuestSortMode.CHRONOLOGICAL.name,
                         onClick = { repo.setSortMode(QuestSortMode.CHRONOLOGICAL) },
                     )
-                    SortChip(
-                        label = "Importance",
+                    OblivionSortTab(
+                        label = "Priority",
                         selected = state.settings.sortMode == QuestSortMode.IMPORTANCE.name,
                         onClick = { repo.setSortMode(QuestSortMode.IMPORTANCE) },
                     )
@@ -225,19 +297,39 @@ fun ClairvoyanceMainScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(32.dp),
+                        .padding(horizontal = 28.dp, vertical = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        ImportanceDiamondIcon(importance = 5, size = 44.dp, color = CvCrimson.copy(alpha = 0.7f))
-                        Spacer(Modifier.height(12.dp))
-                        Text("No Active Quests", fontWeight = FontWeight.Bold, color = CvObsidian, fontSize = 18.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Tap 'New Quest' below to add a task or Consult the Oracle with Gemini.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CvMutedInk,
-                        )
+                    OblivionCard(
+                        borderColor = CvBrassDark,
+                        containerColor = CvParchmentLight,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            ImportanceDiamondIcon(importance = 5, size = 48.dp, color = CvCrimson)
+                            Spacer(Modifier.height(10.dp))
+                            OrnateDividerLine(widthDp = 120.dp, color = CvBrassDark)
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Journal Empty",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                color = CvObsidian,
+                                fontSize = 20.sp,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "No quests await you, traveler. Unroll the New Quest scroll below to chart a task or consult the Oracle.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 18.sp,
+                            )
+                        }
                     }
                 }
             } else {
@@ -245,7 +337,7 @@ fun ClairvoyanceMainScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 88.dp, top = 4.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 92.dp, top = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(state.quests, key = { it.id }) { q ->
@@ -269,74 +361,58 @@ fun ClairvoyanceMainScreen(
         }
     }
 
-    // Off-location completion guard
-    confirmOffLocQuest?.let { q ->
-        AlertDialog(
-            onDismissRequest = { confirmOffLocQuest = null },
-            containerColor = CvParchmentLight,
-            title = { Text("Complete Quest Away from Location?", fontWeight = FontWeight.Bold, color = CvObsidian) },
-            text = {
-                Text(
-                    "You aren't at ${q.location?.label ?: "this quest's location"}. Are you sure you completed \"${q.title}\"?",
-                    color = CvMutedInk,
-                )
+    // Animated Unrolling Scroll for "New Quest"
+    if (showNewQuestScroll) {
+        UnrollingScrollDialog(
+            onDismiss = { showNewQuestScroll = false },
+            onAddManual = {
+                showNewQuestScroll = false
+                showManualDialog = true
             },
-            dismissButton = {
-                TextButton(onClick = { confirmOffLocQuest = null }) { Text("Cancel", color = CvMutedInk) }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        repo.completeQuest(q)
-                        confirmOffLocQuest = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = CvCrimson, contentColor = CvParchmentLight),
-                ) {
-                    Text("Yes, Complete (+${ClairvoyanceProtocol.xpForImportance(q.importance)} XP)")
-                }
+            onConsultOracle = {
+                showNewQuestScroll = false
+                repo.consultOracle(pushToWatch = false)
+                showOracleDialog = true
             },
         )
     }
 
-    // New Quest Bubble Choice Popup
-    if (showNewQuestMenu) {
+    // Off-location completion guard
+    confirmOffLocQuest?.let { q ->
         AlertDialog(
-            onDismissRequest = { showNewQuestMenu = false },
-            containerColor = CvCrimson,
-            titleContentColor = CvParchmentLight,
-            textContentColor = CvParchment,
-            title = { Text("New Quest", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { confirmOffLocQuest = null },
+            shape = OblivionShape(10f),
+            containerColor = CvParchmentLight,
+            title = {
+                Text("Away From Quest Marker", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian)
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            showNewQuestMenu = false
-                            showManualDialog = true
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = CvParchmentLight, contentColor = CvObsidian),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Add Quest Manually", fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = {
-                            showNewQuestMenu = false
-                            repo.consultOracle(pushToWatch = false)
-                            showOracleDialog = true
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = CvObsidian, contentColor = CvParchment),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CvParchment)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Consult Oracle (Gemini)", fontWeight = FontWeight.Bold)
-                    }
+                Text(
+                    "You aren't at ${q.location?.label ?: "this quest's location"}. Are you certain you completed \"${q.title}\"?",
+                    color = CvMutedInk,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmOffLocQuest = null }) {
+                    Text("Cancel", fontFamily = FontFamily.Serif, color = CvMutedInk)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showNewQuestMenu = false }) { Text("Close", color = CvParchment) }
+                OblivionButton(
+                    onClick = {
+                        repo.completeQuest(q)
+                        confirmOffLocQuest = null
+                    },
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text(
+                        "Complete (+${ClairvoyanceProtocol.xpForImportance(q.importance)} XP)",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             },
         )
     }
@@ -348,14 +424,15 @@ fun ClairvoyanceMainScreen(
         var importance by remember { mutableIntStateOf(2) }
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
+            shape = OblivionShape(10f),
             containerColor = CvParchmentLight,
-            title = { Text("Add Quest", fontWeight = FontWeight.Bold, color = CvObsidian) },
+            title = { Text("Inscribe New Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Quest Title") }, singleLine = true)
                     OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes (optional)") })
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Importance: $importance", fontWeight = FontWeight.Bold, color = CvObsidian)
+                        Text("Importance: $importance", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian)
                         Spacer(Modifier.width(8.dp))
                         ImportanceDiamondIcon(importance = importance, size = 22.dp, color = CvCrimson)
                     }
@@ -370,34 +447,38 @@ fun ClairvoyanceMainScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showManualDialog = false }) { Text("Cancel", color = CvMutedInk) }
+                TextButton(onClick = { showManualDialog = false }) { Text("Cancel", fontFamily = FontFamily.Serif, color = CvMutedInk) }
             },
             confirmButton = {
-                Button(
+                OblivionButton(
                     onClick = {
                         if (title.isNotBlank()) {
                             repo.addManualQuest(title, notes, importance)
                             showManualDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CvCrimson, contentColor = CvParchmentLight),
-                ) { Text("Add") }
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text("Add Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
             },
         )
     }
 
-    // Consult Oracle Dialog (up to 10 Gemini quests in Crimson theme)
+    // Consult Oracle Dialog (up to 10 Gemini quests in Crimson Oblivion frame)
     if (showOracleDialog) {
         AlertDialog(
             onDismissRequest = { showOracleDialog = false },
+            shape = OblivionShape(10f),
             containerColor = CvCrimson,
             titleContentColor = CvParchmentLight,
             textContentColor = CvParchment,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CvParchment)
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CvBrass)
                     Spacer(Modifier.width(8.dp))
-                    Text("The Oracle (${state.oracleSuggestions.size})", fontWeight = FontWeight.Bold)
+                    Text("The Oracle (${state.oracleSuggestions.size})", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
@@ -407,24 +488,24 @@ fun ClairvoyanceMainScreen(
                 ) {
                     if (state.oracleLoading) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CvParchment)
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CvBrass)
                             Spacer(Modifier.width(8.dp))
-                            Text("Searching emails, texts & history...")
+                            Text("Reading emails, texts & omens...")
                         }
                     } else if (state.oracleSuggestions.isEmpty()) {
-                        Text("No new quests found. Check your Gemini key and enabled context sources in Settings.")
+                        Text("No visions found. Check your Gemini key and enabled sources in Settings.")
                     } else {
                         state.oracleSuggestions.forEach { sug ->
                             Surface(
-                                color = CvObsidian.copy(alpha = 0.35f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, CvParchment.copy(alpha = 0.3f)),
+                                color = CvObsidian.copy(alpha = 0.4f),
+                                shape = OblivionShape(6f),
+                                border = BorderStroke(1.dp, CvBrass.copy(alpha = 0.5f)),
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        ImportanceDiamondIcon(importance = sug.importance, size = 18.dp, color = CvParchment)
+                                        ImportanceDiamondIcon(importance = sug.importance, size = 18.dp, color = CvBrass)
                                         Spacer(Modifier.width(6.dp))
-                                        Text(sug.title, fontWeight = FontWeight.Bold, color = CvParchmentLight, modifier = Modifier.weight(1f))
+                                        Text(sug.title, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvParchmentLight, modifier = Modifier.weight(1f))
                                     }
                                     Text("${sug.dueLabel} · ${sug.location?.label ?: if (sug.needsLocationPrompt) "Ask location" else "Home"}", style = MaterialTheme.typography.labelSmall, color = CvParchment)
                                     if (sug.reason.isNotBlank()) {
@@ -432,10 +513,10 @@ fun ClairvoyanceMainScreen(
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         TextButton(onClick = { repo.acceptOracleSuggestion(sug) }) {
-                                            Text("Accept", color = CvParchmentLight, fontWeight = FontWeight.Bold)
+                                            Text("Accept", fontFamily = FontFamily.Serif, color = CvBrass, fontWeight = FontWeight.Bold)
                                         }
                                         TextButton(onClick = { repo.dismissOracleSuggestion(sug) }) {
-                                            Text("Dismiss", color = CvParchment.copy(alpha = 0.7f))
+                                            Text("Dismiss", fontFamily = FontFamily.Serif, color = CvParchment.copy(alpha = 0.7f))
                                         }
                                     }
                                 }
@@ -445,7 +526,9 @@ fun ClairvoyanceMainScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showOracleDialog = false }) { Text("Close", color = CvParchmentLight, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { showOracleDialog = false }) {
+                    Text("Close", fontFamily = FontFamily.Serif, color = CvParchmentLight, fontWeight = FontWeight.Bold)
+                }
             },
         )
     }
@@ -454,8 +537,9 @@ fun ClairvoyanceMainScreen(
     state.pendingPlacePrompt?.let { prompt ->
         AlertDialog(
             onDismissRequest = { repo.dismissPreferredPlacePrompt(false) },
+            shape = OblivionShape(10f),
             containerColor = CvParchmentLight,
-            title = { Text("Preferred Location", fontWeight = FontWeight.Bold, color = CvObsidian) },
+            title = { Text("Preferred Location", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(prompt.question, color = CvObsidian, fontWeight = FontWeight.Medium)
@@ -465,28 +549,27 @@ fun ClairvoyanceMainScreen(
                         label = { Text("e.g. Food Lion or address") },
                         singleLine = true,
                     )
-                    Text(
-                        "Saved for all future ${prompt.category} quests near your Home.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CvMutedInk,
-                    )
+                    Text("Saved for all future ${prompt.category} quests near your Home.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
                 }
             },
             dismissButton = {
                 TextButton(onClick = {
                     placePromptAnswer = ""
                     repo.dismissPreferredPlacePrompt(true)
-                }) { Text("Use Home", color = CvMutedInk) }
+                }) { Text("Use Home", fontFamily = FontFamily.Serif, color = CvMutedInk) }
             },
             confirmButton = {
-                Button(
+                OblivionButton(
                     onClick = {
                         repo.submitPreferredPlaceAnswer(prompt, placePromptAnswer)
                         placePromptAnswer = ""
                     },
                     enabled = placePromptAnswer.isNotBlank() && !state.resolvingPlace,
-                    colors = ButtonDefaults.buttonColors(containerColor = CvCrimson, contentColor = CvParchmentLight),
-                ) { Text(if (state.resolvingPlace) "Finding..." else "Save") }
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text(if (state.resolvingPlace) "Finding..." else "Save", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
             },
         )
     }
@@ -500,8 +583,9 @@ fun ClairvoyanceMainScreen(
         var importance by remember(q.id) { mutableIntStateOf(q.importance) }
         AlertDialog(
             onDismissRequest = { editingQuest = null },
+            shape = OblivionShape(10f),
             containerColor = CvParchmentLight,
-            title = { Text("Edit Quest", fontWeight = FontWeight.Bold, color = CvObsidian) },
+            title = { Text("Edit Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -511,7 +595,7 @@ fun ClairvoyanceMainScreen(
                     OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") })
                     OutlinedTextField(value = dueLbl, onValueChange = { dueLbl = it }, label = { Text("Due") }, singleLine = true)
                     OutlinedTextField(value = locLbl, onValueChange = { locLbl = it }, label = { Text("Location") }, singleLine = true)
-                    Text("Importance: $importance (${ClairvoyanceProtocol.xpForImportance(importance)} XP)", fontWeight = FontWeight.Bold, color = CvObsidian)
+                    Text("Importance: $importance (${ClairvoyanceProtocol.xpForImportance(importance)} XP)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian)
                     Slider(
                         value = importance.toFloat(),
                         onValueChange = { importance = it.toInt().coerceIn(1, 5) },
@@ -527,15 +611,15 @@ fun ClairvoyanceMainScreen(
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = null, tint = CvCrimson)
                         Spacer(Modifier.width(4.dp))
-                        Text("Delete Quest", color = CvCrimson)
+                        Text("Abandon Quest", fontFamily = FontFamily.Serif, color = CvCrimson)
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingQuest = null }) { Text("Cancel", color = CvMutedInk) }
+                TextButton(onClick = { editingQuest = null }) { Text("Cancel", fontFamily = FontFamily.Serif, color = CvMutedInk) }
             },
             confirmButton = {
-                Button(
+                OblivionButton(
                     onClick = {
                         repo.updateQuest(
                             q.copy(
@@ -550,13 +634,16 @@ fun ClairvoyanceMainScreen(
                         )
                         editingQuest = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CvCrimson, contentColor = CvParchmentLight),
-                ) { Text("Save") }
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text("Save", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
             },
         )
     }
 
-    // Privacy & Integrations Settings Dialog
+    // Privacy & Integrations Settings Dialog with "i" token guide buttons
     if (showSettingsDialog) {
         var geminiInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()) }
         var todoistInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()) }
@@ -565,22 +652,29 @@ fun ClairvoyanceMainScreen(
         val st = state.settings
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
+            shape = OblivionShape(10f),
             containerColor = CvParchmentLight,
-            title = { Text("Privacy & Integrations", fontWeight = FontWeight.Bold, color = CvObsidian) },
+            title = { Text("Privacy & Integrations", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Toggle each data source individually. Sensors sleep when app & watch are closed.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
-                    Button(
+                    OblivionButton(
                         onClick = { repo.setHomeFromCurrentLocation() },
-                        colors = ButtonDefaults.buttonColors(containerColor = CvSage, contentColor = Color.White),
+                        containerColor = CvSage,
+                        contentColor = Color.White,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(st.homeLocation?.let { "Home: ${it.label}" } ?: "Set Home from GPS")
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(st.homeLocation?.let { "Home: ${it.label}" } ?: "Set Home from GPS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                        }
                     }
                     ToggleRow("Android Calendar (read-only)", st.calendarEnabled) {
                         if (it) onRequestPermission(Manifest.permission.READ_CALENDAR)
@@ -599,15 +693,61 @@ fun ClairvoyanceMainScreen(
                         repo.store.update { s -> s.copy(contactsContextEnabled = it) }
                     }
                     ToggleRow("5-min Arrival Notification", st.arrivalNotifyEnabled) { repo.store.update { s -> s.copy(arrivalNotifyEnabled = it) } }
-                    HorizontalDivider(color = CvObsidian.copy(alpha = 0.15f))
-                    OutlinedTextField(value = geminiInput, onValueChange = { geminiInput = it }, label = { Text("Gemini API Key") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    OutlinedTextField(value = todoistInput, onValueChange = { todoistInput = it }, label = { Text("Todoist Token") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    OutlinedTextField(value = ticktickInput, onValueChange = { ticktickInput = it }, label = { Text("TickTick Token") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    OutlinedTextField(value = gtasksInput, onValueChange = { gtasksInput = it }, label = { Text("Google Tasks / Gmail Token") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    HorizontalDivider(color = CvBrassDark.copy(alpha = 0.4f))
+                    Text("API Keys & Tokens (tap ⓘ for guide)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian, fontSize = 13.sp)
+
+                    TokenFieldWithInfo(
+                        label = "Gemini API Key",
+                        value = geminiInput,
+                        onValueChange = { geminiInput = it },
+                        onInfoClick = {
+                            activeTokenGuide = TokenGuide(
+                                title = "Gemini API Key",
+                                steps = "1. Open Google AI Studio via the link below.\n2. Sign in with Google.\n3. Tap 'Create API key' and copy the key (starts with AIza...).\n4. Paste it here and tap Save.",
+                                url = "https://aistudio.google.com/apikey",
+                            )
+                        },
+                    )
+                    TokenFieldWithInfo(
+                        label = "Todoist Token",
+                        value = todoistInput,
+                        onValueChange = { todoistInput = it },
+                        onInfoClick = {
+                            activeTokenGuide = TokenGuide(
+                                title = "Todoist API Token",
+                                steps = "1. Open Todoist Settings → Integrations → Developer.\n2. Under 'API token', copy your personal token.\n3. Paste it here and tap Save.",
+                                url = "https://app.todoist.com/app/settings/integrations/developer",
+                            )
+                        },
+                    )
+                    TokenFieldWithInfo(
+                        label = "TickTick Token",
+                        value = ticktickInput,
+                        onValueChange = { ticktickInput = it },
+                        onInfoClick = {
+                            activeTokenGuide = TokenGuide(
+                                title = "TickTick OAuth Token",
+                                steps = "1. Open the TickTick Developer Portal → Manage Apps.\n2. Create a personal app (redirect URL: https://localhost).\n3. Authorize your account to generate an OAuth access token.\n4. Paste it here and tap Save.",
+                                url = "https://developer.ticktick.com/manage",
+                            )
+                        },
+                    )
+                    TokenFieldWithInfo(
+                        label = "Google Tasks / Gmail Token",
+                        value = gtasksInput,
+                        onValueChange = { gtasksInput = it },
+                        onInfoClick = {
+                            activeTokenGuide = TokenGuide(
+                                title = "Google Tasks & Gmail Token",
+                                steps = "1. Open Google OAuth 2.0 Playground below.\n2. Select Google Tasks API v1 (tasks) and optionally Gmail API v1 (gmail.readonly).\n3. Click 'Authorize APIs' → 'Exchange authorization code for tokens'.\n4. Copy the Access token (powers both Tasks & Gmail!) and paste it here.",
+                                url = "https://developers.google.com/oauthplayground",
+                            )
+                        },
+                    )
                 }
             },
             confirmButton = {
-                Button(
+                OblivionButton(
                     onClick = {
                         repo.store.saveToken(ClairvoyanceStore.TOKEN_GEMINI, geminiInput)
                         repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
@@ -616,10 +756,303 @@ fun ClairvoyanceMainScreen(
                         showSettingsDialog = false
                         scope.launch { repo.refreshAll(pushToWatch = state.watchActive) }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CvCrimson, contentColor = CvParchmentLight),
-                ) { Text("Save") }
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text("Save", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                }
             },
         )
+    }
+
+    // Token Instructions Popup
+    activeTokenGuide?.let { guide ->
+        AlertDialog(
+            onDismissRequest = { activeTokenGuide = null },
+            shape = OblivionShape(10f),
+            containerColor = CvParchmentLight,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Info, contentDescription = null, tint = CvCrimson)
+                    Spacer(Modifier.width(8.dp))
+                    Text(guide.title, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian)
+                }
+            },
+            text = {
+                Text(guide.steps, style = MaterialTheme.typography.bodyMedium, color = CvObsidian, lineHeight = 20.sp)
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guide.url)))
+                        }
+                    },
+                ) {
+                    Text("Open Link", fontFamily = FontFamily.Serif, color = CvCrimson, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                OblivionButton(
+                    onClick = { activeTokenGuide = null },
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text("Got It", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TokenFieldWithInfo(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onInfoClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(label) },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(4.dp))
+        IconButton(onClick = onInfoClick, modifier = Modifier.size(38.dp)) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = "How to get $label",
+                tint = CvCrimson,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnrollingScrollDialog(
+    onDismiss: () -> Unit,
+    onAddManual: () -> Unit,
+    onConsultOracle: () -> Unit,
+) {
+    val unroll = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        unroll.animateTo(1f, animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CvObsidian.copy(alpha = 0.55f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.86f)
+                    .clickable(enabled = false) {},
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Top wooden/crimson scroll roller with antique brass caps
+                ScrollRollerBar()
+
+                // Unrolling parchment sheet (pure Y clip reveal, zero fade!)
+                val targetHeightDp = 240.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.90f)
+                        .height(targetHeightDp * unroll.value)
+                        .clipToBounds()
+                        .background(CvParchmentLight)
+                        .border(width = 2.dp, color = CvBrassDark),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(targetHeightDp)
+                            .background(CvParchmentLight)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "NEW QUEST",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp,
+                                letterSpacing = 2.sp,
+                                color = CvObsidian,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            OrnateDividerLine(widthDp = 110.dp, color = CvBrassDark)
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OblivionButton(
+                                onClick = onAddManual,
+                                containerColor = CvParchment,
+                                contentColor = CvObsidian,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrassDark,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp), tint = CvCrimson)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Add Quest Manually", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                            OblivionButton(
+                                onClick = onConsultOracle,
+                                containerColor = CvCrimson,
+                                contentColor = CvParchmentLight,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrass,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = CvBrass)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Consult Oracle (Gemini)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Close Scroll",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 12.sp,
+                            color = CvMutedInk,
+                            modifier = Modifier
+                                .clickable(onClick = onDismiss)
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
+
+                // Bottom scroll roller moves down smoothly as the sheet unrolls
+                ScrollRollerBar()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScrollRollerBar() {
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp),
+    ) {
+        val h = size.height
+        val w = size.width
+        val capW = 14.dp.toPx()
+        // Brass end caps
+        drawRoundRect(CvBrass, topLeft = Offset(0f, 1f), size = Size(capW, h - 2f), cornerRadius = CornerRadius(4f, 4f))
+        drawRoundRect(CvObsidian, topLeft = Offset(0f, 1f), size = Size(capW, h - 2f), cornerRadius = CornerRadius(4f, 4f), style = Stroke(2f))
+        drawRoundRect(CvBrass, topLeft = Offset(w - capW, 1f), size = Size(capW, h - 2f), cornerRadius = CornerRadius(4f, 4f))
+        drawRoundRect(CvObsidian, topLeft = Offset(w - capW, 1f), size = Size(capW, h - 2f), cornerRadius = CornerRadius(4f, 4f), style = Stroke(2f))
+        // Crimson wood cylinder
+        drawRect(CvWoodRoller, topLeft = Offset(capW - 2f, 3f), size = Size(w - capW * 2 + 4f, h - 6f))
+        drawLine(CvBrass.copy(alpha = 0.45f), Offset(capW, 6f), Offset(w - capW, 6f), strokeWidth = 2f)
+        drawRect(CvObsidian, topLeft = Offset(capW - 2f, 3f), size = Size(w - capW * 2 + 4f, h - 6f), style = Stroke(2f))
+    }
+}
+
+@Composable
+private fun OblivionButton(
+    onClick: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    borderColor: Color = CvObsidian,
+    innerBorderColor: Color = CvBrass.copy(alpha = 0.65f),
+    bevelDp: Float = 7f,
+    content: @Composable () -> Unit,
+) {
+    val shape = remember(bevelDp) { OblivionShape(bevelDp) }
+    val innerShape = remember(bevelDp) { OblivionShape((bevelDp - 2f).coerceAtLeast(3f)) }
+    val bg = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
+    val fg = if (enabled) contentColor else contentColor.copy(alpha = 0.6f)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(bg)
+            .border(1.5.dp, borderColor, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(2.5.dp)
+            .border(1.dp, innerBorderColor, innerShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides fg,
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun OblivionCard(
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    borderColor: Color = CvObsidian.copy(alpha = 0.35f),
+    borderWidth: Dp = 1.5.dp,
+    bevelDp: Float = 7f,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = remember(bevelDp) { OblivionShape(bevelDp) }
+    val innerShape = remember(bevelDp) { OblivionShape((bevelDp - 2.5f).coerceAtLeast(2f)) }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(containerColor)
+            .border(borderWidth, borderColor, shape)
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(3.dp)
+            .border(0.8.dp, CvBrassDark.copy(alpha = 0.45f), innerShape),
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun OrnateDividerLine(widthDp: Dp, color: Color) {
+    Canvas(modifier = Modifier.width(widthDp).height(10.dp)) {
+        val cy = size.height / 2f
+        val mid = size.width / 2f
+        drawLine(color, Offset(0f, cy), Offset(mid - 8f, cy), strokeWidth = 1.8f)
+        drawLine(color, Offset(mid + 8f, cy), Offset(size.width, cy), strokeWidth = 1.8f)
+        val d = Path().apply {
+            moveTo(mid, cy - 4.5f)
+            lineTo(mid + 4.5f, cy)
+            lineTo(mid, cy + 4.5f)
+            lineTo(mid - 4.5f, cy)
+            close()
+        }
+        drawPath(d, color)
     }
 }
 
@@ -631,7 +1064,7 @@ private fun ClairvoyanceCompassHeader(
     onResetPan: () -> Unit,
     hasManualPan: Boolean,
 ) {
-    val fovDeg = 90f
+    val fovDeg = 92f
     val focused = remember(headingDeg, pois) {
         pois.minByOrNull { p ->
             var d = abs(p.bearingDeg - headingDeg)
@@ -647,46 +1080,70 @@ private fun ClairvoyanceCompassHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CvParchment)
+            .background(CvScrollEdge)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures { _, dragAmount -> onPanBy(dragAmount) }
             }
             .clickable(enabled = hasManualPan) { onResetPan() }
-            .padding(vertical = 8.dp),
+            .padding(top = 6.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = focused?.let { ClairvoyanceProtocol.formatDistanceImperial(it.distanceMeters) }
                 ?: "${headingDeg.toInt()}°",
+            fontFamily = FontFamily.Serif,
             style = MaterialTheme.typography.labelSmall,
-            color = CvMutedInk,
+            color = CvObsidian,
             fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
-                .padding(horizontal = 16.dp),
+                .height(54.dp)
+                .padding(horizontal = 14.dp),
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val u = 1.dp.toPx()
                 val w = size.width
-                val cy = size.height / 2f
-                // Compass bar
-                drawLine(CvObsidian.copy(alpha = 0.25f), Offset(0f, cy), Offset(w, cy), strokeWidth = 2.5f, cap = StrokeCap.Round)
-                drawLine(CvObsidian, Offset(w / 2f, 4f), Offset(w / 2f, size.height - 4f), strokeWidth = 2f)
+                val cy = size.height / 2f + 2f * u
 
-                val cardinals = listOf(0 to "N", 90 to "E", 180 to "S", 270 to "W")
-                for ((deg, _) in cardinals) {
+                // Outer brass & obsidian compass rule
+                drawLine(CvObsidian.copy(alpha = 0.22f), Offset(0f, cy - 16f * u), Offset(w, cy - 16f * u), strokeWidth = 1f * u)
+                drawLine(CvObsidian.copy(alpha = 0.6f), Offset(0f, cy), Offset(w, cy), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+                drawLine(CvObsidian.copy(alpha = 0.22f), Offset(0f, cy + 16f * u), Offset(w, cy + 16f * u), strokeWidth = 1f * u)
+
+                // Center sighting diamond reticle
+                drawLine(CvCrimson, Offset(w / 2f, 2f * u), Offset(w / 2f, size.height - 2f * u), strokeWidth = 1.2f * u)
+                val pip = Path().apply {
+                    moveTo(w / 2f, 0f)
+                    lineTo(w / 2f + 4f * u, 5f * u)
+                    lineTo(w / 2f - 4f * u, 5f * u)
+                    close()
+                }
+                drawPath(pip, CvCrimson)
+
+                // Cardinal & intercardinal tick marks
+                val cardinals = listOf(0, 45, 90, 135, 180, 225, 270, 315)
+                for (deg in cardinals) {
                     var delta = deg - headingDeg
                     if (delta > 180f) delta -= 360f
                     if (delta < -180f) delta += 360f
                     if (abs(delta) <= fovDeg / 2f) {
                         val x = w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
-                        drawLine(CvObsidian, Offset(x, cy - 8f), Offset(x, cy + 8f), strokeWidth = 3f)
+                        val major = deg % 90 == 0
+                        val tickH = if (major) 9f * u else 5f * u
+                        drawLine(
+                            color = if (major) CvObsidian else CvObsidian.copy(alpha = 0.45f),
+                            start = Offset(x, cy - tickH),
+                            end = Offset(x, cy + tickH),
+                            strokeWidth = if (major) 1.6f * u else 1.1f * u,
+                        )
                     }
                 }
 
-                for (p in pois.take(16)) {
+                // Real RPG Vector POI Icons on the compass track (density-scaled)
+                for (p in pois.take(18)) {
                     var delta = p.bearingDeg - headingDeg
                     if (delta > 180f) delta -= 360f
                     if (delta < -180f) delta += 360f
@@ -694,31 +1151,170 @@ private fun ClairvoyanceCompassHeader(
                         val x = w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
                         val isDest = p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER
                         if (isDest) {
-                            val marker = Path().apply {
-                                moveTo(x, cy - 15f)
-                                lineTo(x + 9f, cy - 2f)
-                                lineTo(x, cy + 14f)
-                                lineTo(x - 9f, cy - 2f)
-                                close()
-                            }
-                            drawPath(marker, CvCrimson)
-                            drawPath(marker, CvObsidian, style = Stroke(width = 2.5f))
+                            drawSkyrimMarkerCanvas(x, cy, 24f * u, CvCrimson, CvObsidian)
                         } else {
-                            drawCircle(CvSage, radius = 6f, center = Offset(x, cy))
-                            drawCircle(CvObsidian, radius = 6f, center = Offset(x, cy), style = Stroke(width = 2f))
+                            drawRpgPoiIcon(x, cy, p.category, u)
                         }
                     }
                 }
             }
         }
-        Text(
-            text = focused?.name ?: if (hasManualPan) "Tap compass to recenter" else "Face a direction to inspect POIs",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (focused != null) CvObsidian else CvMutedInk,
-            fontWeight = if (focused != null) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        // Focused label or compass cardinal hint
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (focused != null) {
+                ImportanceDiamondIcon(importance = 2, size = 11.dp, color = CvCrimson)
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = focused.name,
+                    fontFamily = FontFamily.Serif,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CvObsidian,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                val cardName = when (((headingDeg + 22.5f).toInt() / 45) % 8) {
+                    0 -> "NORTH"
+                    1 -> "NORTHEAST"
+                    2 -> "EAST"
+                    3 -> "SOUTHEAST"
+                    4 -> "SOUTH"
+                    5 -> "SOUTHWEST"
+                    6 -> "WEST"
+                    else -> "NORTHWEST"
+                }
+                Text(
+                    text = if (hasManualPan) "$cardName · Tap to recenter" else "$cardName · Slide to look around",
+                    fontFamily = FontFamily.Serif,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CvMutedInk,
+                    letterSpacing = 1.sp,
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawSkyrimMarkerCanvas(cx: Float, cy: Float, h: Float, fill: Color, stroke: Color) {
+    val top = Path().apply {
+        moveTo(cx, cy - h * 0.56f)
+        lineTo(cx + h * 0.16f, cy - h * 0.34f)
+        lineTo(cx, cy - h * 0.18f)
+        lineTo(cx - h * 0.16f, cy - h * 0.34f)
+        close()
+    }
+    val body = Path().apply {
+        moveTo(cx - h * 0.30f, cy - h * 0.24f)
+        lineTo(cx, cy - h * 0.04f)
+        lineTo(cx + h * 0.30f, cy - h * 0.24f)
+        lineTo(cx, cy + h * 0.52f)
+        close()
+    }
+    drawPath(top, fill)
+    drawPath(top, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
+    drawPath(body, fill)
+    drawPath(body, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
+}
+
+private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory, u: Float) {
+    val bgR = 11.5f * u
+    drawCircle(CvParchmentLight, radius = bgR, center = Offset(cx, cy))
+    drawCircle(CvObsidian, radius = bgR, center = Offset(cx, cy), style = Stroke(width = 1.4f * u))
+    when (category) {
+        PoiCategory.FOOD -> {
+            // Vertical fork (left) & knife (right)
+            val fx = cx - 3.2f * u
+            drawLine(CvObsidian, Offset(fx, cy - 1f * u), Offset(fx, cy + 5.8f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+            drawLine(CvObsidian, Offset(fx - 2.1f * u, cy - 1.4f * u), Offset(fx + 2.1f * u, cy - 1.4f * u), strokeWidth = 1.3f * u, cap = StrokeCap.Round)
+            drawLine(CvObsidian, Offset(fx - 2f * u, cy - 5.6f * u), Offset(fx - 2f * u, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
+            drawLine(CvObsidian, Offset(fx, cy - 5.8f * u), Offset(fx, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
+            drawLine(CvObsidian, Offset(fx + 2f * u, cy - 5.6f * u), Offset(fx + 2f * u, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
+            val kx = cx + 3.2f * u
+            val blade = Path().apply {
+                moveTo(kx - 0.5f * u, cy + 0.5f * u)
+                lineTo(kx - 0.5f * u, cy - 5.8f * u)
+                lineTo(kx + 2.3f * u, cy - 2.2f * u)
+                lineTo(kx + 1.4f * u, cy + 0.5f * u)
+                close()
+            }
+            drawPath(blade, CvCrimson)
+            drawPath(blade, CvObsidian, style = Stroke(1f * u, join = StrokeJoin.Round))
+            drawLine(CvObsidian, Offset(kx, cy + 0.5f * u), Offset(kx, cy + 5.8f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+        }
+        PoiCategory.FUEL -> {
+            // Fuel pump with display & hose
+            drawRect(CvSage, topLeft = Offset(cx - 4.8f * u, cy - 5.5f * u), size = Size(7.6f * u, 11f * u))
+            drawRect(CvObsidian, topLeft = Offset(cx - 4.8f * u, cy - 5.5f * u), size = Size(7.6f * u, 11f * u), style = Stroke(1.2f * u))
+            drawRect(CvParchmentLight, topLeft = Offset(cx - 3.3f * u, cy - 3.8f * u), size = Size(4.6f * u, 3.2f * u))
+            drawLine(CvObsidian, Offset(cx + 2.8f * u, cy - 2f * u), Offset(cx + 5.2f * u, cy - 2f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+            drawLine(CvObsidian, Offset(cx + 5.2f * u, cy - 2f * u), Offset(cx + 5.2f * u, cy + 4f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+        }
+        PoiCategory.STORES -> {
+            // Merchant satchel / bag
+            drawRect(CvBrass, topLeft = Offset(cx - 5f * u, cy - 2f * u), size = Size(10f * u, 7.5f * u))
+            drawRect(CvObsidian, topLeft = Offset(cx - 5f * u, cy - 2f * u), size = Size(10f * u, 7.5f * u), style = Stroke(1.2f * u))
+            drawArc(
+                color = CvObsidian,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(cx - 2.8f * u, cy - 5.6f * u),
+                size = Size(5.6f * u, 6.2f * u),
+                style = Stroke(1.3f * u, cap = StrokeCap.Round),
+            )
+        }
+        PoiCategory.LODGING -> {
+            // Cozy tavern cottage
+            val roof = Path().apply {
+                moveTo(cx - 6f * u, cy + 0.5f * u)
+                lineTo(cx, cy - 5.8f * u)
+                lineTo(cx + 6f * u, cy + 0.5f * u)
+                close()
+            }
+            drawPath(roof, CvCrimson)
+            drawPath(roof, CvObsidian, style = Stroke(1.1f * u, join = StrokeJoin.Round))
+            drawRect(CvParchment, topLeft = Offset(cx - 4f * u, cy + 0.5f * u), size = Size(8f * u, 5f * u))
+            drawRect(CvObsidian, topLeft = Offset(cx - 4f * u, cy + 0.5f * u), size = Size(8f * u, 5f * u), style = Stroke(1.1f * u))
+            drawRect(CvObsidian, topLeft = Offset(cx - 1.2f * u, cy + 2.4f * u), size = Size(2.4f * u, 3.1f * u))
+        }
+        PoiCategory.ENTERTAINMENT -> {
+            // Skyrim tiered pine tree
+            val top = Path().apply {
+                moveTo(cx, cy - 6.4f * u)
+                lineTo(cx + 4.2f * u, cy - 0.5f * u)
+                lineTo(cx - 4.2f * u, cy - 0.5f * u)
+                close()
+            }
+            val bot = Path().apply {
+                moveTo(cx, cy - 2.6f * u)
+                lineTo(cx + 5.6f * u, cy + 3.4f * u)
+                lineTo(cx - 5.6f * u, cy + 3.4f * u)
+                close()
+            }
+            drawPath(bot, CvSage)
+            drawPath(bot, CvObsidian, style = Stroke(1.1f * u, join = StrokeJoin.Round))
+            drawPath(top, CvSage)
+            drawPath(top, CvObsidian, style = Stroke(1.1f * u, join = StrokeJoin.Round))
+            drawLine(CvObsidian, Offset(cx, cy + 3.4f * u), Offset(cx, cy + 6.2f * u), strokeWidth = 1.6f * u, cap = StrokeCap.Round)
+        }
+        else -> {
+            // Classic RPG diamond landmark
+            val d = Path().apply {
+                moveTo(cx, cy - 5.6f * u)
+                lineTo(cx + 4.6f * u, cy)
+                lineTo(cx, cy + 5.6f * u)
+                lineTo(cx - 4.6f * u, cy)
+                close()
+            }
+            drawPath(d, CvSage)
+            drawPath(d, CvObsidian, style = Stroke(1.2f * u))
+            drawCircle(CvParchmentLight, radius = 1.5f * u, center = Offset(cx, cy))
+        }
     }
 }
 
@@ -734,14 +1330,21 @@ private fun XpBarDivider(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(10.dp)
+                .height(8.dp)
                 .background(CvObsidian),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(frac)
-                    .height(10.dp)
+                    .height(8.dp)
                     .background(CvSage),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(CvBrassDark),
             )
         }
         Row(
@@ -750,9 +1353,21 @@ private fun XpBarDivider(
                 .background(CvObsidian)
                 .padding(horizontal = 14.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("LVL ${progress.level}", color = CvParchment, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-            Text("${progress.xpInLevel} / ${progress.xpForNextLevel} XP", color = CvParchment.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
+            Text(
+                text = "LVL ${progress.level}",
+                fontFamily = FontFamily.Serif,
+                color = CvBrass,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+            )
+            Text(
+                text = "${progress.xpInLevel} / ${progress.xpForNextLevel} XP",
+                color = CvParchment.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
         AnimatedVisibility(visible = lastXpGain > 0) {
             Surface(
@@ -763,6 +1378,7 @@ private fun XpBarDivider(
             ) {
                 Text(
                     text = if (leveledUpTo != null) "LEVEL UP! Level $leveledUpTo (+$lastXpGain XP)" else "Quest Complete! +$lastXpGain XP",
+                    fontFamily = FontFamily.Serif,
                     color = CvParchmentLight,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -780,16 +1396,16 @@ private fun QuestRowCard(
     onSetActive: () -> Unit,
     onComplete: () -> Unit,
 ) {
-    Surface(
-        color = if (isActive) Color(0xFFF0D9CF) else CvParchmentLight,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(if (isActive) 2.dp else 1.dp, if (isActive) CvCrimson else CvObsidian.copy(alpha = 0.16f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onSelect() },
+    OblivionCard(
+        containerColor = if (isActive) Color(0xFFF3DDD4) else CvParchmentLight,
+        borderColor = if (isActive) CvCrimson else CvObsidian.copy(alpha = 0.35f),
+        borderWidth = if (isActive) 2.dp else 1.5.dp,
+        bevelDp = 7f,
+        onClick = onSelect,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -814,27 +1430,28 @@ private fun QuestRowCard(
                 )
                 Text(
                     text = quest.title,
+                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     color = CvObsidian,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "+${ClairvoyanceProtocol.xpForImportance(quest.importance)} XP · Imp ${quest.importance}",
+                    text = "+${ClairvoyanceProtocol.xpForImportance(quest.importance)} XP · Priority ${quest.importance}",
                     style = MaterialTheme.typography.labelSmall,
                     color = CvSage,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(CvSage.copy(alpha = 0.18f))
-                    .border(1.5.dp, CvSage, CircleShape)
-                    .clickable { onComplete() },
-                contentAlignment = Alignment.Center,
+            OblivionButton(
+                onClick = onComplete,
+                containerColor = CvSage.copy(alpha = 0.22f),
+                contentColor = CvObsidian,
+                borderColor = CvSage,
+                innerBorderColor = Color.Transparent,
+                bevelDp = 5f,
+                modifier = Modifier.size(34.dp),
             ) {
                 Icon(Icons.Default.Check, contentDescription = "Complete Quest", tint = CvObsidian, modifier = Modifier.size(18.dp))
             }
@@ -843,17 +1460,19 @@ private fun QuestRowCard(
 }
 
 @Composable
-private fun SortChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        color = if (selected) CvCrimson else CvParchmentLight,
-        shape = RoundedCornerShape(99.dp),
-        border = BorderStroke(1.dp, if (selected) CvCrimson else CvObsidian.copy(alpha = 0.2f)),
-        modifier = Modifier.clickable { onClick() },
+private fun OblivionSortTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    OblivionButton(
+        onClick = onClick,
+        containerColor = if (selected) CvCrimson else CvParchmentLight,
+        contentColor = if (selected) CvParchmentLight else CvObsidian,
+        borderColor = if (selected) CvObsidian else CvObsidian.copy(alpha = 0.35f),
+        innerBorderColor = if (selected) CvBrass.copy(alpha = 0.65f) else Color.Transparent,
+        bevelDp = 5f,
     ) {
         Text(
             text = label,
+            fontFamily = FontFamily.Serif,
             style = MaterialTheme.typography.labelSmall,
-            color = if (selected) CvParchmentLight else CvObsidian,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
