@@ -46,9 +46,6 @@ static int16_t s_shutter_y = 0;
 static int16_t s_scroll_y = 0;
 static int16_t s_target_scroll_y = 0;
 
-// Startup quirky RxDev entrance (0 = settled, 1..14 = Compass Snap & Pop)
-static int16_t s_startup_t = 0;
-
 // Persistent Accent Anchor morph (0 = borderless side rail, 100 = detail top header band)
 static int16_t s_morph_t = 0;
 static int16_t s_hero_tick = 0;
@@ -475,16 +472,6 @@ static void anim_cb(void *ctx) {
     keep = true;
   }
 
-  // Startup quirky RxDev "Compass Snap & Pop" (1..14 -> 0 settled, ~280ms total)
-  if (s_startup_t > 0) {
-    s_startup_t++;
-    if (s_startup_t >= 14) {
-      s_startup_t = 0;
-    } else {
-      keep = true;
-    }
-  }
-
   // Persistent Accent Anchor morph (borderless right rail <-> detail top header band)
   bool want_detail = (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) && !s_leaving_detail;
   int16_t morph_target = want_detail ? 100 : 0;
@@ -643,15 +630,8 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
   const ClairvoyanceState *st = poi_store_get();
   int16_t base_top_y = (int16_t)(s_shutter_y - s_scroll_y);
 
-  // Instant quirky RxDev "Compass Snap & Pop" offsets when s_startup_t in 1..13
   int16_t top_y = base_top_y;
   int16_t rail_x = RAIL_X;
-  if (s_startup_t > 0) {
-    int16_t hdr_p = (s_startup_t >= 6) ? 100 : (int16_t)((s_startup_t * 100) / 6);
-    int16_t hdr_e = ease_out_pct(hdr_p);
-    top_y = lerp16((int16_t)(-HEADER_TOTAL), base_top_y, hdr_e);
-    rail_x = lerp16(EMERY_W, RAIL_X, hdr_e);
-  }
 
   // 1) Compact classic Clairvoyance compass (darker warm parchment, no framing bars)
   compass_ui_draw_band(layer, ctx, top_y, COMPASS_H);
@@ -667,20 +647,6 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       graphics_context_set_fill_color(ctx, COL_CRIMSON);
       graphics_fill_rect(ctx, GRect(tab_x, top_y, tab_w, tab_h), 3, GCornersBottom);
     }
-  }
-
-  // Compass center sparkle micro-pop once header snaps into place (ticks 7..13)
-  if (s_startup_t >= 7 && s_startup_t <= 13) {
-    int16_t sp = (int16_t)(s_startup_t - 7); // 0..6
-    int16_t d0 = (int16_t)(8 + sp);
-    int16_t d1 = (int16_t)(d0 + ((sp < 4) ? 4 : 2));
-    int16_t cy_pip = (int16_t)(top_y + 27);
-    graphics_context_set_stroke_color(ctx, (sp & 1) ? COL_BRONZE : COL_CRIMSON);
-    graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_line(ctx, GPoint(EMERY_W / 2 - d0, cy_pip - d0), GPoint(EMERY_W / 2 - d1, cy_pip - d1));
-    graphics_draw_line(ctx, GPoint(EMERY_W / 2 + d0, cy_pip - d0), GPoint(EMERY_W / 2 + d1, cy_pip - d1));
-    graphics_draw_line(ctx, GPoint(EMERY_W / 2 - d0, cy_pip + d0), GPoint(EMERY_W / 2 - d1, cy_pip + d1));
-    graphics_draw_line(ctx, GPoint(EMERY_W / 2 + d0, cy_pip + d0), GPoint(EMERY_W / 2 + d1, cy_pip + d1));
   }
 
   // 3) Thicker XP bar with destination/status label inside (total header = 61px)
@@ -741,17 +707,6 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       // Slim left selection indicator pill (borderless!)
       int16_t row_dx = 0;
       int8_t row_bounce = 0;
-      if (s_startup_t > 0) {
-        int16_t rs = (int16_t)(3 + (i < 4 ? i * 2 : 8));
-        if (s_startup_t < rs) {
-          row_dx = -30;
-        } else if (s_startup_t < rs + 5) {
-          int16_t rp = (int16_t)(((s_startup_t - rs) * 100) / 5);
-          row_dx = lerp16(-26, 0, ease_out_pct(rp));
-          int16_t age = (int16_t)(s_startup_t - rs);
-          row_bounce = (age == 3) ? 2 : (age == 4 ? -1 : 0);
-        }
-      }
 
       if (sel) {
         graphics_context_set_fill_color(ctx, is_act ? COL_CRIMSON_LT : COL_CRIMSON);
@@ -1522,8 +1477,6 @@ static void win_load(Window *w) {
   layer_set_update_proc(s_layer, draw_overlay);
   layer_add_child(root, s_layer);
   compass_ui_init(s_layer);
-  s_startup_t = 1;
-  kick_anim();
 #ifdef PBL_PLATFORM_EMERY
   touch_service_subscribe(overlay_touch_handler, NULL);
 #endif

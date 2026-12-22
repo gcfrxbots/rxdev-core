@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T22:22:50Z",
+    "updatedAtUtc":  "2026-12-22T22:24:24Z",
     "core":  {
                  "versionCode":  42,
                  "versionName":  "2.0.3-dev",
@@ -10,7 +10,7 @@
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
                  "sha256":  "ed0fc4f5cb254e0eea9de33d4b4cd3bd338ddf7aa856a59b33bb45624be46911",
                  "sizeBytes":  13692650,
-                 "notes":  "Remove Keep token fallback for Google Tasks/Gmail to prevent 403 insufficient scope errors"
+                 "notes":  "RxDev Core release"
              },
     "companionApps":  [
                           {
@@ -23,7 +23,7 @@
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
                               "sha256":  "1ab99e6b7c3e0c11c0d707371a771d53bfbc55b97d1e93d3e584b89a21b5f269",
                               "sizeBytes":  13239210,
-                              "notes":  "Fix Google Tasks 403, fix watch POI multi-batch sync, dynamic 4s range scaling (8..Max POIs, max 10mi), always-visible Home pin, Compass tab, collapsible Pebble dropdown, direct icon tap destination popup, 2s auto-recenter, 0.5mi Home parking exclusion, and Return to your car temp quest"
+                              "notes":  "Clairvoyance Android release"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.0",
+                          "version":  "2.10.1",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "f05185262da2766e7914d7d85bf820b113fcbcc3b4970e23356a80d3261e256a",
-                          "sizeBytes":  48274,
-                          "notes":  "Always-visible Home icon pin, dynamic range sync, min 8 max POIs, direct icon tap destination popup, and 2s smooth auto-recenter"
+                          "sha256":  "321bdd585d83a974489b1aaec3cd7a5d4785f542e690a704986791beeb5ea47c",
+                          "sizeBytes":  47822,
+                          "notes":  "Remove startup animation; open directly to compass and quest log"
                       }
                   ]
 }
