@@ -25,6 +25,21 @@ class ClairvoyancePebbleBridge(
     @Volatile
     private var activeWatch: WatchIdentifier? = null
 
+    fun onWatchOpened(watch: WatchIdentifier) {
+        activeWatch = watch
+        repo.setWatchActive(true)
+        scope.launch(Dispatchers.IO) {
+            repo.refreshAll(pushToWatch = true)
+        }
+    }
+
+    fun onWatchClosed(watch: WatchIdentifier) {
+        if (activeWatch == watch) {
+            activeWatch = null
+        }
+        repo.setWatchActive(false)
+    }
+
     fun onWatchMessage(data: PebbleDictionary, watch: WatchIdentifier?) {
         if (watch != null) activeWatch = watch
         val msgType = (data[ClairvoyanceProtocol.KEY_MSG_TYPE] as? PebbleDictionaryItem.UInt8)?.value
@@ -41,6 +56,26 @@ class ClairvoyancePebbleBridge(
                     ?: return
                 repo.adjustRange(r)
             }
+            ClairvoyanceProtocol.MSG_W2P_SET_MAX_POIS -> {
+                val m = (data[ClairvoyanceProtocol.KEY_MAX_POIS] as? PebbleDictionaryItem.UInt8)?.value?.toInt()
+                    ?: (data[ClairvoyanceProtocol.KEY_MAX_POIS] as? PebbleDictionaryItem.Int32)?.value
+                    ?: return
+                repo.setMaxPois(m)
+            }
+            ClairvoyanceProtocol.MSG_W2P_SET_HEADING_MODE -> {
+                val mode = (data[ClairvoyanceProtocol.KEY_HEADING_MODE] as? PebbleDictionaryItem.UInt8)?.value?.toInt()
+                    ?: (data[ClairvoyanceProtocol.KEY_HEADING_MODE] as? PebbleDictionaryItem.Int32)?.value
+                    ?: return
+                repo.setHeadingMode(mode)
+            }
+            ClairvoyanceProtocol.MSG_W2P_SAVE_PARKING -> repo.saveParkingFromCurrentLocation()
+            ClairvoyanceProtocol.MSG_W2P_SET_DEST -> {
+                val idx = (data[ClairvoyanceProtocol.KEY_POI_INDEX] as? PebbleDictionaryItem.UInt8)?.value?.toInt()
+                    ?: (data[ClairvoyanceProtocol.KEY_POI_INDEX] as? PebbleDictionaryItem.Int32)?.value
+                    ?: return
+                repo.setDestinationByIndex(idx)
+            }
+            ClairvoyanceProtocol.MSG_W2P_CLEAR_DEST -> repo.clearTempDestination()
             ClairvoyanceProtocol.MSG_W2P_SET_ACTIVE_QUEST -> {
                 val idx = readIdx(data) ?: return
                 repo.uiState.value.quests.getOrNull(idx)?.let { repo.setActiveQuest(it.id) }
@@ -75,6 +110,18 @@ class ClairvoyancePebbleBridge(
                 ),
             )
         }
+    }
+
+    suspend fun sendWatchSettings(settings: CvSettings) {
+        send(
+            mapOf(
+                ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_STATE),
+                ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 12000).toUShort()),
+                ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
+                ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(6, 64).toUByte()),
+                ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
+            ),
+        )
     }
 
     suspend fun sendXpState(xp: ClairvoyanceProtocol.XpLevelProgress) {
@@ -113,11 +160,15 @@ class ClairvoyancePebbleBridge(
         }
     }
 
-    suspend fun sendPoiBatches(pois: List<ClairvoyanceProtocol.NearbyPoi>) {
+    suspend fun sendPoiBatches(pois: List<ClairvoyanceProtocol.NearbyPoi>, settings: CvSettings) {
         val bytes = ClairvoyanceProtocol.packPoiBatch(pois)
         send(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_POI_BATCH),
+                ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 12000).toUShort()),
+                ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
+                ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(6, 64).toUByte()),
+                ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
                 ClairvoyanceProtocol.KEY_BATCH_APPEND to PebbleDictionaryItem.UInt8(0u),
                 ClairvoyanceProtocol.KEY_POI_BATCH to PebbleDictionaryItem.Bytes(bytes),
             ),

@@ -2,28 +2,28 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T21:20:16Z",
+    "updatedAtUtc":  "2026-12-22T21:29:00Z",
     "core":  {
-                 "versionCode":  39,
-                 "versionName":  "2.0.0-dev",
+                 "versionCode":  40,
+                 "versionName":  "2.0.1-dev",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "8787826efb80ab5c444f75b306aad2763165d6d5e21667ac63107aa3327cbcd8",
+                 "sha256":  "1c78c5303577bf86296f74b4dd91f86b25921c855f64fca103f6bd56874a8497",
                  "sizeBytes":  13692650,
-                 "notes":  "RxDev Core release"
+                 "notes":  "v2.0.1-dev: Handed Clairvoyance watchapp routing to standalone Clairvoyance app and expanded push-sync to include watch \u0026 parking settings"
              },
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  7,
-                              "versionName":  "2.1.2",
+                              "versionCode":  8,
+                              "versionName":  "2.2.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "234dbb1d3eee99bb00915e79aaa69462ff4d53de62a1b09779c015ddd73c50b0",
-                              "sizeBytes":  13172946,
-                              "notes":  "Clairvoyance Android release"
+                              "sha256":  "a2daa930910d7ef02d05fc7b262028439d4b783fe3666d6709818f23b915dd70",
+                              "sizeBytes":  13205882,
+                              "notes":  "v2.2.0: Standalone Pebble watch ownership \u0026 settings sync, 4-tab RPG Settings screen (Watch/Parking/Sources/Keys), and Bluetooth/manual parking saver"
                           }
                       ],
     "watchapps":  [
@@ -70,7 +70,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
                           "sha256":  "1ca772b2fad7c143658110c6866260689024e0910dcd49c004ff58e4e7bad415",
                           "sizeBytes":  47213,
-                          "notes":  "v2.7.0: Compact compass with destination inside thicker lighter-gray XP bar, richer parchment \u0026 matching crimson red, and horizontal Swoosh transition into scroll unfurl"
+                          "notes":  "Clairvoyance watchapp release"
                       }
                   ]
 }

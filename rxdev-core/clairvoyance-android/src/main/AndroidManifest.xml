@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <permission
         android:name="com.rxdev.clairvoyance.permission.SYNC_SETTINGS"
         android:protectionLevel="signature" />
@@ -52,6 +54,15 @@
             android:permission="com.rxdev.clairvoyance.permission.SYNC_SETTINGS">
             <intent-filter>
                 <action android:name="com.rxdev.clairvoyance.ACTION_APPLY_SETTINGS" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".CvParkingReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
     </application>

@@ -35,6 +35,20 @@ class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
         val navName = intent.getStringExtra("maps_nav_name")?.trim().orEmpty()
         val navQuery = intent.getStringExtra("maps_nav_query")?.trim().orEmpty()
 
+        val hasBacklight = intent.hasExtra("keep_backlight")
+        val keepBacklight = intent.getBooleanExtra("keep_backlight", true)
+        val hasHeadingMode = intent.hasExtra("heading_mode")
+        val headingMode = intent.getIntExtra("heading_mode", 0)
+        val hasMaxPois = intent.hasExtra("max_pois")
+        val maxPois = intent.getIntExtra("max_pois", 24).coerceIn(6, 64)
+        val hasBtAddr = intent.hasExtra("parking_bt_address")
+        val btAddr = intent.getStringExtra("parking_bt_address")?.trim()?.takeIf { it.isNotEmpty() }
+        val btName = intent.getStringExtra("parking_bt_name")?.trim()?.takeIf { it.isNotEmpty() }
+        val hasSavedParking = intent.hasExtra("saved_parking_lat") && intent.hasExtra("saved_parking_lon")
+        val savedParkingLat = intent.getDoubleExtra("saved_parking_lat", 0.0)
+        val savedParkingLon = intent.getDoubleExtra("saved_parking_lon", 0.0)
+        val savedParkingAtMs = intent.getLongExtra("saved_parking_at_ms", 0L)
+
         store.update { cur ->
             var next = cur
             if (hasHome) {
@@ -45,6 +59,25 @@ class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
                     mapsNavActive = navActive,
                     mapsNavName = navName,
                     mapsNavQuery = navQuery,
+                )
+            }
+            if (hasBacklight) {
+                next = next.copy(keepBacklightOnWatch = keepBacklight)
+            }
+            if (hasHeadingMode) {
+                next = next.copy(headingMode = if (headingMode == 2) 2 else 0)
+            }
+            if (hasMaxPois) {
+                next = next.copy(maxPois = maxPois)
+            }
+            if (hasBtAddr) {
+                next = next.copy(parkingBtAddress = btAddr, parkingBtName = btName)
+            }
+            if (hasSavedParking) {
+                next = next.copy(
+                    savedParkingLat = savedParkingLat,
+                    savedParkingLon = savedParkingLon,
+                    savedParkingAtMs = savedParkingAtMs,
                 )
             }
             next

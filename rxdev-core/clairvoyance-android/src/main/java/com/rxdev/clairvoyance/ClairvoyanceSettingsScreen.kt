@@ -1,0 +1,668 @@
+package com.rxdev.clairvoyance
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
+
+private data class PairedBtEntry(val name: String, val address: String)
+
+@SuppressLint("MissingPermission")
+@Composable
+internal fun ClairvoyanceSettingsScreen(
+    state: CvUiState,
+    repo: ClairvoyanceRepository,
+    onBack: () -> Unit,
+    onRequestPermission: (String) -> Unit,
+    onShowTokenGuide: (TokenGuide) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Watch", "Parking", "Sources", "Keys")
+
+    // Snappy local state for smooth toggles & sliders
+    var backlightOn by remember { mutableStateOf(state.settings.keepBacklightOnWatch) }
+    var headingMode by remember { mutableIntStateOf(state.settings.headingMode) }
+    var rangeSlider by remember { mutableFloatStateOf(state.settings.rangeMeters.toFloat()) }
+    var maxPoisSlider by remember { mutableFloatStateOf(state.settings.maxPois.toFloat()) }
+    var arrivalOn by remember { mutableStateOf(state.settings.arrivalNotifyEnabled) }
+
+    var calOn by remember { mutableStateOf(state.settings.calendarEnabled) }
+    var todoistOn by remember { mutableStateOf(state.settings.todoistEnabled) }
+    var ticktickOn by remember { mutableStateOf(state.settings.ticktickEnabled) }
+    var gtasksOn by remember { mutableStateOf(state.settings.googleTasksEnabled) }
+    var gmailOn by remember { mutableStateOf(state.settings.gmailContextEnabled) }
+    var smsOn by remember { mutableStateOf(state.settings.smsContextEnabled) }
+    var contactsOn by remember { mutableStateOf(state.settings.contactsContextEnabled) }
+
+    var geminiInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()) }
+    var todoistInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()) }
+    var ticktickInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()) }
+    var gtasksInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()) }
+    var keysSavedNote by remember { mutableStateOf<String?>(null) }
+
+    val geminiGuide = remember {
+        TokenGuide(
+            title = "Gemini API Key",
+            steps = "1. Open Google AI Studio via the link below.\n2. Sign in with Google.\n3. Tap 'Create API key' and copy the key (starts with AIza...).\n4. Paste it here and tap Save Keys.",
+            url = "https://aistudio.google.com/apikey",
+        )
+    }
+    val todoistGuide = remember {
+        TokenGuide(
+            title = "Todoist API Token",
+            steps = "1. Open Todoist Settings → Integrations → Developer.\n2. Under 'API token', copy your personal token.\n3. Paste it here and tap Save Keys.",
+            url = "https://app.todoist.com/app/settings/integrations/developer",
+        )
+    }
+    val ticktickGuide = remember {
+        TokenGuide(
+            title = "TickTick OAuth Token",
+            steps = "1. Open the TickTick Developer Portal → Manage Apps.\n2. Create a personal app (redirect URL: https://localhost).\n3. Authorize your account to generate an OAuth access token.\n4. Paste it here and tap Save Keys.",
+            url = "https://developer.ticktick.com/manage",
+        )
+    }
+    val gtasksGuide = remember {
+        TokenGuide(
+            title = "Google Tasks & Gmail Token",
+            steps = "1. Open Google OAuth 2.0 Playground below.\n2. Select Google Tasks API v1 (tasks) and optionally Gmail API v1 (gmail.readonly).\n3. Click 'Authorize APIs' → 'Exchange authorization code for tokens'.\n4. Copy the Access token (powers both Tasks & Gmail!) and paste it here.",
+            url = "https://developers.google.com/oauthplayground",
+        )
+    }
+
+    BackHandler(onBack = onBack)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CvParchment),
+    ) {
+        // Seamless obsidian header bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CvObsidian)
+                .statusBarsPadding()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = CvParchment,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "Settings",
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = CvParchment,
+                letterSpacing = 0.6.sp,
+            )
+        }
+
+        // Crisp RPG 4-tab bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CvObsidian)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                val active = selectedTab == idx
+                val shape = remember { OblivionShape(6f) }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(if (active) CvCrimson else Color(0xFF1F1A22), shape)
+                        .border(
+                            width = 1.dp,
+                            color = if (active) CvBrass else CvBrassDark.copy(alpha = 0.45f),
+                            shape = shape,
+                        )
+                        .clickable { selectedTab = idx }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = if (active) CvParchmentLight else CvParchment.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = CvBrassDark, thickness = 1.5.dp)
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (selectedTab) {
+                // ── TAB 0: WATCH ────────────────────────────────────────────────
+                0 -> {
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = if (state.watchActive) CvSage else CvBrassDark.copy(alpha = 0.6f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Watch,
+                                    contentDescription = null,
+                                    tint = if (state.watchActive) CvSage else CvCrimson,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (state.watchActive) "Pebble Connected" else "Watch Idle",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = CvObsidian,
+                                )
+                            }
+                            Text(
+                                text = if (state.watchActive) {
+                                    "Clairvoyance is active on your Pebble. Changes below sync directly to the watch."
+                                } else {
+                                    "Open Clairvoyance on your Pebble to sync quests, compass data, and settings live."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                            )
+                            OblivionButton(
+                                onClick = {
+                                    scope.launch {
+                                        repo.pushWatchSettingsNow()
+                                        repo.refreshAll(pushToWatch = true)
+                                    }
+                                },
+                                containerColor = CvCrimson,
+                                contentColor = CvParchmentLight,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Sync Watch Now", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("Compass & Display", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            ToggleRow("Keep Watch Backlight On", backlightOn) {
+                                backlightOn = it
+                                repo.updateSettings { s -> s.copy(keepBacklightOnWatch = it) }
+                                repo.pushWatchSettingsNow()
+                            }
+                            ToggleRow("5-min Arrival Notification", arrivalOn) {
+                                arrivalOn = it
+                                repo.updateSettings { s -> s.copy(arrivalNotifyEnabled = it) }
+                            }
+
+                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                            Text("Compass Sensor Source", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = CvObsidian)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val watchSel = headingMode != 2
+                                OblivionButton(
+                                    onClick = {
+                                        headingMode = 0
+                                        repo.setHeadingMode(0)
+                                    },
+                                    containerColor = if (watchSel) CvCrimson else CvParchment,
+                                    contentColor = if (watchSel) CvParchmentLight else CvObsidian,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Watch Compass", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                }
+                                OblivionButton(
+                                    onClick = {
+                                        headingMode = 2
+                                        repo.setHeadingMode(2)
+                                    },
+                                    containerColor = if (!watchSel) CvCrimson else CvParchment,
+                                    contentColor = if (!watchSel) CvParchmentLight else CvObsidian,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Phone Compass", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                }
+                            }
+
+                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Compass Range", style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.Bold)
+                                Text(ClairvoyanceProtocol.formatDistanceImperial(rangeSlider.toInt()), style = MaterialTheme.typography.bodySmall, color = CvCrimson, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = rangeSlider,
+                                onValueChange = { rangeSlider = it },
+                                onValueChangeFinished = { repo.adjustRange(rangeSlider.toInt()) },
+                                valueRange = 150f..12000f,
+                                colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
+                            )
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Max POIs on Watch", style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.Bold)
+                                Text("${maxPoisSlider.toInt()}", style = MaterialTheme.typography.bodySmall, color = CvCrimson, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = maxPoisSlider,
+                                onValueChange = { maxPoisSlider = it },
+                                onValueChangeFinished = { repo.setMaxPois(maxPoisSlider.toInt()) },
+                                valueRange = 6f..64f,
+                                colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
+                            )
+                        }
+                    }
+                }
+
+                // ── TAB 1: PARKING ──────────────────────────────────────────────
+                1 -> {
+                    val hasSaved = state.settings.hasSavedParking
+                    val distText = remember(state.settings.savedParkingLat, state.settings.savedParkingLon, state.userLat, state.userLon) {
+                        if (hasSaved && state.userLat != null && state.userLon != null) {
+                            val m = ClairvoyanceProtocol.haversineMeters(
+                                state.userLat,
+                                state.userLon,
+                                state.settings.savedParkingLat!!,
+                                state.settings.savedParkingLon!!,
+                            ).toInt()
+                            ClairvoyanceProtocol.formatDistanceImperial(m) + " away"
+                        } else null
+                    }
+                    val savedTimeText = remember(state.settings.savedParkingAtMs) {
+                        if (state.settings.savedParkingAtMs > 0L) {
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                .format(Date(state.settings.savedParkingAtMs))
+                        } else null
+                    }
+
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = if (hasSaved) CvCrimson else CvBrassDark.copy(alpha = 0.55f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.DirectionsCar,
+                                    contentDescription = null,
+                                    tint = if (hasSaved) CvCrimson else CvMutedInk,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (hasSaved) "Parked Car Saved" else "No Parked Car Saved",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = CvObsidian,
+                                )
+                            }
+                            if (hasSaved) {
+                                Text(
+                                    text = listOfNotNull(distText, savedTimeText?.let { "Saved $it" }).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CvCrimson,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            } else {
+                                Text(
+                                    text = "Save manually below, or pick your car's Bluetooth device to save automatically when you park.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CvMutedInk,
+                                )
+                            }
+
+                            OblivionButton(
+                                onClick = { repo.saveParkingFromCurrentLocation() },
+                                containerColor = CvCrimson,
+                                contentColor = CvParchmentLight,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(modifier = Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Save Current Spot", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                            if (hasSaved) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OblivionButton(
+                                        onClick = { repo.navigateToSavedParking() },
+                                        containerColor = CvSage,
+                                        contentColor = Color.White,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Row(modifier = Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Navigate to Car", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                    }
+                                    OblivionButton(
+                                        onClick = { repo.clearSavedParking() },
+                                        containerColor = CvParchment,
+                                        contentColor = CvObsidian,
+                                    ) {
+                                        Text("Clear", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Car Bluetooth device picker
+                    val needsBtPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+                        PackageManager.PERMISSION_GRANTED
+                    val pairedDevices = remember(needsBtPerm) {
+                        if (needsBtPerm) {
+                            emptyList()
+                        } else {
+                            runCatching {
+                                val bm = context.getSystemService(BluetoothManager::class.java)
+                                bm?.adapter?.bondedDevices
+                                    ?.map { PairedBtEntry(it.name ?: "Bluetooth Device", it.address) }
+                                    ?.sortedBy { it.name.lowercase() }
+                                    .orEmpty()
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Bluetooth, contentDescription = null, tint = CvCrimson, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Car Bluetooth Trigger", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            }
+                            Text(
+                                text = "Saves parking on disconnect and clears it after 2 minutes reconnected.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                            )
+
+                            val selectedAddr = state.settings.parkingBtAddress
+                            OblivionButton(
+                                onClick = {
+                                    repo.updateSettings { s -> s.copy(parkingBtAddress = null, parkingBtName = null) }
+                                },
+                                containerColor = if (selectedAddr.isNullOrBlank()) CvCrimson else CvParchment,
+                                contentColor = if (selectedAddr.isNullOrBlank()) CvParchmentLight else CvObsidian,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Manual Only (No Bluetooth)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                            }
+
+                            if (needsBtPerm) {
+                                OblivionButton(
+                                    onClick = { onRequestPermission(Manifest.permission.BLUETOOTH_CONNECT) },
+                                    containerColor = CvSage,
+                                    contentColor = Color.White,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Grant Bluetooth Permission", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                }
+                            } else if (pairedDevices.isEmpty()) {
+                                Text(
+                                    text = "No paired Bluetooth devices found. Pair your car stereo in Android settings first.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CvMutedInk,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                )
+                            } else {
+                                pairedDevices.forEach { dev ->
+                                    val isSel = selectedAddr.equals(dev.address, ignoreCase = true)
+                                    OblivionButton(
+                                        onClick = {
+                                            repo.updateSettings { s -> s.copy(parkingBtAddress = dev.address, parkingBtName = dev.name) }
+                                        },
+                                        containerColor = if (isSel) CvCrimson else CvParchment,
+                                        contentColor = if (isSel) CvParchmentLight else CvObsidian,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(dev.name, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(if (isSel) "Selected" else dev.address.takeLast(5), fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── TAB 2: SOURCES ──────────────────────────────────────────────
+                2 -> {
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Home Location", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            OblivionButton(
+                                onClick = { repo.setHomeFromCurrentLocation() },
+                                containerColor = CvSage,
+                                contentColor = Color.White,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(modifier = Modifier.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(state.settings.homeLocation?.let { "Home: ${it.label}" } ?: "Set Home from GPS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("Data Sources & Privacy", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            Text("Toggle each source individually. Sensors sleep when app & watch are closed.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
+                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                            ToggleRow("Android Calendar (read-only)", calOn) {
+                                calOn = it
+                                if (it) onRequestPermission(Manifest.permission.READ_CALENDAR)
+                                repo.updateSettings { s -> s.copy(calendarEnabled = it) }
+                            }
+                            ToggleRow("Todoist Tasks", todoistOn) {
+                                todoistOn = it
+                                repo.updateSettings { s -> s.copy(todoistEnabled = it) }
+                                if (it && todoistInput.isBlank()) onShowTokenGuide(todoistGuide)
+                            }
+                            ToggleRow("TickTick Tasks", ticktickOn) {
+                                ticktickOn = it
+                                repo.updateSettings { s -> s.copy(ticktickEnabled = it) }
+                                if (it && ticktickInput.isBlank()) onShowTokenGuide(ticktickGuide)
+                            }
+                            ToggleRow("Google Tasks", gtasksOn) {
+                                gtasksOn = it
+                                repo.updateSettings { s -> s.copy(googleTasksEnabled = it) }
+                                if (it && gtasksInput.isBlank()) onShowTokenGuide(gtasksGuide)
+                            }
+                            ToggleRow("Gmail Oracle Context", gmailOn) {
+                                gmailOn = it
+                                repo.updateSettings { s -> s.copy(gmailContextEnabled = it) }
+                                if (it && gtasksInput.isBlank()) onShowTokenGuide(gtasksGuide)
+                            }
+                            ToggleRow("SMS Context (contacts only)", smsOn) {
+                                smsOn = it
+                                if (it) onRequestPermission(Manifest.permission.READ_SMS)
+                                repo.updateSettings { s -> s.copy(smsContextEnabled = it) }
+                            }
+                            ToggleRow("Contact Addresses", contactsOn) {
+                                contactsOn = it
+                                if (it) onRequestPermission(Manifest.permission.READ_CONTACTS)
+                                repo.updateSettings { s -> s.copy(contactsContextEnabled = it) }
+                            }
+                        }
+                    }
+                }
+
+                // ── TAB 3: KEYS ─────────────────────────────────────────────────
+                3 -> {
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("API Keys & Tokens", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            Text("Tap ⓘ next to any field for step-by-step instructions.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
+
+                            TokenFieldWithInfo("Gemini API Key", geminiInput, { geminiInput = it }, { onShowTokenGuide(geminiGuide) })
+                            TokenFieldWithInfo("Todoist Token", todoistInput, { todoistInput = it }, { onShowTokenGuide(todoistGuide) })
+                            TokenFieldWithInfo("TickTick Token", ticktickInput, { ticktickInput = it }, { onShowTokenGuide(ticktickGuide) })
+                            TokenFieldWithInfo("Google Tasks / Gmail Token", gtasksInput, { gtasksInput = it }, { onShowTokenGuide(gtasksGuide) })
+
+                            Spacer(Modifier.height(2.dp))
+                            OblivionButton(
+                                onClick = {
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_GEMINI, geminiInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_TICKTICK, ticktickInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, gtasksInput)
+                                    keysSavedNote = "Keys saved & syncing..."
+                                    scope.launch {
+                                        repo.refreshAll(pushToWatch = state.watchActive)
+                                        keysSavedNote = "Keys saved."
+                                    }
+                                },
+                                containerColor = CvCrimson,
+                                contentColor = CvParchmentLight,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Save Keys", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(vertical = 9.dp))
+                            }
+                            keysSavedNote?.let { note ->
+                                Text(note, style = MaterialTheme.typography.bodySmall, color = CvSage, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

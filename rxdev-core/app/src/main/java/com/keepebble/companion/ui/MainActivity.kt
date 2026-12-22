@@ -1057,6 +1057,7 @@ private fun DashboardScreen(
                                     context = context,
                                     credentialStore = app.credentialStore,
                                     questLogPrefs = app.questLogPreferences,
+                                    clairvoyancePrefs = app.clairvoyancePreferences,
                                 )
                                 syncStatusNote = if (count >= 0) {
                                     "Synced $count key(s) & settings to Clairvoyance."

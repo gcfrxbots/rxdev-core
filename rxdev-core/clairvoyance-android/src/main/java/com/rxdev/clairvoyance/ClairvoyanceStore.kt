@@ -62,6 +62,15 @@ data class CvSettings(
     val mapsHistoryHintEnabled: Boolean = true,
     val arrivalNotifyEnabled: Boolean = true,
     val keepBacklightOnWatch: Boolean = true,
+    val headingMode: Int = 0, // 0 = Watch Compass, 2 = Phone Compass
+    val maxPois: Int = 24,
+    val rangeMeters: Int = 1600,
+    val parkingBtAddress: String? = null,
+    val parkingBtName: String? = null,
+    val savedParkingLat: Double? = null,
+    val savedParkingLon: Double? = null,
+    val savedParkingAtMs: Long = 0L,
+    val parkingBtConnectedSinceMs: Long = 0L,
     val sortMode: String = "CHRONOLOGICAL",
     val totalXp: Int = 0,
     val activeQuestId: String? = null,
@@ -76,7 +85,10 @@ data class CvSettings(
     val mapsNavActive: Boolean = false,
     val mapsNavName: String = "",
     val mapsNavQuery: String = "",
-)
+) {
+    val hasSavedParking: Boolean
+        get() = savedParkingLat != null && savedParkingLon != null
+}
 
 class ClairvoyanceStore(context: Context) {
     private val appContext = context.applicationContext

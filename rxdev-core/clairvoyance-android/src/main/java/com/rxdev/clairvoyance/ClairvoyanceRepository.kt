@@ -80,6 +80,7 @@ class ClairvoyanceRepository(
         store.load().let { st ->
             CvUiState(
                 settings = st,
+                rangeMeters = st.rangeMeters.coerceIn(150, 12000),
                 xpProgress = ClairvoyanceProtocol.computeLevelProgress(st.totalXp),
             )
         },
@@ -149,7 +150,7 @@ class ClairvoyanceRepository(
             }
         }
         _uiState.update { it.copy(headingDeg = smoothedHeadingDeg) }
-        if (watchActive) {
+        if (watchActive && _uiState.value.settings.headingMode == 2) {
             bridge?.sendHeading(smoothedHeadingDeg.toInt())
         }
     }
@@ -347,9 +348,13 @@ class ClairvoyanceRepository(
         var pois = _uiState.value.pois
         if (anchorLat != null && anchorLon != null) {
             val activeQ = sorted.firstOrNull { it.id == currentSt.activeQuestId }
-            val rangeM = _uiState.value.rangeMeters
-            val fetchedPois = osmClient.searchNearbyOpenStreetMap(anchorLat, anchorLon, rangeM, limit = 24)
-                .getOrDefault(emptyList())
+            val rangeM = currentSt.rangeMeters.coerceIn(150, 12000)
+            val fetchedPois = osmClient.searchNearbyOpenStreetMap(
+                anchorLat,
+                anchorLon,
+                rangeM,
+                limit = currentSt.maxPois.coerceIn(6, 64),
+            ).getOrDefault(emptyList())
             val activeLoc = activeQ?.location?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
             val matchedIdx = if (activeLoc != null) {
                 fetchedPois.indexOfFirst { p ->
@@ -357,11 +362,11 @@ class ClairvoyanceRepository(
                         p.name.equals(activeLoc.label, ignoreCase = true)
                 }
             } else -1
-            pois = if (activeLoc != null) {
+            val withDest = if (activeLoc != null) {
                 if (matchedIdx >= 0) {
                     // Preserve real POI category icon and layer Skyrim quest marker on top!
                     fetchedPois.mapIndexed { idx, p ->
-                        if (idx == matchedIdx) p.copy(iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER) else p
+                        if (idx == matchedIdx) p.copy(iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER, isDestination = true) else p
                     }
                 } else {
                     val activeDest = ClairvoyanceProtocol.NearbyPoi(
@@ -374,17 +379,36 @@ class ClairvoyanceRepository(
                         distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
                         priorityRank = 0,
                         category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                        isDestination = true,
                     )
                     listOf(activeDest) + fetchedPois
                 }
             } else {
                 fetchedPois
             }
+            val parkingPoi = if (currentSt.hasSavedParking) {
+                val pLat = currentSt.savedParkingLat!!
+                val pLon = currentSt.savedParkingLon!!
+                ClairvoyanceProtocol.NearbyPoi(
+                    id = "saved_parking",
+                    name = "Parked Car",
+                    lat = pLat,
+                    lon = pLon,
+                    iconId = ClairvoyanceProtocol.ICON_PARKING_CAR,
+                    bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, pLat, pLon).toInt(),
+                    distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, pLat, pLon).toInt(),
+                    priorityRank = 0,
+                    category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                    isParking = true,
+                )
+            } else null
+            pois = if (parkingPoi != null) listOf(parkingPoi) + withDest else withDest
         }
 
         _uiState.update {
             it.copy(
                 settings = currentSt,
+                rangeMeters = currentSt.rangeMeters.coerceIn(150, 12000),
                 quests = sorted,
                 pois = pois,
                 xpProgress = ClairvoyanceProtocol.computeLevelProgress(currentSt.totalXp),
@@ -813,7 +837,126 @@ class ClairvoyanceRepository(
     }
 
     fun adjustRange(rangeM: Int) {
-        _uiState.update { it.copy(rangeMeters = rangeM.coerceIn(150, 12000)) }
+        val clamped = rangeM.coerceIn(150, 12000)
+        val next = store.update { it.copy(rangeMeters = clamped) }
+        _uiState.update { it.copy(settings = next, rangeMeters = clamped) }
+        scope.launch(Dispatchers.IO) {
+            pushWatchSettingsNow()
+            refreshAll(pushToWatch = watchActive)
+        }
+    }
+
+    fun setMaxPois(maxPois: Int) {
+        val clamped = maxPois.coerceIn(6, 64)
+        val next = store.update { it.copy(maxPois = clamped) }
+        _uiState.update { it.copy(settings = next) }
+        scope.launch(Dispatchers.IO) {
+            pushWatchSettingsNow()
+            refreshAll(pushToWatch = watchActive)
+        }
+    }
+
+    fun setHeadingMode(mode: Int) {
+        val norm = if (mode == 2) 2 else 0
+        val next = store.update { it.copy(headingMode = norm) }
+        _uiState.update { it.copy(settings = next) }
+        scope.launch(Dispatchers.IO) { pushWatchSettingsNow() }
+    }
+
+    fun pushWatchSettingsNow() {
+        val st = store.load()
+        scope.launch(Dispatchers.IO) {
+            bridge?.sendWatchSettings(st)
+        }
+    }
+
+    fun onParkingChanged() {
+        val next = store.load()
+        _uiState.update { it.copy(settings = next) }
+        scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
+    }
+
+    fun saveParkingFromCurrentLocation() {
+        scope.launch(Dispatchers.IO) {
+            val fresh = CvParkingReceiver.captureBestParkingLocation(appContext, timeoutMs = 4_000L, minSampleMs = 800L)
+            val fallback = updateLastKnownLocation()
+            val chosen = fresh ?: fallback
+            val lat = chosen?.latitude ?: _uiState.value.userLat ?: store.load().homeLocation?.lat
+            val lon = chosen?.longitude ?: _uiState.value.userLon ?: store.load().homeLocation?.lon
+            if (lat != null && lon != null) {
+                val next = store.update {
+                    it.copy(
+                        savedParkingLat = lat,
+                        savedParkingLon = lon,
+                        savedParkingAtMs = System.currentTimeMillis(),
+                        parkingBtConnectedSinceMs = 0L,
+                    )
+                }
+                _uiState.update { it.copy(settings = next, statusText = "Parked car saved") }
+                refreshAll(pushToWatch = watchActive)
+            } else {
+                _uiState.update { it.copy(statusText = "No GPS fix available to save parking") }
+            }
+        }
+    }
+
+    fun clearSavedParking() {
+        CvParkingClearWorker.cancel(appContext)
+        val next = store.update {
+            it.copy(
+                savedParkingLat = null,
+                savedParkingLon = null,
+                savedParkingAtMs = 0L,
+            )
+        }
+        _uiState.update {
+            it.copy(
+                settings = next,
+                pois = it.pois.filterNot { p -> p.isParking || p.id == "saved_parking" },
+                statusText = "Parking cleared",
+            )
+        }
+        if (watchActive) {
+            scope.launch(Dispatchers.IO) { pushWatchSnapshot() }
+        }
+    }
+
+    fun navigateToSavedParking() {
+        val st = store.load()
+        if (!st.hasSavedParking) return
+        val lat = st.savedParkingLat!!
+        val lon = st.savedParkingLon!!
+        val uLat = _uiState.value.userLat ?: lat
+        val uLon = _uiState.value.userLon ?: lon
+        setDestinationFromCompass(
+            ClairvoyanceProtocol.NearbyPoi(
+                id = "saved_parking",
+                name = "Parked Car",
+                lat = lat,
+                lon = lon,
+                iconId = ClairvoyanceProtocol.ICON_PARKING_CAR,
+                bearingDeg = ClairvoyanceProtocol.initialBearingDeg(uLat, uLon, lat, lon).toInt(),
+                distanceMeters = ClairvoyanceProtocol.haversineMeters(uLat, uLon, lat, lon).toInt(),
+                priorityRank = 0,
+                category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                isParking = true,
+            ),
+        )
+    }
+
+    fun setDestinationByIndex(idx: Int) {
+        val poi = _uiState.value.pois.getOrNull(idx) ?: return
+        setDestinationFromCompass(poi)
+    }
+
+    fun clearTempDestination() {
+        val nextSettings = store.update { st ->
+            st.copy(
+                manualQuests = st.manualQuests.filterNot { it.id == "temp_dest" },
+                activeQuestId = if (st.activeQuestId == "temp_dest") null else st.activeQuestId,
+            )
+        }
+        _uiState.update { it.copy(settings = nextSettings) }
         scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
     }
 
@@ -855,8 +998,9 @@ class ClairvoyanceRepository(
                 isOverdue = q.dueEpochMs < System.currentTimeMillis(),
             )
         }
+        b.sendWatchSettings(st.settings)
         b.sendXpState(st.xpProgress)
         b.sendQuestBatches(summaries)
-        b.sendPoiBatches(st.pois)
+        b.sendPoiBatches(st.pois, st.settings)
     }
 }

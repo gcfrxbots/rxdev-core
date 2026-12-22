@@ -2,14 +2,15 @@ package com.keepebble.companion.data
 
 import android.content.Context
 import android.content.Intent
+import com.keepebble.companion.clairvoyance.ClairvoyancePreferences
 import com.keepebble.companion.clairvoyance.MapsNavigationTracker
 import com.keepebble.companion.questlog.QuestLogPreferences
 
 /**
- * Pushes saved API keys, home location, and active Google Maps navigation state
- * from RxDev Core to installed standalone companion apps via signature-protected
- * explicit broadcasts. Standalone apps stay completely independent with zero
- * references back to RxDev Core.
+ * Pushes saved API keys, home location, watch/parking preferences, and active
+ * Google Maps navigation state from RxDev Core to installed standalone
+ * companion apps via signature-protected explicit broadcasts. Standalone apps
+ * stay completely independent with zero references back to RxDev Core.
  */
 object RxDevSettingsPusher {
 
@@ -25,6 +26,7 @@ object RxDevSettingsPusher {
         context: Context,
         credentialStore: CredentialStore,
         questLogPrefs: QuestLogPreferences,
+        clairvoyancePrefs: ClairvoyancePreferences? = null,
     ): Int {
         val pm = context.packageManager
         val installed = runCatching { pm.getPackageInfo(CLAIRVOYANCE_PKG, 0) }.isSuccess
@@ -51,6 +53,21 @@ object RxDevSettingsPusher {
         intent.putExtra("maps_nav_active", nav.navActive)
         intent.putExtra("maps_nav_name", nav.destinationDisplayName.orEmpty())
         intent.putExtra("maps_nav_query", nav.destinationQuery.orEmpty())
+
+        clairvoyancePrefs?.load()?.let { cv ->
+            intent.putExtra("keep_backlight", cv.keepBacklightOn)
+            intent.putExtra("heading_mode", cv.headingMode)
+            intent.putExtra("max_pois", cv.maxPois)
+            if (!cv.parkingBtAddress.isNullOrBlank()) {
+                intent.putExtra("parking_bt_address", cv.parkingBtAddress)
+                intent.putExtra("parking_bt_name", cv.parkingBtName.orEmpty())
+            }
+            if (cv.hasSavedParking) {
+                intent.putExtra("saved_parking_lat", cv.savedParkingLat!!)
+                intent.putExtra("saved_parking_lon", cv.savedParkingLon!!)
+                intent.putExtra("saved_parking_at_ms", cv.savedParkingAtMs)
+            }
+        }
 
         context.sendBroadcast(intent, "com.rxdev.clairvoyance.permission.SYNC_SETTINGS")
         return tokenCount

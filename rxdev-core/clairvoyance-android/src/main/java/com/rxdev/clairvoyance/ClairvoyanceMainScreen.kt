@@ -104,12 +104,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 // TES Oblivion / Skyrim brass & parchment accents
-private val CvBrass = Color(0xFFC8A054)
-private val CvBrassDark = Color(0xFF8C6930)
+internal val CvBrass = Color(0xFFC8A054)
+internal val CvBrassDark = Color(0xFF8C6930)
 private val CvScrollEdge = Color(0xFFE9DAC0)
 private val CvWoodRoller = Color(0xFF4A2525)
 
-private fun OblivionShape(bevelDp: Float = 8f) = GenericShape { size, _ ->
+internal fun OblivionShape(bevelDp: Float = 8f) = GenericShape { size, _ ->
     val b = (bevelDp * 2.4f).coerceAtMost(minOf(size.width, size.height) / 3f)
     moveTo(b, 0f)
     lineTo(size.width - b, 0f)
@@ -122,7 +122,7 @@ private fun OblivionShape(bevelDp: Float = 8f) = GenericShape { size, _ ->
     close()
 }
 
-private data class TokenGuide(
+internal data class TokenGuide(
     val title: String,
     val steps: String,
     val url: String,
@@ -152,7 +152,15 @@ fun ClairvoyanceMainScreen(
     }
     var placePromptAnswer by remember { mutableStateOf("") }
 
-    Scaffold(
+    if (showSettingsDialog) {
+        ClairvoyanceSettingsScreen(
+            state = state,
+            repo = repo,
+            onBack = { showSettingsDialog = false },
+            onRequestPermission = onRequestPermission,
+            onShowTokenGuide = { activeTokenGuide = it },
+        )
+    } else Scaffold(
         containerColor = CvParchment,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
@@ -707,157 +715,6 @@ fun ClairvoyanceMainScreen(
         )
     }
 
-    // Privacy & Integrations Settings Dialog with snappy local toggles & auto token guides
-    if (showSettingsDialog) {
-        val initialSt = remember(showSettingsDialog) { state.settings }
-        var calOn by remember(showSettingsDialog) { mutableStateOf(initialSt.calendarEnabled) }
-        var todoistOn by remember(showSettingsDialog) { mutableStateOf(initialSt.todoistEnabled) }
-        var ticktickOn by remember(showSettingsDialog) { mutableStateOf(initialSt.ticktickEnabled) }
-        var gtasksOn by remember(showSettingsDialog) { mutableStateOf(initialSt.googleTasksEnabled) }
-        var gmailOn by remember(showSettingsDialog) { mutableStateOf(initialSt.gmailContextEnabled) }
-        var smsOn by remember(showSettingsDialog) { mutableStateOf(initialSt.smsContextEnabled) }
-        var contactsOn by remember(showSettingsDialog) { mutableStateOf(initialSt.contactsContextEnabled) }
-        var arrivalOn by remember(showSettingsDialog) { mutableStateOf(initialSt.arrivalNotifyEnabled) }
-
-        var geminiInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()) }
-        var todoistInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()) }
-        var ticktickInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()) }
-        var gtasksInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()) }
-
-        val geminiGuide = TokenGuide(
-            title = "Gemini API Key",
-            steps = "1. Open Google AI Studio via the link below.\n2. Sign in with Google.\n3. Tap 'Create API key' and copy the key (starts with AIza...).\n4. Paste it here and tap Save.",
-            url = "https://aistudio.google.com/apikey",
-        )
-        val todoistGuide = TokenGuide(
-            title = "Todoist API Token",
-            steps = "1. Open Todoist Settings → Integrations → Developer.\n2. Under 'API token', copy your personal token.\n3. Paste it here and tap Save.",
-            url = "https://app.todoist.com/app/settings/integrations/developer",
-        )
-        val ticktickGuide = TokenGuide(
-            title = "TickTick OAuth Token",
-            steps = "1. Open the TickTick Developer Portal → Manage Apps.\n2. Create a personal app (redirect URL: https://localhost).\n3. Authorize your account to generate an OAuth access token.\n4. Paste it here and tap Save.",
-            url = "https://developer.ticktick.com/manage",
-        )
-        val gtasksGuide = TokenGuide(
-            title = "Google Tasks & Gmail Token",
-            steps = "1. Open Google OAuth 2.0 Playground below.\n2. Select Google Tasks API v1 (tasks) and optionally Gmail API v1 (gmail.readonly).\n3. Click 'Authorize APIs' → 'Exchange authorization code for tokens'.\n4. Copy the Access token (powers both Tasks & Gmail!) and paste it here.",
-            url = "https://developers.google.com/oauthplayground",
-        )
-
-        AlertDialog(
-            onDismissRequest = { showSettingsDialog = false },
-            shape = OblivionShape(10f),
-            containerColor = CvParchmentLight,
-            title = { Text("Privacy & Integrations", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Toggle each data source individually. Sensors sleep when app & watch are closed.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
-                    OblivionButton(
-                        onClick = { repo.setHomeFromCurrentLocation() },
-                        containerColor = CvSage,
-                        contentColor = Color.White,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(state.settings.homeLocation?.let { "Home: ${it.label}" } ?: "Set Home from GPS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    ToggleRow("Android Calendar (read-only)", calOn) {
-                        calOn = it
-                        if (it) onRequestPermission(Manifest.permission.READ_CALENDAR)
-                        repo.updateSettings { s -> s.copy(calendarEnabled = it) }
-                    }
-                    ToggleRow("Todoist Tasks", todoistOn) {
-                        todoistOn = it
-                        repo.updateSettings { s -> s.copy(todoistEnabled = it) }
-                        if (it && todoistInput.isBlank()) activeTokenGuide = todoistGuide
-                    }
-                    ToggleRow("TickTick Tasks", ticktickOn) {
-                        ticktickOn = it
-                        repo.updateSettings { s -> s.copy(ticktickEnabled = it) }
-                        if (it && ticktickInput.isBlank()) activeTokenGuide = ticktickGuide
-                    }
-                    ToggleRow("Google Tasks", gtasksOn) {
-                        gtasksOn = it
-                        repo.updateSettings { s -> s.copy(googleTasksEnabled = it) }
-                        if (it && gtasksInput.isBlank()) activeTokenGuide = gtasksGuide
-                    }
-                    ToggleRow("Gmail Oracle Context", gmailOn) {
-                        gmailOn = it
-                        repo.updateSettings { s -> s.copy(gmailContextEnabled = it) }
-                        if (it && gtasksInput.isBlank()) activeTokenGuide = gtasksGuide
-                    }
-                    ToggleRow("SMS Context (contacts only)", smsOn) {
-                        smsOn = it
-                        if (it) onRequestPermission(Manifest.permission.READ_SMS)
-                        repo.updateSettings { s -> s.copy(smsContextEnabled = it) }
-                    }
-                    ToggleRow("Contact Addresses", contactsOn) {
-                        contactsOn = it
-                        if (it) onRequestPermission(Manifest.permission.READ_CONTACTS)
-                        repo.updateSettings { s -> s.copy(contactsContextEnabled = it) }
-                    }
-                    ToggleRow("5-min Arrival Notification", arrivalOn) {
-                        arrivalOn = it
-                        repo.updateSettings { s -> s.copy(arrivalNotifyEnabled = it) }
-                    }
-                    HorizontalDivider(color = CvBrassDark.copy(alpha = 0.4f))
-                    Text("API Keys & Tokens (tap ⓘ for guide)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian, fontSize = 13.sp)
-
-                    TokenFieldWithInfo(
-                        label = "Gemini API Key",
-                        value = geminiInput,
-                        onValueChange = { geminiInput = it },
-                        onInfoClick = { activeTokenGuide = geminiGuide },
-                    )
-                    TokenFieldWithInfo(
-                        label = "Todoist Token",
-                        value = todoistInput,
-                        onValueChange = { todoistInput = it },
-                        onInfoClick = { activeTokenGuide = todoistGuide },
-                    )
-                    TokenFieldWithInfo(
-                        label = "TickTick Token",
-                        value = ticktickInput,
-                        onValueChange = { ticktickInput = it },
-                        onInfoClick = { activeTokenGuide = ticktickGuide },
-                    )
-                    TokenFieldWithInfo(
-                        label = "Google Tasks / Gmail Token",
-                        value = gtasksInput,
-                        onValueChange = { gtasksInput = it },
-                        onInfoClick = { activeTokenGuide = gtasksGuide },
-                    )
-                }
-            },
-            confirmButton = {
-                OblivionButton(
-                    onClick = {
-                        repo.store.saveToken(ClairvoyanceStore.TOKEN_GEMINI, geminiInput)
-                        repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
-                        repo.store.saveToken(ClairvoyanceStore.TOKEN_TICKTICK, ticktickInput)
-                        repo.store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, gtasksInput)
-                        showSettingsDialog = false
-                        scope.launch { repo.refreshAll(pushToWatch = state.watchActive) }
-                    },
-                    containerColor = CvCrimson,
-                    contentColor = CvParchmentLight,
-                ) {
-                    Text("Save", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                }
-            },
-        )
-    }
-
     // Token Instructions Popup
     activeTokenGuide?.let { guide ->
         AlertDialog(
@@ -899,7 +756,7 @@ fun ClairvoyanceMainScreen(
 }
 
 @Composable
-private fun TokenFieldWithInfo(
+internal fun TokenFieldWithInfo(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
@@ -1073,7 +930,7 @@ private fun ScrollRollerBar() {
 }
 
 @Composable
-private fun OblivionButton(
+internal fun OblivionButton(
     onClick: () -> Unit,
     containerColor: Color,
     contentColor: Color,
@@ -1107,7 +964,7 @@ private fun OblivionButton(
 }
 
 @Composable
-private fun OblivionCard(
+internal fun OblivionCard(
     containerColor: Color,
     modifier: Modifier = Modifier,
     borderColor: Color = CvObsidian.copy(alpha = 0.35f),
@@ -1322,9 +1179,10 @@ private fun ClairvoyanceCompassHeader(
                     }
                 }
 
-                // Render farthest-to-nearest so closer POIs & destination marker sit cleanly on top
+                // Render farthest-to-nearest so closer POIs, parking car, & destination marker sit cleanly on top
                 val drawList = pois.take(24).sortedWith(
-                    compareBy<ClairvoyanceProtocol.NearbyPoi> { it.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER }
+                    compareBy<ClairvoyanceProtocol.NearbyPoi> { it.isDestination || it.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER }
+                        .thenBy { it.isParking }
                         .thenByDescending { it.distanceMeters },
                 )
                 lastRenderedPois.clear()
@@ -1332,7 +1190,8 @@ private fun ClairvoyanceCompassHeader(
                     var delta = p.bearingDeg - displayDeg
                     if (delta > 180f) delta -= 360f
                     if (delta < -180f) delta += 360f
-                    val isDest = p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER
+                    val isDest = p.isDestination || p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER
+                    val isPark = p.isParking
                     val closeness = (1f - (p.distanceMeters.toFloat() / rangeF)).coerceIn(0f, 1f)
                     val baseR = (8.5f + closeness * 5.5f) * u
                     val baseAlpha = 0.45f + closeness * 0.55f
@@ -1340,7 +1199,7 @@ private fun ClairvoyanceCompassHeader(
                     val x: Float
                     val drawR: Float
                     val alpha: Float
-                    if (isDest) {
+                    if (isDest || isPark) {
                         x = when {
                             delta < -fovDeg / 2f -> 16f * u
                             delta > fovDeg / 2f -> w - 16f * u
@@ -1360,7 +1219,11 @@ private fun ClairvoyanceCompassHeader(
                     }
 
                     lastRenderedPois.add((x + 14f * u) to p)
-                    drawRpgPoiIcon(x, cy, p.category, drawR, alpha)
+                    if (isPark) {
+                        drawParkingCarIcon(x, cy, drawR, alpha)
+                    } else {
+                        drawRpgPoiIcon(x, cy, p.category, drawR, alpha)
+                    }
                     if (isDest) {
                         // Layer Skyrim quest marker ON TOP of the real POI icon (just like Pebble!)
                         drawSkyrimMarkerCanvas(x, cy - drawR - 4f * u, 16f * u, CvCrimson, CvObsidian)
@@ -1437,6 +1300,45 @@ private fun DrawScope.drawSkyrimMarkerCanvas(cx: Float, cy: Float, h: Float, fil
     drawPath(top, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
     drawPath(body, fill)
     drawPath(body, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
+}
+
+private fun DrawScope.drawParkingCarIcon(cx: Float, cy: Float, bgR: Float, alpha: Float) {
+    val u = bgR / 11.5f
+    val ink = CvObsidian.copy(alpha = alpha)
+    val crim = CvCrimson.copy(alpha = alpha)
+    val parchL = CvParchmentLight.copy(alpha = alpha)
+
+    drawCircle(parchL, radius = bgR, center = Offset(cx, cy))
+    drawCircle(crim, radius = bgR, center = Offset(cx, cy), style = Stroke(width = (1.6f * u).coerceAtLeast(1.2f)))
+    // Roof / cabin trapezoid
+    val roof = Path().apply {
+        moveTo(cx - 4.5f * u, cy - 0.5f * u)
+        lineTo(cx - 3.0f * u, cy - 4.2f * u)
+        lineTo(cx + 3.0f * u, cy - 4.2f * u)
+        lineTo(cx + 4.5f * u, cy - 0.5f * u)
+        close()
+    }
+    drawPath(roof, crim)
+    drawPath(roof, ink, style = Stroke(1.0f * u, join = StrokeJoin.Round))
+    // Lower body
+    drawRoundRect(
+        color = crim,
+        topLeft = Offset(cx - 6.2f * u, cy - 0.6f * u),
+        size = Size(12.4f * u, 4.4f * u),
+        cornerRadius = CornerRadius(1.2f * u, 1.2f * u),
+    )
+    drawRoundRect(
+        color = ink,
+        topLeft = Offset(cx - 6.2f * u, cy - 0.6f * u),
+        size = Size(12.4f * u, 4.4f * u),
+        cornerRadius = CornerRadius(1.2f * u, 1.2f * u),
+        style = Stroke(1.0f * u),
+    )
+    // Wheels
+    drawCircle(ink, radius = 1.9f * u, center = Offset(cx - 3.4f * u, cy + 4.0f * u))
+    drawCircle(ink, radius = 1.9f * u, center = Offset(cx + 3.4f * u, cy + 4.0f * u))
+    drawCircle(parchL, radius = 0.7f * u, center = Offset(cx - 3.4f * u, cy + 4.0f * u))
+    drawCircle(parchL, radius = 0.7f * u, center = Offset(cx + 3.4f * u, cy + 4.0f * u))
 }
 
 private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory, bgR: Float, alpha: Float) {
@@ -1971,7 +1873,7 @@ private fun OblivionSortTab(label: String, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
