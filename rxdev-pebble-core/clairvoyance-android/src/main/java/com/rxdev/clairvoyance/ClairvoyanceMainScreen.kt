@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,7 +65,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,7 +82,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -139,6 +144,7 @@ fun ClairvoyanceMainScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeTokenGuide by remember { mutableStateOf<TokenGuide?>(null) }
     var editingQuest by remember { mutableStateOf<CvQuest?>(null) }
+    var pendingCompassDest by remember { mutableStateOf<ClairvoyanceProtocol.NearbyPoi?>(null) }
     var confirmOffLocQuest by remember {
         mutableStateOf(
             arrivalPromptQuestId?.let { id -> state.quests.firstOrNull { it.id == id } },
@@ -232,13 +238,16 @@ fun ClairvoyanceMainScreen(
                     .background(CvBrassDark),
             )
 
-            // Live Skyrim Compass Header with Real Vector POI Icons
+            // Live Skyrim Compass Header with Pebble-matched smoothing, scaling, tap-to-pause & POI tap
             ClairvoyanceCompassHeader(
                 headingDeg = (state.headingDeg + manualPanDeg + 360f) % 360f,
                 pois = state.pois,
-                onPanBy = { dx -> manualPanDeg = (manualPanDeg - dx * 0.35f) % 360f },
+                rangeMeters = state.rangeMeters,
+                pauseHold = pendingCompassDest != null,
+                onPanBy = { dx -> manualPanDeg = (manualPanDeg - dx * 0.25f) % 360f },
                 onResetPan = { manualPanDeg = 0f },
                 hasManualPan = abs(manualPanDeg) > 1f,
+                onSelectPoi = { poi -> pendingCompassDest = poi },
             )
 
             // Experience Bar Dividing Line
@@ -343,19 +352,33 @@ fun ClairvoyanceMainScreen(
                 ) {
                     items(state.quests, key = { it.id }) { q ->
                         val isActive = q.id == state.settings.activeQuestId
-                        QuestRowCard(
-                            quest = q,
-                            isActive = isActive,
-                            onSelect = { editingQuest = q },
-                            onSetActive = { repo.setActiveQuest(q.id) },
-                            onComplete = {
-                                if (repo.isUserAtQuest(q)) {
-                                    repo.completeQuest(q)
-                                } else {
-                                    confirmOffLocQuest = q
-                                }
-                            },
-                        )
+                        if (q.isTemporary) {
+                            TempQuestRowCard(
+                                quest = q,
+                                onSelect = { editingQuest = q },
+                                onComplete = {
+                                    if (repo.isUserAtQuest(q)) {
+                                        repo.completeQuest(q)
+                                    } else {
+                                        confirmOffLocQuest = q
+                                    }
+                                },
+                            )
+                        } else {
+                            QuestRowCard(
+                                quest = q,
+                                isActive = isActive,
+                                onSelect = { editingQuest = q },
+                                onSetActive = { repo.setActiveQuest(q.id) },
+                                onComplete = {
+                                    if (repo.isUserAtQuest(q)) {
+                                        repo.completeQuest(q)
+                                    } else {
+                                        confirmOffLocQuest = q
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -408,7 +431,7 @@ fun ClairvoyanceMainScreen(
                     contentColor = CvParchmentLight,
                 ) {
                     Text(
-                        "Complete (+${ClairvoyanceProtocol.xpForImportance(q.importance)} XP)",
+                        "Complete (+${if (q.isTemporary) 25 else ClairvoyanceProtocol.xpForImportance(q.importance)} XP)",
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -644,13 +667,85 @@ fun ClairvoyanceMainScreen(
         )
     }
 
-    // Privacy & Integrations Settings Dialog with "i" token guide buttons
+    // Compass Tap Destination Confirmation Dialog
+    pendingCompassDest?.let { poi ->
+        AlertDialog(
+            onDismissRequest = { pendingCompassDest = null },
+            shape = OblivionShape(10f),
+            containerColor = CvParchmentLight,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SkyrimQuestMarker(size = 22.dp, fill = CvCrimson, stroke = CvObsidian)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Set Destination", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian)
+                }
+            },
+            text = {
+                Text(
+                    "Set destination to ${poi.name}?\n\nAdds a temporary journey quest (+25 XP) to the top of your log and starts Google Maps navigation.",
+                    color = CvObsidian,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCompassDest = null }) {
+                    Text("Cancel", fontFamily = FontFamily.Serif, color = CvMutedInk)
+                }
+            },
+            confirmButton = {
+                OblivionButton(
+                    onClick = {
+                        repo.setDestinationFromCompass(poi)
+                        pendingCompassDest = null
+                    },
+                    containerColor = CvCrimson,
+                    contentColor = CvParchmentLight,
+                ) {
+                    Text("Navigate", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+            },
+        )
+    }
+
+    // Privacy & Integrations Settings Dialog with snappy local toggles, auto token guides & RxDev Core import
     if (showSettingsDialog) {
-        var geminiInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()) }
-        var todoistInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()) }
-        var ticktickInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()) }
-        var gtasksInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()) }
-        val st = state.settings
+        val initialSt = remember(showSettingsDialog) { state.settings }
+        var calOn by remember(showSettingsDialog) { mutableStateOf(initialSt.calendarEnabled) }
+        var todoistOn by remember(showSettingsDialog) { mutableStateOf(initialSt.todoistEnabled) }
+        var ticktickOn by remember(showSettingsDialog) { mutableStateOf(initialSt.ticktickEnabled) }
+        var gtasksOn by remember(showSettingsDialog) { mutableStateOf(initialSt.googleTasksEnabled) }
+        var gmailOn by remember(showSettingsDialog) { mutableStateOf(initialSt.gmailContextEnabled) }
+        var smsOn by remember(showSettingsDialog) { mutableStateOf(initialSt.smsContextEnabled) }
+        var contactsOn by remember(showSettingsDialog) { mutableStateOf(initialSt.contactsContextEnabled) }
+        var arrivalOn by remember(showSettingsDialog) { mutableStateOf(initialSt.arrivalNotifyEnabled) }
+
+        var geminiInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()) }
+        var todoistInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()) }
+        var ticktickInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()) }
+        var gtasksInput by remember(showSettingsDialog) { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()) }
+        var importStatus by remember(showSettingsDialog) { mutableStateOf<String?>(null) }
+
+        val geminiGuide = TokenGuide(
+            title = "Gemini API Key",
+            steps = "1. Open Google AI Studio via the link below.\n2. Sign in with Google.\n3. Tap 'Create API key' and copy the key (starts with AIza...).\n4. Paste it here and tap Save.",
+            url = "https://aistudio.google.com/apikey",
+        )
+        val todoistGuide = TokenGuide(
+            title = "Todoist API Token",
+            steps = "1. Open Todoist Settings → Integrations → Developer.\n2. Under 'API token', copy your personal token.\n3. Paste it here and tap Save.",
+            url = "https://app.todoist.com/app/settings/integrations/developer",
+        )
+        val ticktickGuide = TokenGuide(
+            title = "TickTick OAuth Token",
+            steps = "1. Open the TickTick Developer Portal → Manage Apps.\n2. Create a personal app (redirect URL: https://localhost).\n3. Authorize your account to generate an OAuth access token.\n4. Paste it here and tap Save.",
+            url = "https://developer.ticktick.com/manage",
+        )
+        val gtasksGuide = TokenGuide(
+            title = "Google Tasks & Gmail Token",
+            steps = "1. Open Google OAuth 2.0 Playground below.\n2. Select Google Tasks API v1 (tasks) and optionally Gmail API v1 (gmail.readonly).\n3. Click 'Authorize APIs' → 'Exchange authorization code for tokens'.\n4. Copy the Access token (powers both Tasks & Gmail!) and paste it here.",
+            url = "https://developers.google.com/oauthplayground",
+        )
+
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
             shape = OblivionShape(10f),
@@ -674,76 +769,103 @@ fun ClairvoyanceMainScreen(
                         ) {
                             Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(st.homeLocation?.let { "Home: ${it.label}" } ?: "Set Home from GPS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                            Text(state.settings.homeLocation?.let { "Home: ${it.label}" } ?: "Set Home from GPS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                         }
                     }
-                    ToggleRow("Android Calendar (read-only)", st.calendarEnabled) {
+                    ToggleRow("Android Calendar (read-only)", calOn) {
+                        calOn = it
                         if (it) onRequestPermission(Manifest.permission.READ_CALENDAR)
-                        repo.store.update { s -> s.copy(calendarEnabled = it) }
+                        repo.updateSettings { s -> s.copy(calendarEnabled = it) }
                     }
-                    ToggleRow("Todoist Tasks", st.todoistEnabled) { repo.store.update { s -> s.copy(todoistEnabled = it) } }
-                    ToggleRow("TickTick Tasks", st.ticktickEnabled) { repo.store.update { s -> s.copy(ticktickEnabled = it) } }
-                    ToggleRow("Google Tasks", st.googleTasksEnabled) { repo.store.update { s -> s.copy(googleTasksEnabled = it) } }
-                    ToggleRow("Gmail Oracle Context", st.gmailContextEnabled) { repo.store.update { s -> s.copy(gmailContextEnabled = it) } }
-                    ToggleRow("SMS Context (contacts only)", st.smsContextEnabled) {
+                    ToggleRow("Todoist Tasks", todoistOn) {
+                        todoistOn = it
+                        repo.updateSettings { s -> s.copy(todoistEnabled = it) }
+                        if (it && todoistInput.isBlank()) activeTokenGuide = todoistGuide
+                    }
+                    ToggleRow("TickTick Tasks", ticktickOn) {
+                        ticktickOn = it
+                        repo.updateSettings { s -> s.copy(ticktickEnabled = it) }
+                        if (it && ticktickInput.isBlank()) activeTokenGuide = ticktickGuide
+                    }
+                    ToggleRow("Google Tasks", gtasksOn) {
+                        gtasksOn = it
+                        repo.updateSettings { s -> s.copy(googleTasksEnabled = it) }
+                        if (it && gtasksInput.isBlank()) activeTokenGuide = gtasksGuide
+                    }
+                    ToggleRow("Gmail Oracle Context", gmailOn) {
+                        gmailOn = it
+                        repo.updateSettings { s -> s.copy(gmailContextEnabled = it) }
+                        if (it && gtasksInput.isBlank()) activeTokenGuide = gtasksGuide
+                    }
+                    ToggleRow("SMS Context (contacts only)", smsOn) {
+                        smsOn = it
                         if (it) onRequestPermission(Manifest.permission.READ_SMS)
-                        repo.store.update { s -> s.copy(smsContextEnabled = it) }
+                        repo.updateSettings { s -> s.copy(smsContextEnabled = it) }
                     }
-                    ToggleRow("Contact Addresses", st.contactsContextEnabled) {
+                    ToggleRow("Contact Addresses", contactsOn) {
+                        contactsOn = it
                         if (it) onRequestPermission(Manifest.permission.READ_CONTACTS)
-                        repo.store.update { s -> s.copy(contactsContextEnabled = it) }
+                        repo.updateSettings { s -> s.copy(contactsContextEnabled = it) }
                     }
-                    ToggleRow("5-min Arrival Notification", st.arrivalNotifyEnabled) { repo.store.update { s -> s.copy(arrivalNotifyEnabled = it) } }
+                    ToggleRow("5-min Arrival Notification", arrivalOn) {
+                        arrivalOn = it
+                        repo.updateSettings { s -> s.copy(arrivalNotifyEnabled = it) }
+                    }
                     HorizontalDivider(color = CvBrassDark.copy(alpha = 0.4f))
+                    OblivionButton(
+                        onClick = {
+                            val imported = repo.importTokensFromRxDevCore()
+                            if (imported >= 0) {
+                                geminiInput = repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
+                                todoistInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()
+                                ticktickInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()
+                                gtasksInput = repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()
+                                importStatus = if (imported > 0) "Imported $imported key(s) from RxDev Core." else "No saved keys found in RxDev Core."
+                            } else {
+                                importStatus = "RxDev Core not found or update Core to v1.16.1+."
+                            }
+                        },
+                        containerColor = CvCrimson,
+                        contentColor = CvParchmentLight,
+                        innerBorderColor = CvBrass,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "Import Keys from RxDev Core",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 9.dp),
+                        )
+                    }
+                    importStatus?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = CvSage, fontWeight = FontWeight.SemiBold)
+                    }
                     Text("API Keys & Tokens (tap ⓘ for guide)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian, fontSize = 13.sp)
 
                     TokenFieldWithInfo(
                         label = "Gemini API Key",
                         value = geminiInput,
                         onValueChange = { geminiInput = it },
-                        onInfoClick = {
-                            activeTokenGuide = TokenGuide(
-                                title = "Gemini API Key",
-                                steps = "1. Open Google AI Studio via the link below.\n2. Sign in with Google.\n3. Tap 'Create API key' and copy the key (starts with AIza...).\n4. Paste it here and tap Save.",
-                                url = "https://aistudio.google.com/apikey",
-                            )
-                        },
+                        onInfoClick = { activeTokenGuide = geminiGuide },
                     )
                     TokenFieldWithInfo(
                         label = "Todoist Token",
                         value = todoistInput,
                         onValueChange = { todoistInput = it },
-                        onInfoClick = {
-                            activeTokenGuide = TokenGuide(
-                                title = "Todoist API Token",
-                                steps = "1. Open Todoist Settings → Integrations → Developer.\n2. Under 'API token', copy your personal token.\n3. Paste it here and tap Save.",
-                                url = "https://app.todoist.com/app/settings/integrations/developer",
-                            )
-                        },
+                        onInfoClick = { activeTokenGuide = todoistGuide },
                     )
                     TokenFieldWithInfo(
                         label = "TickTick Token",
                         value = ticktickInput,
                         onValueChange = { ticktickInput = it },
-                        onInfoClick = {
-                            activeTokenGuide = TokenGuide(
-                                title = "TickTick OAuth Token",
-                                steps = "1. Open the TickTick Developer Portal → Manage Apps.\n2. Create a personal app (redirect URL: https://localhost).\n3. Authorize your account to generate an OAuth access token.\n4. Paste it here and tap Save.",
-                                url = "https://developer.ticktick.com/manage",
-                            )
-                        },
+                        onInfoClick = { activeTokenGuide = ticktickGuide },
                     )
                     TokenFieldWithInfo(
                         label = "Google Tasks / Gmail Token",
                         value = gtasksInput,
                         onValueChange = { gtasksInput = it },
-                        onInfoClick = {
-                            activeTokenGuide = TokenGuide(
-                                title = "Google Tasks & Gmail Token",
-                                steps = "1. Open Google OAuth 2.0 Playground below.\n2. Select Google Tasks API v1 (tasks) and optionally Gmail API v1 (gmail.readonly).\n3. Click 'Authorize APIs' → 'Exchange authorization code for tokens'.\n4. Copy the Access token (powers both Tasks & Gmail!) and paste it here.",
-                                url = "https://developers.google.com/oauthplayground",
-                            )
-                        },
+                        onInfoClick = { activeTokenGuide = gtasksGuide },
                     )
                 }
             },
@@ -1062,18 +1184,71 @@ private fun OrnateDividerLine(widthDp: Dp, color: Color) {
 private fun ClairvoyanceCompassHeader(
     headingDeg: Float,
     pois: List<ClairvoyanceProtocol.NearbyPoi>,
+    rangeMeters: Int,
+    pauseHold: Boolean,
     onPanBy: (Float) -> Unit,
     onResetPan: () -> Unit,
     hasManualPan: Boolean,
+    onSelectPoi: (ClairvoyanceProtocol.NearbyPoi) -> Unit,
 ) {
     val fovDeg = 92f
-    val focused = remember(headingDeg, pois) {
+    val density = LocalDensity.current
+    val targetHeadingState = rememberUpdatedState(headingDeg)
+    val pauseHoldState = rememberUpdatedState(pauseHold)
+
+    var midDeg by remember { mutableFloatStateOf(headingDeg) }
+    var displayDeg by remember { mutableFloatStateOf(headingDeg) }
+    var isPaused by remember { mutableStateOf(false) }
+    var pauseRemainingMs by remember { mutableFloatStateOf(0f) }
+    var speedFactor by remember { mutableFloatStateOf(1f) }
+    var canvasWidthPx by remember { mutableFloatStateOf(1f) }
+    val lastRenderedPois = remember { mutableListOf<Pair<Float, ClairvoyanceProtocol.NearbyPoi>>() }
+
+    // 60fps two-stage circular EMA glide + smooth 1s tap-to-pause ramp
+    LaunchedEffect(Unit) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dtMs = if (lastNs == 0L) 16f else ((ns - lastNs) / 1_000_000f).coerceIn(1f, 50f)
+                lastNs = ns
+
+                val wantPause = pauseRemainingMs > 0f || pauseHoldState.value
+                if (pauseRemainingMs > 0f) {
+                    pauseRemainingMs = (pauseRemainingMs - dtMs).coerceAtLeast(0f)
+                }
+                val targetSpeed = if (wantPause) 0f else 1f
+                val rampStep = dtMs / 260f
+                speedFactor = if (speedFactor < targetSpeed) {
+                    (speedFactor + rampStep).coerceAtMost(1f)
+                } else {
+                    (speedFactor - rampStep).coerceAtLeast(0f)
+                }
+                isPaused = wantPause || speedFactor < 0.85f
+
+                // Heavy two-stage circular smoothing scaled by speedFactor
+                val alpha = (0.08f * (dtMs / 16f) * speedFactor).coerceIn(0f, 0.28f)
+                if (alpha > 0.0005f) {
+                    var d1 = targetHeadingState.value - midDeg
+                    if (d1 > 180f) d1 -= 360f
+                    if (d1 < -180f) d1 += 360f
+                    midDeg = (midDeg + d1 * alpha + 360f) % 360f
+
+                    var d2 = midDeg - displayDeg
+                    if (d2 > 180f) d2 -= 360f
+                    if (d2 < -180f) d2 += 360f
+                    displayDeg = (displayDeg + d2 * alpha + 360f) % 360f
+                }
+            }
+        }
+    }
+
+    val focused = remember(displayDeg.toInt(), pois) {
         pois.minByOrNull { p ->
-            var d = abs(p.bearingDeg - headingDeg)
+            var d = abs(p.bearingDeg - displayDeg)
             if (d > 180f) d = 360f - d
             d
         }?.takeIf { p ->
-            var d = abs(p.bearingDeg - headingDeg)
+            var d = abs(p.bearingDeg - displayDeg)
             if (d > 180f) d = 360f - d
             d <= 18f
         }
@@ -1084,38 +1259,71 @@ private fun ClairvoyanceCompassHeader(
             .fillMaxWidth()
             .background(CvParchment)
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dragAmount -> onPanBy(dragAmount) }
+                detectHorizontalDragGestures { _, dragAmount ->
+                    if (!pauseHoldState.value) {
+                        onPanBy(dragAmount)
+                    }
+                }
             }
-            .clickable(enabled = hasManualPan) { onResetPan() }
+            .pointerInput(Unit) {
+                detectTapGestures { tapOffset ->
+                    val hitRadiusPx = with(density) { 26.dp.toPx() }
+                    if (isPaused || speedFactor < 0.6f) {
+                        val hit = lastRenderedPois.minByOrNull { (px, _) -> abs(px - tapOffset.x) }
+                            ?.takeIf { (px, _) -> abs(px - tapOffset.x) <= hitRadiusPx }
+                        if (hit != null) {
+                            pauseRemainingMs = 1500f
+                            onSelectPoi(hit.second)
+                            return@detectTapGestures
+                        }
+                    }
+                    if (!isPaused && hasManualPan) {
+                        onResetPan()
+                    } else {
+                        // Smooth 1s tap-to-pause (decelerates 260ms -> holds ~1.1s -> accelerates 260ms)
+                        pauseRemainingMs = 1360f
+                        isPaused = true
+                    }
+                }
+            }
             .padding(top = 6.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = focused?.let { ClairvoyanceProtocol.formatDistanceImperial(it.distanceMeters) }
-                ?: "${headingDeg.toInt()}°",
+                ?: "${displayDeg.toInt()}°",
             fontFamily = FontFamily.Serif,
             style = MaterialTheme.typography.labelSmall,
-            color = CvObsidian,
+            color = if (isPaused) CvCrimson else CvObsidian,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.8.sp,
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 14.dp),
+                .height(60.dp)
+                .padding(horizontal = 14.dp)
+                .onSizeChanged { canvasWidthPx = it.width.toFloat().coerceAtLeast(1f) },
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val u = 1.dp.toPx()
                 val w = size.width
-                val cy = size.height / 2f + 2f * u
+                val cy = size.height / 2f + 4f * u
+                val edgeZone = 36f * u
+                val rangeF = rangeMeters.coerceAtLeast(100).toFloat()
 
                 // Outer brass & obsidian compass rule
                 drawLine(CvBrassDark.copy(alpha = 0.35f), Offset(0f, cy - 16f * u), Offset(w, cy - 16f * u), strokeWidth = 1f * u)
-                drawLine(CvObsidian.copy(alpha = 0.65f), Offset(0f, cy), Offset(w, cy), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+                drawLine(
+                    (if (isPaused) CvCrimson else CvObsidian).copy(alpha = 0.65f),
+                    Offset(0f, cy),
+                    Offset(w, cy),
+                    strokeWidth = 1.5f * u,
+                    cap = StrokeCap.Round,
+                )
                 drawLine(CvBrassDark.copy(alpha = 0.35f), Offset(0f, cy + 16f * u), Offset(w, cy + 16f * u), strokeWidth = 1f * u)
 
-                // Center sighting diamond reticle
+                // Center sighting reticle
                 drawLine(CvCrimson, Offset(w / 2f, 2f * u), Offset(w / 2f, size.height - 2f * u), strokeWidth = 1.2f * u)
                 val pip = Path().apply {
                     moveTo(w / 2f, 0f)
@@ -1128,7 +1336,7 @@ private fun ClairvoyanceCompassHeader(
                 // Cardinal & intercardinal tick marks
                 val cardinals = listOf(0, 45, 90, 135, 180, 225, 270, 315)
                 for (deg in cardinals) {
-                    var delta = deg - headingDeg
+                    var delta = deg - displayDeg
                     if (delta > 180f) delta -= 360f
                     if (delta < -180f) delta += 360f
                     if (abs(delta) <= fovDeg / 2f) {
@@ -1144,30 +1352,68 @@ private fun ClairvoyanceCompassHeader(
                     }
                 }
 
-                // Real RPG Vector POI Icons on the compass track (density-scaled)
-                for (p in pois.take(18)) {
-                    var delta = p.bearingDeg - headingDeg
+                // Render farthest-to-nearest so closer POIs & destination marker sit cleanly on top
+                val drawList = pois.take(24).sortedWith(
+                    compareBy<ClairvoyanceProtocol.NearbyPoi> { it.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER }
+                        .thenByDescending { it.distanceMeters },
+                )
+                lastRenderedPois.clear()
+                for (p in drawList) {
+                    var delta = p.bearingDeg - displayDeg
                     if (delta > 180f) delta -= 360f
                     if (delta < -180f) delta += 360f
-                    if (abs(delta) <= fovDeg / 2f) {
-                        val x = w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
-                        val isDest = p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER
-                        if (isDest) {
-                            drawSkyrimMarkerCanvas(x, cy, 24f * u, CvCrimson, CvObsidian)
-                        } else {
-                            drawRpgPoiIcon(x, cy, p.category, u)
+                    val isDest = p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER
+                    val closeness = (1f - (p.distanceMeters.toFloat() / rangeF)).coerceIn(0f, 1f)
+                    val baseR = (8.5f + closeness * 5.5f) * u
+                    val baseAlpha = 0.45f + closeness * 0.55f
+
+                    val x: Float
+                    val drawR: Float
+                    val alpha: Float
+                    if (isDest) {
+                        x = when {
+                            delta < -fovDeg / 2f -> 16f * u
+                            delta > fovDeg / 2f -> w - 16f * u
+                            else -> w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
                         }
+                        drawR = baseR.coerceAtLeast(11f * u)
+                        alpha = 1f
+                    } else {
+                        if (abs(delta) > fovDeg / 2f) continue
+                        x = w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
+                        val edgeDist = minOf(x, w - x)
+                        if (edgeDist <= 0f) continue
+                        val edgePct = (edgeDist / edgeZone).coerceIn(0f, 1f)
+                        drawR = baseR * (0.45f + 0.55f * edgePct)
+                        alpha = (baseAlpha * edgePct).coerceIn(0f, 1f)
+                        if (alpha < 0.08f) continue
+                    }
+
+                    lastRenderedPois.add((x + 14f * u) to p)
+                    drawRpgPoiIcon(x, cy, p.category, drawR, alpha)
+                    if (isDest) {
+                        // Layer Skyrim quest marker ON TOP of the real POI icon (just like Pebble!)
+                        drawSkyrimMarkerCanvas(x, cy - drawR - 4f * u, 16f * u, CvCrimson, CvObsidian)
                     }
                 }
             }
         }
-        // Focused label or compass cardinal hint
+        // Focused label or pause/cardinal hint
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (focused != null) {
+            if (isPaused) {
+                Text(
+                    text = "PAUSED · Tap an icon to set destination",
+                    fontFamily = FontFamily.Serif,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CvCrimson,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                )
+            } else if (focused != null) {
                 ImportanceDiamondIcon(importance = 2, size = 11.dp, color = CvCrimson)
                 Spacer(Modifier.width(5.dp))
                 Text(
@@ -1180,7 +1426,7 @@ private fun ClairvoyanceCompassHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             } else {
-                val cardName = when (((headingDeg + 22.5f).toInt() / 45) % 8) {
+                val cardName = when (((displayDeg + 22.5f).toInt() / 45) % 8) {
                     0 -> "NORTH"
                     1 -> "NORTHEAST"
                     2 -> "EAST"
@@ -1191,7 +1437,7 @@ private fun ClairvoyanceCompassHeader(
                     else -> "NORTHWEST"
                 }
                 Text(
-                    text = if (hasManualPan) "$cardName · Tap to recenter" else "$cardName · Slide to look around",
+                    text = if (hasManualPan) "$cardName · Tap to recenter" else "$cardName · Tap to pause",
                     fontFamily = FontFamily.Serif,
                     style = MaterialTheme.typography.labelSmall,
                     color = CvMutedInk,
@@ -1223,19 +1469,25 @@ private fun DrawScope.drawSkyrimMarkerCanvas(cx: Float, cy: Float, h: Float, fil
     drawPath(body, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
 }
 
-private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory, u: Float) {
-    val bgR = 11.5f * u
-    drawCircle(CvParchmentLight, radius = bgR, center = Offset(cx, cy))
-    drawCircle(CvObsidian, radius = bgR, center = Offset(cx, cy), style = Stroke(width = 1.4f * u))
+private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory, bgR: Float, alpha: Float) {
+    val u = bgR / 11.5f
+    val ink = CvObsidian.copy(alpha = alpha)
+    val crim = CvCrimson.copy(alpha = alpha)
+    val sage = CvSage.copy(alpha = alpha)
+    val brass = CvBrass.copy(alpha = alpha)
+    val parch = CvParchment.copy(alpha = alpha)
+    val parchL = CvParchmentLight.copy(alpha = alpha)
+
+    drawCircle(parchL, radius = bgR, center = Offset(cx, cy))
+    drawCircle(ink, radius = bgR, center = Offset(cx, cy), style = Stroke(width = (1.3f * u).coerceAtLeast(1f)))
     when (category) {
         PoiCategory.FOOD -> {
-            // Vertical fork (left) & knife (right)
             val fx = cx - 3.2f * u
-            drawLine(CvObsidian, Offset(fx, cy - 1f * u), Offset(fx, cy + 5.8f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
-            drawLine(CvObsidian, Offset(fx - 2.1f * u, cy - 1.4f * u), Offset(fx + 2.1f * u, cy - 1.4f * u), strokeWidth = 1.3f * u, cap = StrokeCap.Round)
-            drawLine(CvObsidian, Offset(fx - 2f * u, cy - 5.6f * u), Offset(fx - 2f * u, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
-            drawLine(CvObsidian, Offset(fx, cy - 5.8f * u), Offset(fx, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
-            drawLine(CvObsidian, Offset(fx + 2f * u, cy - 5.6f * u), Offset(fx + 2f * u, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
+            drawLine(ink, Offset(fx, cy - 1f * u), Offset(fx, cy + 5.8f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+            drawLine(ink, Offset(fx - 2.1f * u, cy - 1.4f * u), Offset(fx + 2.1f * u, cy - 1.4f * u), strokeWidth = 1.3f * u, cap = StrokeCap.Round)
+            drawLine(ink, Offset(fx - 2f * u, cy - 5.6f * u), Offset(fx - 2f * u, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
+            drawLine(ink, Offset(fx, cy - 5.8f * u), Offset(fx, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
+            drawLine(ink, Offset(fx + 2f * u, cy - 5.6f * u), Offset(fx + 2f * u, cy - 1.4f * u), strokeWidth = 1.1f * u, cap = StrokeCap.Round)
             val kx = cx + 3.2f * u
             val blade = Path().apply {
                 moveTo(kx - 0.5f * u, cy + 0.5f * u)
@@ -1244,24 +1496,22 @@ private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory
                 lineTo(kx + 1.4f * u, cy + 0.5f * u)
                 close()
             }
-            drawPath(blade, CvCrimson)
-            drawPath(blade, CvObsidian, style = Stroke(1f * u, join = StrokeJoin.Round))
-            drawLine(CvObsidian, Offset(kx, cy + 0.5f * u), Offset(kx, cy + 5.8f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+            drawPath(blade, crim)
+            drawPath(blade, ink, style = Stroke(1f * u, join = StrokeJoin.Round))
+            drawLine(ink, Offset(kx, cy + 0.5f * u), Offset(kx, cy + 5.8f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
         }
         PoiCategory.FUEL -> {
-            // Fuel pump with display & hose
-            drawRect(CvSage, topLeft = Offset(cx - 4.8f * u, cy - 5.5f * u), size = Size(7.6f * u, 11f * u))
-            drawRect(CvObsidian, topLeft = Offset(cx - 4.8f * u, cy - 5.5f * u), size = Size(7.6f * u, 11f * u), style = Stroke(1.2f * u))
-            drawRect(CvParchmentLight, topLeft = Offset(cx - 3.3f * u, cy - 3.8f * u), size = Size(4.6f * u, 3.2f * u))
-            drawLine(CvObsidian, Offset(cx + 2.8f * u, cy - 2f * u), Offset(cx + 5.2f * u, cy - 2f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
-            drawLine(CvObsidian, Offset(cx + 5.2f * u, cy - 2f * u), Offset(cx + 5.2f * u, cy + 4f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+            drawRect(sage, topLeft = Offset(cx - 4.8f * u, cy - 5.5f * u), size = Size(7.6f * u, 11f * u))
+            drawRect(ink, topLeft = Offset(cx - 4.8f * u, cy - 5.5f * u), size = Size(7.6f * u, 11f * u), style = Stroke(1.2f * u))
+            drawRect(parchL, topLeft = Offset(cx - 3.3f * u, cy - 3.8f * u), size = Size(4.6f * u, 3.2f * u))
+            drawLine(ink, Offset(cx + 2.8f * u, cy - 2f * u), Offset(cx + 5.2f * u, cy - 2f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+            drawLine(ink, Offset(cx + 5.2f * u, cy - 2f * u), Offset(cx + 5.2f * u, cy + 4f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
         }
         PoiCategory.STORES -> {
-            // Merchant satchel / bag
-            drawRect(CvBrass, topLeft = Offset(cx - 5f * u, cy - 2f * u), size = Size(10f * u, 7.5f * u))
-            drawRect(CvObsidian, topLeft = Offset(cx - 5f * u, cy - 2f * u), size = Size(10f * u, 7.5f * u), style = Stroke(1.2f * u))
+            drawRect(brass, topLeft = Offset(cx - 5f * u, cy - 2f * u), size = Size(10f * u, 7.5f * u))
+            drawRect(ink, topLeft = Offset(cx - 5f * u, cy - 2f * u), size = Size(10f * u, 7.5f * u), style = Stroke(1.2f * u))
             drawArc(
-                color = CvObsidian,
+                color = ink,
                 startAngle = 180f,
                 sweepAngle = 180f,
                 useCenter = false,
@@ -1271,21 +1521,19 @@ private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory
             )
         }
         PoiCategory.LODGING -> {
-            // Cozy tavern cottage
             val roof = Path().apply {
                 moveTo(cx - 6f * u, cy + 0.5f * u)
                 lineTo(cx, cy - 5.8f * u)
                 lineTo(cx + 6f * u, cy + 0.5f * u)
                 close()
             }
-            drawPath(roof, CvCrimson)
-            drawPath(roof, CvObsidian, style = Stroke(1.1f * u, join = StrokeJoin.Round))
-            drawRect(CvParchment, topLeft = Offset(cx - 4f * u, cy + 0.5f * u), size = Size(8f * u, 5f * u))
-            drawRect(CvObsidian, topLeft = Offset(cx - 4f * u, cy + 0.5f * u), size = Size(8f * u, 5f * u), style = Stroke(1.1f * u))
-            drawRect(CvObsidian, topLeft = Offset(cx - 1.2f * u, cy + 2.4f * u), size = Size(2.4f * u, 3.1f * u))
+            drawPath(roof, crim)
+            drawPath(roof, ink, style = Stroke(1.1f * u, join = StrokeJoin.Round))
+            drawRect(parch, topLeft = Offset(cx - 4f * u, cy + 0.5f * u), size = Size(8f * u, 5f * u))
+            drawRect(ink, topLeft = Offset(cx - 4f * u, cy + 0.5f * u), size = Size(8f * u, 5f * u), style = Stroke(1.1f * u))
+            drawRect(ink, topLeft = Offset(cx - 1.2f * u, cy + 2.4f * u), size = Size(2.4f * u, 3.1f * u))
         }
         PoiCategory.ENTERTAINMENT -> {
-            // Skyrim tiered pine tree
             val top = Path().apply {
                 moveTo(cx, cy - 6.4f * u)
                 lineTo(cx + 4.2f * u, cy - 0.5f * u)
@@ -1298,14 +1546,13 @@ private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory
                 lineTo(cx - 5.6f * u, cy + 3.4f * u)
                 close()
             }
-            drawPath(bot, CvSage)
-            drawPath(bot, CvObsidian, style = Stroke(1.1f * u, join = StrokeJoin.Round))
-            drawPath(top, CvSage)
-            drawPath(top, CvObsidian, style = Stroke(1.1f * u, join = StrokeJoin.Round))
-            drawLine(CvObsidian, Offset(cx, cy + 3.4f * u), Offset(cx, cy + 6.2f * u), strokeWidth = 1.6f * u, cap = StrokeCap.Round)
+            drawPath(bot, sage)
+            drawPath(bot, ink, style = Stroke(1.1f * u, join = StrokeJoin.Round))
+            drawPath(top, sage)
+            drawPath(top, ink, style = Stroke(1.1f * u, join = StrokeJoin.Round))
+            drawLine(ink, Offset(cx, cy + 3.4f * u), Offset(cx, cy + 6.2f * u), strokeWidth = 1.6f * u, cap = StrokeCap.Round)
         }
         else -> {
-            // Classic RPG diamond landmark
             val d = Path().apply {
                 moveTo(cx, cy - 5.6f * u)
                 lineTo(cx + 4.6f * u, cy)
@@ -1313,9 +1560,9 @@ private fun DrawScope.drawRpgPoiIcon(cx: Float, cy: Float, category: PoiCategory
                 lineTo(cx - 4.6f * u, cy)
                 close()
             }
-            drawPath(d, CvSage)
-            drawPath(d, CvObsidian, style = Stroke(1.2f * u))
-            drawCircle(CvParchmentLight, radius = 1.5f * u, center = Offset(cx, cy))
+            drawPath(d, sage)
+            drawPath(d, ink, style = Stroke(1.2f * u))
+            drawCircle(parchL, radius = 1.5f * u, center = Offset(cx, cy))
         }
     }
 }
@@ -1541,6 +1788,86 @@ private fun RpgSettingsIcon(size: Dp, color: Color, accent: Color) {
             close()
         }
         drawPath(eyelet, color)
+    }
+}
+
+@Composable
+private fun TempWaypointIcon(size: Dp, fill: Color, stroke: Color) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val star = Path().apply {
+            moveTo(cx, h * 0.05f)
+            lineTo(cx + w * 0.14f, cy - h * 0.14f)
+            lineTo(w * 0.95f, cy)
+            lineTo(cx + w * 0.14f, cy + h * 0.14f)
+            lineTo(cx, h * 0.95f)
+            lineTo(cx - w * 0.14f, cy + h * 0.14f)
+            lineTo(w * 0.05f, cy)
+            lineTo(cx - w * 0.14f, cy - h * 0.14f)
+            close()
+        }
+        drawPath(star, fill)
+        drawPath(star, stroke, style = Stroke(width = 1.4f, join = StrokeJoin.Miter))
+        drawCircle(stroke, radius = w * 0.08f, center = Offset(cx, cy))
+    }
+}
+
+@Composable
+private fun TempQuestRowCard(
+    quest: CvQuest,
+    onSelect: () -> Unit,
+    onComplete: () -> Unit,
+) {
+    OblivionCard(
+        containerColor = CvCrimson,
+        borderColor = CvBrass,
+        innerBorderColor = CvBrass.copy(alpha = 0.55f),
+        borderWidth = 1.5.dp,
+        bevelDp = 6f,
+        onClick = onSelect,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TempWaypointIcon(size = 22.dp, fill = CvBrass, stroke = CvObsidian)
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = quest.title,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = CvParchmentLight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "+25 XP · Temporary · ${quest.location?.label ?: "Active Journey"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CvBrass,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            OblivionButton(
+                onClick = onComplete,
+                containerColor = CvObsidian.copy(alpha = 0.35f),
+                contentColor = CvParchmentLight,
+                borderColor = CvBrass,
+                innerBorderColor = Color.Transparent,
+                bevelDp = 4f,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(Icons.Default.Check, contentDescription = "Complete Journey", tint = CvParchmentLight, modifier = Modifier.size(15.dp))
+            }
+        }
     }
 }
 

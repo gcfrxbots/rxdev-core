@@ -2,28 +2,28 @@
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
   "branch": "dev",
-  "updatedAtUtc": "2026-12-22T20:38:46Z",
+  "updatedAtUtc": "2026-12-22T20:50:29Z",
   "core": {
-    "versionCode": 37,
-    "versionName": "1.16.0-dev",
+    "versionCode": 38,
+    "versionName": "1.16.1-dev",
     "file": "rxdev-pebble-core.apk",
     "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/rxdev-pebble-core.apk",
-    "sha256": "b1cbc89eb85331a3c90d85662f5175e869e7f602e2d7d485e59cb23745768e0c",
-    "sizeBytes": 13676242,
-    "notes": "v1.16.0-dev: Multi-APK companion app updater (Clairvoyance standalone app) and Quest Log removed"
+    "sha256": "30168d068f4d909ff8a5c65a9929af83f253276570438fad0f402914cd35cc11",
+    "sizeBytes": 13692746,
+    "notes": "v1.16.1-dev: Added signature-protected RxDevTokenExportProvider for importing API keys & active Google Maps navigation into standalone Clairvoyance"
   },
   "companionApps": [
     {
       "id": "clairvoyance_android",
       "name": "Clairvoyance",
       "packageName": "com.rxdev.clairvoyance",
-      "versionCode": 4,
-      "versionName": "2.0.3",
+      "versionCode": 5,
+      "versionName": "2.1.0",
       "file": "clairvoyance.apk",
       "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.apk",
-      "sha256": "6115588c626e59fa888001906da8662bfcecfea7245178b3daa2e72fedbe3aac",
-      "sizeBytes": 13154298,
-      "notes": "v2.0.3: Blended #FCF6ED compass, parchment & brass XP bar, custom RPG refresh/settings icons, and sage-bordered synced quest cards"
+      "sha256": "6e7793de3c197b1806320afb01802d10c6ec07e1b082bede0794d3927edc5c3e",
+      "sizeBytes": 13170798,
+      "notes": "v2.1.0: Heavily smoothed compass with edge/distance scaling & opacity, 1s tap-to-pause + tap-POI destination, 25 XP temp journey quests, snappy settings (Calendar off), and RxDev Core key import"
     }
   ],
   "watchapps": [

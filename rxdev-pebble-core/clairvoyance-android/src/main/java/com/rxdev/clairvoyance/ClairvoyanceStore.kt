@@ -21,7 +21,7 @@ data class CvQuest(
     val id: String,
     val title: String,
     val notes: String = "",
-    val source: String = "manual", // manual, calendar, todoist, ticktick, gtasks, oracle, voice
+    val source: String = "manual", // manual, calendar, todoist, ticktick, gtasks, oracle, voice, temp
     val dueEpochMs: Long,
     val dueLabel: String,
     val importance: Int = 2, // 1..5
@@ -31,6 +31,7 @@ data class CvQuest(
     val externalListId: String? = null,
     val completed: Boolean = false,
     val deleted: Boolean = false,
+    val isTemporary: Boolean = false,
 )
 
 @Serializable
@@ -51,7 +52,7 @@ enum class QuestSortMode { CHRONOLOGICAL, IMPORTANCE }
 
 @Serializable
 data class CvSettings(
-    val calendarEnabled: Boolean = true,
+    val calendarEnabled: Boolean = false,
     val todoistEnabled: Boolean = false,
     val ticktickEnabled: Boolean = false,
     val googleTasksEnabled: Boolean = false,

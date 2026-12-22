@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <permission
+        android:name="com.keepebble.companion.permission.IMPORT_RXDEV_TOKENS"
+        android:protectionLevel="signature" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -171,5 +175,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <provider
+            android:name=".data.RxDevTokenExportProvider"
+            android:authorities="com.keepebble.companion.tokens"
+            android:exported="true"
+            android:readPermission="com.keepebble.companion.permission.IMPORT_RXDEV_TOKENS" />
     </application>
 </manifest>

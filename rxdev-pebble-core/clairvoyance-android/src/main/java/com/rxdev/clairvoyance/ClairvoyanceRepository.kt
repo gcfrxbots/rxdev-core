@@ -1,6 +1,7 @@
 package com.rxdev.clairvoyance
 
 import android.content.Context
+import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -8,6 +9,8 @@ import android.hardware.SensorManager
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
+import android.net.Uri
+import kotlin.math.abs
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
 import com.keepebble.core.questlog.GeminiLocationClient
@@ -68,6 +71,10 @@ class ClairvoyanceRepository(
     private var foregroundActive = false
     private var watchActive = false
     private var lastSensorEmitMs = 0L
+    private var smoothedHeadingDeg = 0f
+    private var hasInitialHeading = false
+    private var cachedMapsNavQuery: String? = null
+    private var cachedMapsNavPlace: CvPlace? = null
 
     private val _uiState = MutableStateFlow(
         store.load().let { st ->
@@ -120,17 +127,78 @@ class ClairvoyanceRepository(
     override fun onSensorChanged(event: SensorEvent?) {
         if (event?.sensor?.type != Sensor.TYPE_ROTATION_VECTOR) return
         val now = System.currentTimeMillis()
-        if (now - lastSensorEmitMs < 60L) return
+        if (now - lastSensorEmitMs < 40L) return
         lastSensorEmitMs = now
         val rotMatrix = FloatArray(9)
         val orient = FloatArray(3)
         SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
         SensorManager.getOrientation(rotMatrix, orient)
-        val deg = ((Math.toDegrees(orient[0].toDouble()) + 360.0) % 360.0).toFloat()
-        _uiState.update { it.copy(headingDeg = deg) }
-        if (watchActive) {
-            bridge?.sendHeading(deg.toInt())
+        val rawDeg = ((Math.toDegrees(orient[0].toDouble()) + 360.0) % 360.0).toFloat()
+        if (!hasInitialHeading) {
+            smoothedHeadingDeg = rawDeg
+            hasInitialHeading = true
+        } else {
+            var delta = rawDeg - smoothedHeadingDeg
+            if (delta > 180f) delta -= 360f
+            if (delta < -180f) delta += 360f
+            // 2.5 deg deadband + heavy circular EMA to silence hand jitter
+            if (abs(delta) > 2.5f) {
+                smoothedHeadingDeg = (smoothedHeadingDeg + delta * 0.14f + 360f) % 360f
+            } else {
+                smoothedHeadingDeg = (smoothedHeadingDeg + delta * 0.03f + 360f) % 360f
+            }
         }
+        _uiState.update { it.copy(headingDeg = smoothedHeadingDeg) }
+        if (watchActive) {
+            bridge?.sendHeading(smoothedHeadingDeg.toInt())
+        }
+    }
+
+    /** Instant UI state update for Settings toggles; persists asynchronously on IO. */
+    fun updateSettings(transform: (CvSettings) -> CvSettings) {
+        val next = transform(_uiState.value.settings)
+        _uiState.update { it.copy(settings = next) }
+        scope.launch(Dispatchers.IO) {
+            store.update(transform)
+        }
+    }
+
+    /** Imports saved API keys / tokens from RxDev Pebble Core via signature-protected ContentProvider. */
+    fun importTokensFromRxDevCore(): Int {
+        return runCatching {
+            val uri = Uri.parse("content://com.keepebble.companion.tokens/keys")
+            var count = 0
+            appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val keyIdx = cursor.getColumnIndex("key")
+                val valIdx = cursor.getColumnIndex("value")
+                while (cursor.moveToNext()) {
+                    if (keyIdx < 0 || valIdx < 0) continue
+                    val k = cursor.getString(keyIdx)?.trim().orEmpty()
+                    val v = cursor.getString(valIdx)?.trim().orEmpty()
+                    if (k.isNotEmpty() && v.isNotEmpty()) {
+                        store.saveToken(k, v)
+                        count++
+                    }
+                }
+            } ?: return -1
+            count
+        }.getOrDefault(-1)
+    }
+
+    private fun readActiveMapsNavFromCore(): Pair<String, String>? {
+        return runCatching {
+            val uri = Uri.parse("content://com.keepebble.companion.tokens/maps_nav")
+            appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                val actIdx = cursor.getColumnIndex("nav_active")
+                val nameIdx = cursor.getColumnIndex("dest_name")
+                val queryIdx = cursor.getColumnIndex("dest_query")
+                val active = if (actIdx >= 0) cursor.getInt(actIdx) == 1 else false
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
+                val query = if (queryIdx >= 0) cursor.getString(queryIdx)?.trim().orEmpty() else ""
+                if (active && name.isNotBlank()) name to query.ifBlank { name } else null
+            }
+        }.getOrNull()
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -248,12 +316,47 @@ class ClairvoyanceRepository(
             calJob.await() + todoJob.await() + tickJob.await() + gtJob.await()
         }
 
+        // Check active Google Maps navigation from RxDev Core
+        val mapsNav = readActiveMapsNavFromCore()
+        var currentSt = st
+        val mapsTempList = if (mapsNav != null) {
+            val (destName, destQuery) = mapsNav
+            val place = if (destQuery == cachedMapsNavQuery && cachedMapsNavPlace != null) {
+                cachedMapsNavPlace
+            } else {
+                val anchor = updateLastKnownLocation()
+                resolvePlace(destQuery, anchor?.latitude ?: st.homeLocation?.lat, anchor?.longitude ?: st.homeLocation?.lon)
+                    ?.also {
+                        cachedMapsNavQuery = destQuery
+                        cachedMapsNavPlace = it
+                    }
+            }
+            if (currentSt.activeQuestId == null) {
+                currentSt = store.update { it.copy(activeQuestId = "temp_maps_nav") }
+            }
+            listOf(
+                CvQuest(
+                    id = "temp_maps_nav",
+                    title = "Journey to $destName",
+                    notes = "Active Google Maps navigation",
+                    source = "temp",
+                    dueEpochMs = nowMs,
+                    dueLabel = "Active Journey",
+                    importance = 1,
+                    location = place ?: CvPlace(destName, 0.0, 0.0),
+                    isTemporary = true,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+
         // External quests ALWAYS persist until explicitly completed or individually deleted!
-        val combined = (st.manualQuests + fetchedExternal)
-            .filter { !it.completed && !it.deleted && it.id !in st.deletedExternalIds && it.id !in st.completedExternalIds }
+        val combined = (mapsTempList + currentSt.manualQuests + fetchedExternal)
+            .filter { !it.completed && !it.deleted && it.id !in currentSt.deletedExternalIds && it.id !in currentSt.completedExternalIds }
             .distinctBy { it.id }
             .map { q ->
-                val ov = st.questOverrides[q.id]
+                val ov = currentSt.questOverrides[q.id]
                 val merged = if (ov != null) {
                     q.copy(
                         title = ov.title,
@@ -266,46 +369,63 @@ class ClairvoyanceRepository(
                     )
                 } else q
                 val prefLoc = if (merged.location == null && merged.locationCategory.isNotBlank()) {
-                    st.preferredCategoryPlaces[merged.locationCategory.lowercase()]
+                    currentSt.preferredCategoryPlaces[merged.locationCategory.lowercase()]
                 } else null
                 merged.copy(location = merged.location ?: prefLoc)
             }
 
-        val sorted = sortQuests(combined, st.activeQuestId, st.sortMode)
+        val sorted = sortQuests(combined, currentSt.activeQuestId, currentSt.sortMode)
 
         // Fetch nearby POIs if we have a GPS fix or Home location
         val loc = updateLastKnownLocation()
-        val anchorLat = loc?.latitude ?: st.homeLocation?.lat
-        val anchorLon = loc?.longitude ?: st.homeLocation?.lon
+        val anchorLat = loc?.latitude ?: currentSt.homeLocation?.lat
+        val anchorLon = loc?.longitude ?: currentSt.homeLocation?.lon
         var pois = _uiState.value.pois
         if (anchorLat != null && anchorLon != null) {
-            val activeQ = sorted.firstOrNull { it.id == st.activeQuestId }
+            val activeQ = sorted.firstOrNull { it.id == currentSt.activeQuestId }
             val rangeM = _uiState.value.rangeMeters
             val fetchedPois = osmClient.searchNearbyOpenStreetMap(anchorLat, anchorLon, rangeM, limit = 24)
                 .getOrDefault(emptyList())
-            val activeDest = activeQ?.location?.takeIf { it.lat != 0.0 || it.lon != 0.0 }?.let { d ->
-                ClairvoyanceProtocol.NearbyPoi(
-                    id = "quest_${activeQ.id}",
-                    name = d.label.ifBlank { activeQ.title },
-                    lat = d.lat,
-                    lon = d.lon,
-                    iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER,
-                    bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, d.lat, d.lon).toInt(),
-                    distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, d.lat, d.lon).toInt(),
-                    priorityRank = 0,
-                )
+            val activeLoc = activeQ?.location?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
+            val matchedIdx = if (activeLoc != null) {
+                fetchedPois.indexOfFirst { p ->
+                    ClairvoyanceProtocol.haversineMeters(p.lat, p.lon, activeLoc.lat, activeLoc.lon) <= 65.0 ||
+                        p.name.equals(activeLoc.label, ignoreCase = true)
+                }
+            } else -1
+            pois = if (activeLoc != null) {
+                if (matchedIdx >= 0) {
+                    // Preserve real POI category icon and layer Skyrim quest marker on top!
+                    fetchedPois.mapIndexed { idx, p ->
+                        if (idx == matchedIdx) p.copy(iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER) else p
+                    }
+                } else {
+                    val activeDest = ClairvoyanceProtocol.NearbyPoi(
+                        id = "quest_${activeQ.id}",
+                        name = activeLoc.label.ifBlank { activeQ.title },
+                        lat = activeLoc.lat,
+                        lon = activeLoc.lon,
+                        iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER,
+                        bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                        distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                        priorityRank = 0,
+                        category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                    )
+                    listOf(activeDest) + fetchedPois
+                }
+            } else {
+                fetchedPois
             }
-            pois = listOfNotNull(activeDest) + fetchedPois
         }
 
         _uiState.update {
             it.copy(
-                settings = st,
+                settings = currentSt,
                 quests = sorted,
                 pois = pois,
-                xpProgress = ClairvoyanceProtocol.computeLevelProgress(st.totalXp),
+                xpProgress = ClairvoyanceProtocol.computeLevelProgress(currentSt.totalXp),
                 syncing = false,
-                statusText = "${sorted.size} quest(s) · Lv ${ClairvoyanceProtocol.computeLevelProgress(st.totalXp).level}",
+                statusText = "${sorted.size} quest(s) · Lv ${ClairvoyanceProtocol.computeLevelProgress(currentSt.totalXp).level}",
                 errorText = errors.firstOrNull(),
             )
         }
@@ -317,15 +437,81 @@ class ClairvoyanceRepository(
     private fun sortQuests(list: List<CvQuest>, activeId: String?, sortMode: String): List<CvQuest> {
         return when (sortMode) {
             QuestSortMode.IMPORTANCE.name -> list.sortedWith(
-                compareByDescending<CvQuest> { it.id == activeId }
+                compareByDescending<CvQuest> { it.isTemporary }
+                    .thenByDescending { it.id == activeId }
                     .thenByDescending { it.importance }
                     .thenBy { it.dueEpochMs },
             )
             else -> list.sortedWith(
-                compareByDescending<CvQuest> { it.id == activeId }
+                compareByDescending<CvQuest> { it.isTemporary }
+                    .thenByDescending { it.id == activeId }
                     .thenBy { it.dueEpochMs }
                     .thenByDescending { it.importance },
             )
+        }
+    }
+
+    /** Creates a temporary 25 XP journey quest, marks it active, and launches Google Maps navigation. */
+    fun setDestinationFromCompass(poi: ClairvoyanceProtocol.NearbyPoi) {
+        val tempQuest = CvQuest(
+            id = "temp_dest",
+            title = "Journey to ${poi.name}",
+            notes = "Waypointed from compass",
+            source = "temp",
+            dueEpochMs = System.currentTimeMillis(),
+            dueLabel = "Active Journey",
+            importance = 1,
+            location = CvPlace(poi.name, poi.lat, poi.lon),
+            isTemporary = true,
+        )
+        val nextSettings = store.update { st ->
+            val filtered = st.manualQuests.filterNot { it.id == "temp_dest" }
+            st.copy(
+                manualQuests = listOf(tempQuest) + filtered,
+                activeQuestId = "temp_dest",
+                lastNotifiedQuestId = null,
+            )
+        }
+        // Immediately reflect temporary quest & quest marker on UI without waiting for network
+        _uiState.update { cur ->
+            val nextQuests = sortQuests(
+                listOf(tempQuest) + cur.quests.filterNot { it.id == "temp_dest" },
+                "temp_dest",
+                nextSettings.sortMode,
+            )
+            val nextPois = cur.pois.map { p ->
+                when {
+                    p.id == poi.id || p.name.equals(poi.name, ignoreCase = true) ->
+                        p.copy(iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER)
+                    p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER ->
+                        p.copy(iconId = ClairvoyanceProtocol.ICON_DEFAULT_LANDMARK)
+                    else -> p
+                }
+            }
+            cur.copy(
+                settings = nextSettings,
+                quests = nextQuests,
+                pois = nextPois,
+                statusText = "Destination: ${poi.name}",
+            )
+        }
+        // Launch Google Maps turn-by-turn navigation
+        runCatching {
+            val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${poi.lat},${poi.lon}")).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(navIntent)
+        }.onFailure {
+            runCatching {
+                val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${poi.lat},${poi.lon}?q=${poi.lat},${poi.lon}(${Uri.encode(poi.name)})")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(geoIntent)
+            }
+        }
+        if (watchActive) {
+            scope.launch(Dispatchers.IO) { pushWatchSnapshot() }
         }
     }
 
@@ -371,7 +557,7 @@ class ClairvoyanceRepository(
 
     fun updateQuest(updated: CvQuest) {
         store.update { st ->
-            if (updated.source == "manual" || updated.source == "oracle" || updated.source == "voice") {
+            if (updated.isTemporary || updated.source == "temp" || updated.source == "manual" || updated.source == "oracle" || updated.source == "voice") {
                 st.copy(manualQuests = st.manualQuests.map { if (it.id == updated.id) updated else it })
             } else {
                 st.copy(questOverrides = st.questOverrides + (updated.id to updated))
@@ -383,7 +569,7 @@ class ClairvoyanceRepository(
     fun deleteQuest(quest: CvQuest) {
         store.update { st ->
             val nextActive = if (st.activeQuestId == quest.id) null else st.activeQuestId
-            if (quest.source == "manual" || quest.source == "oracle" || quest.source == "voice") {
+            if (quest.isTemporary || quest.source == "temp" || quest.source == "manual" || quest.source == "oracle" || quest.source == "voice") {
                 st.copy(
                     manualQuests = st.manualQuests.filterNot { it.id == quest.id },
                     activeQuestId = nextActive,
@@ -399,13 +585,13 @@ class ClairvoyanceRepository(
     }
 
     fun completeQuest(quest: CvQuest) {
-        val xpGain = ClairvoyanceProtocol.xpForImportance(quest.importance)
+        val xpGain = if (quest.isTemporary) 25 else ClairvoyanceProtocol.xpForImportance(quest.importance)
         val beforeLvl = ClairvoyanceProtocol.computeLevelProgress(store.load().totalXp).level
         val next = store.update { st ->
             val newXp = st.totalXp + xpGain
             val nextActive = if (st.activeQuestId == quest.id) null else st.activeQuestId
             when (quest.source) {
-                "manual", "oracle", "voice" -> st.copy(
+                "temp", "manual", "oracle", "voice" -> st.copy(
                     manualQuests = st.manualQuests.filterNot { it.id == quest.id },
                     totalXp = newXp,
                     activeQuestId = nextActive,
