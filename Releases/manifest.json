@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T20:59:26Z",
+    "updatedAtUtc":  "2026-12-22T21:05:58Z",
     "core":  {
                  "versionCode":  39,
                  "versionName":  "2.0.0-dev",
@@ -10,7 +10,7 @@
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
                  "sha256":  "8787826efb80ab5c444f75b306aad2763165d6d5e21667ac63107aa3327cbcd8",
                  "sizeBytes":  13692650,
-                 "notes":  "v2.0.0-dev: Renamed to RxDev Core (Android \u0026 Pebble control center) with push-sync to standalone Clairvoyance and legacy repo auto-update fallback"
+                 "notes":  "RxDev Core release"
              },
     "companionApps":  [
                           {
@@ -23,7 +23,7 @@
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
                               "sha256":  "a8397764592b3cd5da506dba8f39e0f084db08ca5342370da4f8a35891ff0c8e",
                               "sizeBytes":  13170834,
-                              "notes":  "v2.1.1: Standalone build with zero RxDev Core references; accepts signature-protected pushed settings"
+                              "notes":  "Clairvoyance Android release"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.4.0",
+                          "version":  "2.5.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "7c25ed880fe8a1f3d11c614dfe934dd06e8bc919163c2183d9fc0d9da68c604e",
-                          "sizeBytes":  45699,
-                          "notes":  "v2.4.0: Slimmer right-rail lumps, single-play inline day-divider trigger, and fly-in-from-right unfurling parchment scroll Quest Detail animation"
+                          "sha256":  "fa1a13594917899e3208b039c2c3df11617fea005a7bdc6d64e6d31c8de13112",
+                          "sizeBytes":  46269,
+                          "notes":  "v2.5.0: Top-to-bottom scroll startup animation, two-step UP/touch New Quest shutter with touch-to-close, rounder right-rail bumps, and 15% slower detail scroll unfurl"
                       }
                   ]
 }

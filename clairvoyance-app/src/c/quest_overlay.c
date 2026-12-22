@@ -45,6 +45,9 @@ static int16_t s_shutter_y = 0;
 static int16_t s_scroll_y = 0;
 static int16_t s_target_scroll_y = 0;
 
+// Startup top-to-bottom scroll unroll animation (0..100)
+static int16_t s_startup_t = 0;
+
 // Persistent Accent Anchor morph (0 = borderless side rail, 100 = detail top header band)
 static int16_t s_morph_t = 0;
 static int16_t s_hero_tick = 0;
@@ -75,6 +78,8 @@ static uint8_t s_chest_tick = 0;
 static bool s_touch_active = false;
 static bool s_touch_in_compass = false;
 static bool s_touch_dragging = false;
+static bool s_touch_started_at_home = false;
+static bool s_touch_started_shutter_open = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
 static int16_t s_touch_start_scroll = 0;
@@ -310,20 +315,20 @@ static void draw_importance_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t 
   }
 }
 
-// Raised-cosine bell-curve wave lump seamlessly fused into the slim crimson right rail
+// Rounded dome wave lump seamlessly fused into the slim crimson right rail
 static void draw_smooth_rail_lump(GContext *ctx, int16_t cy, int16_t extra_pop) {
-  static const int8_t k_curve[19] = {
-    10, 10, 10, 9, 9, 8, 7, 6, 5, 4, 3, 2, 1, 1, 0, 0, 0, 0, 0
+  static const int8_t k_curve[17] = {
+    10, 10, 10, 10, 10, 9, 9, 8, 8, 7, 6, 4, 3, 2, 1, 1, 0
   };
   graphics_context_set_stroke_color(ctx, COL_CRIMSON);
   graphics_context_set_stroke_width(ctx, 1);
-  for (int16_t dy = -18; dy <= 18; dy++) {
+  for (int16_t dy = -16; dy <= 16; dy++) {
     int16_t py = (int16_t)(cy + dy);
     if (py < 0 || py >= EMERY_H) continue;
     int16_t ady = (dy < 0) ? -dy : dy;
     int16_t w = k_curve[ady];
     if (w > 0 && extra_pop > 0) {
-      w = (int16_t)(w + (extra_pop * (18 - ady)) / 18);
+      w = (int16_t)(w + (extra_pop * w + 5) / 10);
     }
     if (w <= 0) continue;
     graphics_draw_line(ctx, GPoint(RAIL_X - w, py), GPoint(EMERY_W - 1, py));
@@ -463,15 +468,22 @@ static void anim_cb(void *ctx) {
     keep = true;
   }
 
+  // Startup top-to-bottom scroll unroll reveal
+  if (s_startup_t < 100) {
+    s_startup_t = (int16_t)(s_startup_t + 6);
+    if (s_startup_t > 100) s_startup_t = 100;
+    keep = true;
+  }
+
   // Persistent Accent Anchor morph (borderless right rail <-> detail top header band)
   bool want_detail = (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) && !s_leaving_detail;
   int16_t morph_target = want_detail ? 100 : 0;
   if (s_morph_t < morph_target) {
-    s_morph_t = (int16_t)(s_morph_t + 10);
+    s_morph_t = (int16_t)(s_morph_t + 9);
     if (s_morph_t > morph_target) s_morph_t = morph_target;
     keep = true;
   } else if (s_morph_t > morph_target) {
-    s_morph_t = (int16_t)(s_morph_t - 12);
+    s_morph_t = (int16_t)(s_morph_t - 10);
     if (s_morph_t <= 0) {
       s_morph_t = 0;
       if (s_leaving_detail) {
@@ -487,7 +499,7 @@ static void anim_cb(void *ctx) {
 
   // 3-beat hero icon animation inside detail header
   if (want_detail && s_morph_t >= 40 && s_hero_tick < 100) {
-    s_hero_tick = (int16_t)(s_hero_tick + 8);
+    s_hero_tick = (int16_t)(s_hero_tick + 7);
     if (s_hero_tick > 100) s_hero_tick = 100;
     keep = true;
   }
@@ -642,7 +654,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                          GRect(CARD_X, ey, CARD_W, 24),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       graphics_context_set_text_color(ctx, COL_SLATE);
-      graphics_draw_text(ctx, "UP: Add quest", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+      graphics_draw_text(ctx, "UP: New Quest", fonts_get_system_font(FONT_KEY_GOTHIC_14),
                          GRect(CARD_X, ey + 26, CARD_W, 18),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     }
@@ -717,14 +729,14 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
     }
   }
 
-  // 6) Vertical pull-down shutter ("Add quest" + thin "Oracle" / "Voice" options)
+  // 6) Vertical pull-down shutter ("New Quest" + thin "Oracle" / "Voice" options)
   if (s_shutter_y > 0) {
     int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(0, sy0, EMERY_W, SHUTTER_H), 0, GCornerNone);
 
     graphics_context_set_text_color(ctx, COL_SLATE_LT);
-    graphics_draw_text(ctx, "Add quest", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+    graphics_draw_text(ctx, "New Quest", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(10, sy0 + 2, EMERY_W - 20, 16),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
@@ -976,6 +988,19 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
   if (s_morph_t < 100) {
     draw_list_view(layer, ctx);
   }
+  if (s_startup_t < 100 && s_mode == ModeList && s_morph_t == 0) {
+    int16_t ue = ease_out_pct(s_startup_t);
+    int16_t reveal_y = lerp16(12, EMERY_H + 10, ue);
+    if (reveal_y < EMERY_H) {
+      graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
+      graphics_fill_rect(ctx, GRect(0, reveal_y, EMERY_W, EMERY_H - reveal_y), 0, GCornerNone);
+    }
+    draw_scroll_roller(ctx, 4, (int16_t)(reveal_y - 4), EMERY_W - 8);
+    int16_t top_ry = (ue <= 75) ? 0 : lerp16(0, -10, (int16_t)(((ue - 75) * 100) / 25));
+    if (top_ry > -8) {
+      draw_scroll_roller(ctx, 4, top_ry, EMERY_W - 8);
+    }
+  }
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc || s_morph_t > 0) {
     draw_detail_view(ctx, st);
   }
@@ -1046,13 +1071,15 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
   if (s_mode != ModeList) return;
   if (s_shutter_open) {
     s_shutter_sel = 0;
-  } else if (s_sel_idx == 0) {
-    s_shutter_open = true;
-    s_shutter_sel = 0;
-  } else {
+  } else if (s_sel_idx > 0) {
     s_sel_idx--;
     s_bounce_step = 5;
     maybe_trigger_inline_divider(s_sel_idx);
+  } else if (s_scroll_y > 2 || s_target_scroll_y > 0) {
+    s_target_scroll_y = 0;
+  } else if (click_number_of_clicks_counted(r) <= 1) {
+    s_shutter_open = true;
+    s_shutter_sel = 0;
   }
   update_scroll_target();
   kick_anim();
@@ -1181,11 +1208,14 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
   if (ev->type == TouchEvent_Touchdown) {
     s_touch_active = true;
     s_touch_dragging = false;
+    s_touch_started_shutter_open = (s_mode == ModeList && s_shutter_open);
+    s_touch_started_at_home = (s_mode == ModeList && !s_shutter_open && s_scroll_y <= 2 && s_target_scroll_y == 0);
     s_touch_start_x = ev->x;
     s_touch_start_y = ev->y;
     s_touch_prev_x = ev->x;
     s_touch_start_scroll = s_scroll_y;
-    s_touch_in_compass = (s_mode == ModeList && (ev->y + s_scroll_y - s_shutter_y) < COMPASS_H);
+    s_touch_in_compass = (!s_shutter_open && s_mode == ModeList && ev->y >= s_shutter_y &&
+                          (ev->y + s_scroll_y - s_shutter_y) < COMPASS_H);
     if (s_touch_in_compass) {
       compass_ui_touch_pan_begin();
     }
@@ -1198,16 +1228,32 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
       s_touch_dragging = true;
     }
     if (s_touch_dragging && s_mode == ModeList) {
-      if (s_touch_in_compass && adx >= ady) {
+      if (s_touch_started_shutter_open) {
+        if (s_shutter_open) {
+          int16_t sh = (int16_t)(SHUTTER_H + dy);
+          if (sh < 0) sh = 0;
+          if (sh > SHUTTER_H) sh = SHUTTER_H;
+          s_shutter_y = sh;
+          if (dy <= -16) {
+            s_shutter_open = false;
+            kick_anim();
+          }
+        }
+      } else if (s_touch_in_compass && adx >= ady) {
         int16_t step_x = (int16_t)(ev->x - s_touch_prev_x);
         s_touch_prev_x = ev->x;
         compass_ui_touch_pan_by(step_x);
       } else {
         int16_t next = (int16_t)(s_touch_start_scroll - dy);
-        if (next < -12) {
-          s_shutter_open = true;
+        if (next < 0) {
+          if (s_touch_started_at_home && next < -16) {
+            s_shutter_open = true;
+            s_shutter_sel = 0;
+            kick_anim();
+          } else {
+            s_sel_idx = 0;
+          }
           next = 0;
-          kick_anim();
         }
         int16_t ms = max_scroll_px();
         if (next > ms) next = ms;
@@ -1226,13 +1272,24 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
   } else if (ev->type == TouchEvent_Liftoff) {
     bool tap = s_touch_active && !s_touch_dragging;
     bool was_compass = s_touch_in_compass;
+    bool was_shutter_drag = s_touch_started_shutter_open;
     s_touch_active = false;
     s_touch_dragging = false;
     s_touch_in_compass = false;
+    s_touch_started_at_home = false;
+    s_touch_started_shutter_open = false;
     if (was_compass) {
       compass_ui_touch_pan_end();
     }
-    if (!tap) return;
+    if (!tap) {
+      if (was_shutter_drag) {
+        if (s_shutter_y < SHUTTER_H - 12) {
+          s_shutter_open = false;
+        }
+        kick_anim();
+      }
+      return;
+    }
 
     if (s_mode == ModeChestAnim) {
       s_mode = ModeList;
@@ -1244,14 +1301,18 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
       } else if (ev->y >= btn_top && ev->x >= EMERY_W / 2) {
         complete_selected_quest(false);
       }
-    } else if (s_mode == ModeList && s_shutter_open && ev->y <= s_shutter_y) {
-      int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
-      s_shutter_open = false;
-      if (ev->y < sy0 + 45) {
-        s_mode = ModeOracle;
-        comm_send_consult_oracle();
+    } else if (s_mode == ModeList && s_shutter_open) {
+      if (ev->y <= s_shutter_y) {
+        int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
+        s_shutter_open = false;
+        if (ev->y < sy0 + 45) {
+          s_mode = ModeOracle;
+          comm_send_consult_oracle();
+        } else {
+          trigger_voice_quest();
+        }
       } else {
-        trigger_voice_quest();
+        s_shutter_open = false;
       }
       kick_anim();
     } else if (s_mode == ModeList && was_compass && compass_ui_has_manual_offset()) {
@@ -1279,6 +1340,8 @@ static void win_load(Window *w) {
   layer_set_update_proc(s_layer, draw_overlay);
   layer_add_child(root, s_layer);
   compass_ui_init(s_layer);
+  s_startup_t = 0;
+  kick_anim();
 #ifdef PBL_PLATFORM_EMERY
   touch_service_subscribe(overlay_touch_handler, NULL);
 #endif
