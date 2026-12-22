@@ -40,8 +40,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,7 +93,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol.PoiCategory
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 // TES Oblivion / Skyrim brass & parchment accents
 private val CvBrass = Color(0xFFC8A054)
@@ -211,14 +212,14 @@ fun ClairvoyanceMainScreen(
                         if (state.syncing) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CvBrass)
                         } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = CvParchment, modifier = Modifier.size(20.dp))
+                            RpgRefreshIcon(size = 22.dp, color = CvParchment, accent = CvBrass)
                         }
                     }
                     IconButton(
                         onClick = { showSettingsDialog = true },
                         modifier = Modifier.size(36.dp),
                     ) {
-                        Icon(Icons.Default.Settings, contentDescription = "Privacy & Integrations", tint = CvParchment, modifier = Modifier.size(20.dp))
+                        RpgSettingsIcon(size = 22.dp, color = CvParchment, accent = CvBrass)
                     }
                 }
             }
@@ -1018,6 +1019,7 @@ private fun OblivionCard(
     containerColor: Color,
     modifier: Modifier = Modifier,
     borderColor: Color = CvObsidian.copy(alpha = 0.35f),
+    innerBorderColor: Color = CvBrassDark.copy(alpha = 0.45f),
     borderWidth: Dp = 1.5.dp,
     bevelDp: Float = 7f,
     onClick: (() -> Unit)? = null,
@@ -1032,7 +1034,7 @@ private fun OblivionCard(
             .border(borderWidth, borderColor, shape)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
             .padding(3.dp)
-            .border(0.8.dp, CvBrassDark.copy(alpha = 0.45f), innerShape),
+            .border(0.8.dp, innerBorderColor, innerShape),
     ) {
         Column(content = content)
     }
@@ -1080,7 +1082,7 @@ private fun ClairvoyanceCompassHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CvScrollEdge)
+            .background(CvParchment)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures { _, dragAmount -> onPanBy(dragAmount) }
             }
@@ -1109,9 +1111,9 @@ private fun ClairvoyanceCompassHeader(
                 val cy = size.height / 2f + 2f * u
 
                 // Outer brass & obsidian compass rule
-                drawLine(CvObsidian.copy(alpha = 0.22f), Offset(0f, cy - 16f * u), Offset(w, cy - 16f * u), strokeWidth = 1f * u)
-                drawLine(CvObsidian.copy(alpha = 0.6f), Offset(0f, cy), Offset(w, cy), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
-                drawLine(CvObsidian.copy(alpha = 0.22f), Offset(0f, cy + 16f * u), Offset(w, cy + 16f * u), strokeWidth = 1f * u)
+                drawLine(CvBrassDark.copy(alpha = 0.35f), Offset(0f, cy - 16f * u), Offset(w, cy - 16f * u), strokeWidth = 1f * u)
+                drawLine(CvObsidian.copy(alpha = 0.65f), Offset(0f, cy), Offset(w, cy), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+                drawLine(CvBrassDark.copy(alpha = 0.35f), Offset(0f, cy + 16f * u), Offset(w, cy + 16f * u), strokeWidth = 1f * u)
 
                 // Center sighting diamond reticle
                 drawLine(CvCrimson, Offset(w / 2f, 2f * u), Offset(w / 2f, size.height - 2f * u), strokeWidth = 1.2f * u)
@@ -1326,49 +1328,84 @@ private fun XpBarDivider(
     onDismissBanner: () -> Unit,
 ) {
     val frac = (progress.xpInLevel.toFloat() / progress.xpForNextLevel.coerceAtLeast(1)).coerceIn(0f, 1f)
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val trackShape = remember { OblivionShape(3f) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CvParchment),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp)
-                .background(CvObsidian),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(frac)
-                    .height(8.dp)
-                    .background(CvSage),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(CvBrassDark),
-            )
-        }
+                .height(1.dp)
+                .background(CvBrassDark.copy(alpha = 0.35f)),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CvObsidian)
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = "LVL ${progress.level}",
                 fontFamily = FontFamily.Serif,
-                color = CvBrass,
-                style = MaterialTheme.typography.labelSmall,
+                color = CvCrimson,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
+                letterSpacing = 0.8.sp,
             )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(10.dp)
+                    .clip(trackShape)
+                    .background(Color(0xFFEDE1CC))
+                    .border(1.dp, CvBrassDark, trackShape),
+            ) {
+                if (frac > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(frac)
+                            .height(10.dp)
+                            .background(CvSage),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .align(Alignment.TopCenter)
+                                .background(CvBrass.copy(alpha = 0.4f)),
+                        )
+                    }
+                }
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 0.9.dp.toPx()
+                    for (t in listOf(0.25f, 0.5f, 0.75f)) {
+                        val x = size.width * t
+                        drawLine(
+                            color = CvBrassDark.copy(alpha = 0.55f),
+                            start = Offset(x, 0f),
+                            end = Offset(x, size.height),
+                            strokeWidth = stroke,
+                        )
+                    }
+                }
+            }
             Text(
                 text = "${progress.xpInLevel} / ${progress.xpForNextLevel} XP",
-                color = CvParchment.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Serif,
+                color = CvMutedInk,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(CvBrassDark.copy(alpha = 0.35f)),
+        )
         AnimatedVisibility(visible = lastXpGain > 0) {
             Surface(
                 color = CvCrimson,
@@ -1389,6 +1426,125 @@ private fun XpBarDivider(
 }
 
 @Composable
+private fun RpgRefreshIcon(size: Dp, color: Color, accent: Color) {
+    Canvas(modifier = Modifier.size(size)) {
+        val u = 1.dp.toPx()
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val r = 6.8f * u
+        val arcRect = Size(r * 2f, r * 2f)
+        val topLeft = Offset(cx - r, cy - r)
+        val strokeW = 1.6f * u
+
+        // Upper-right ornate arc sweeping clockwise
+        drawArc(
+            color = color,
+            startAngle = -140f,
+            sweepAngle = 128f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcRect,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+        )
+        // Lower-left ornate arc sweeping clockwise
+        drawArc(
+            color = color,
+            startAngle = 40f,
+            sweepAngle = 128f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcRect,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+        )
+
+        // Sharp arrowhead at end of top arc (~ -12 deg)
+        val a1 = (-12.0 * PI / 180.0)
+        val ax1 = cx + (r * cos(a1)).toFloat()
+        val ay1 = cy + (r * sin(a1)).toFloat()
+        val tip1 = Path().apply {
+            moveTo(ax1 + 0.6f * u, ay1 + 2.4f * u)
+            lineTo(ax1 - 3.2f * u, ay1 - 1.6f * u)
+            lineTo(ax1 + 2.8f * u, ay1 - 2.2f * u)
+            close()
+        }
+        drawPath(tip1, color)
+
+        // Sharp arrowhead at end of bottom arc (~ 168 deg)
+        val a2 = (168.0 * PI / 180.0)
+        val ax2 = cx + (r * cos(a2)).toFloat()
+        val ay2 = cy + (r * sin(a2)).toFloat()
+        val tip2 = Path().apply {
+            moveTo(ax2 - 0.6f * u, ay2 - 2.4f * u)
+            lineTo(ax2 + 3.2f * u, ay2 + 1.6f * u)
+            lineTo(ax2 - 2.8f * u, ay2 + 2.2f * u)
+            close()
+        }
+        drawPath(tip2, color)
+
+        // Tiny center brass diamond pip
+        val d = 2.0f * u
+        val pip = Path().apply {
+            moveTo(cx, cy - d)
+            lineTo(cx + d, cy)
+            lineTo(cx, cy + d)
+            lineTo(cx - d, cy)
+            close()
+        }
+        drawPath(pip, accent)
+    }
+}
+
+@Composable
+private fun RpgSettingsIcon(size: Dp, color: Color, accent: Color) {
+    Canvas(modifier = Modifier.size(size)) {
+        val u = 1.dp.toPx()
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val rOuter = 8.4f * u
+        val rInner = 6.0f * u
+        val teeth = 8
+        val step = (2.0 * PI) / teeth
+
+        // Dwemer/Oblivion octagonal notched cogwheel
+        val gear = Path()
+        for (i in 0 until teeth) {
+            val base = i * step
+            val a0 = base - step * 0.24
+            val a1 = base - step * 0.14
+            val a2 = base + step * 0.14
+            val a3 = base + step * 0.24
+            val p0x = cx + (rInner * cos(a0)).toFloat()
+            val p0y = cy + (rInner * sin(a0)).toFloat()
+            if (i == 0) gear.moveTo(p0x, p0y) else gear.lineTo(p0x, p0y)
+            gear.lineTo(cx + (rOuter * cos(a1)).toFloat(), cy + (rOuter * sin(a1)).toFloat())
+            gear.lineTo(cx + (rOuter * cos(a2)).toFloat(), cy + (rOuter * sin(a2)).toFloat())
+            gear.lineTo(cx + (rInner * cos(a3)).toFloat(), cy + (rInner * sin(a3)).toFloat())
+        }
+        gear.close()
+        drawPath(gear, color, style = Stroke(width = 1.45f * u, join = StrokeJoin.Miter))
+
+        // Inner antique brass ring
+        drawCircle(
+            color = accent,
+            radius = 3.8f * u,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.25f * u),
+        )
+
+        // Center diamond eyelet
+        val d = 1.8f * u
+        val eyelet = Path().apply {
+            moveTo(cx, cy - d)
+            lineTo(cx + d, cy)
+            lineTo(cx, cy + d)
+            lineTo(cx - d, cy)
+            close()
+        }
+        drawPath(eyelet, color)
+    }
+}
+
+@Composable
 private fun QuestRowCard(
     quest: CvQuest,
     isActive: Boolean,
@@ -1396,10 +1552,37 @@ private fun QuestRowCard(
     onSetActive: () -> Unit,
     onComplete: () -> Unit,
 ) {
+    val isSynced = quest.source in setOf("calendar", "todoist", "ticktick", "gtasks")
+    val sourceLabel = when (quest.source) {
+        "calendar" -> "Calendar"
+        "todoist" -> "Todoist"
+        "ticktick" -> "TickTick"
+        "gtasks" -> "Google Tasks"
+        "oracle" -> "Oracle"
+        "voice" -> "Voice"
+        else -> null
+    }
     OblivionCard(
-        containerColor = if (isActive) Color(0xFFF3DDD4) else CvParchmentLight,
-        borderColor = if (isActive) CvCrimson else CvObsidian.copy(alpha = 0.35f),
-        borderWidth = if (isActive) 2.dp else 1.5.dp,
+        containerColor = when {
+            isActive -> Color(0xFFF3DDD4)
+            isSynced -> Color(0xFFF7FAF7)
+            else -> CvParchmentLight
+        },
+        borderColor = when {
+            isActive -> CvCrimson
+            isSynced -> CvSage
+            else -> CvBrassDark.copy(alpha = 0.7f)
+        },
+        innerBorderColor = when {
+            isActive -> CvBrassDark.copy(alpha = 0.45f)
+            isSynced -> CvSage.copy(alpha = 0.45f)
+            else -> CvBrassDark.copy(alpha = 0.45f)
+        },
+        borderWidth = when {
+            isActive -> 2.dp
+            isSynced -> 1.8.dp
+            else -> 1.5.dp
+        },
         bevelDp = 7f,
         onClick = onSelect,
         modifier = Modifier.fillMaxWidth(),
@@ -1436,12 +1619,23 @@ private fun QuestRowCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = "+${ClairvoyanceProtocol.xpForImportance(quest.importance)} XP · Priority ${quest.importance}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CvSage,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "+${ClairvoyanceProtocol.xpForImportance(quest.importance)} XP · Priority ${quest.importance}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CvSage,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (sourceLabel != null) {
+                        Text(
+                            text = " · $sourceLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Serif,
+                            color = if (isSynced) CvSage else CvCrimson,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
             Spacer(Modifier.width(8.dp))
             OblivionButton(
