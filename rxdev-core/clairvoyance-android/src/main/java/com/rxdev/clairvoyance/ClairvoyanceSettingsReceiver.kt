@@ -84,6 +84,7 @@ class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
         }
 
         if (app != null) {
+            app.repository.onExternalSettingsApplied()
             app.scope.launch(Dispatchers.IO) {
                 app.repository.refreshAll(pushToWatch = app.repository.uiState.value.watchActive)
             }

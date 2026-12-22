@@ -12,6 +12,7 @@
     <permission
         android:name="com.rxdev.clairvoyance.permission.SYNC_SETTINGS"
         android:protectionLevel="signature" />
+    <uses-permission android:name="com.rxdev.clairvoyance.permission.SYNC_SETTINGS" />
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -65,5 +66,15 @@
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

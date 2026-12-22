@@ -28,9 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +42,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,6 +102,13 @@ internal fun ClairvoyanceSettingsScreen(
     var ticktickInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()) }
     var gtasksInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()) }
     var keysSavedNote by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.storedTokenKeys) {
+        geminiInput = repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
+        todoistInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()
+        ticktickInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()
+        gtasksInput = repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()
+    }
 
     val geminiGuide = remember {
         TokenGuide(
@@ -344,6 +354,101 @@ internal fun ClairvoyanceSettingsScreen(
                                 valueRange = 6f..64f,
                                 colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
                             )
+                        }
+                    }
+
+                    // Watchapp Updater (Main / Dev channel with disclaimer)
+                    val channel = state.settings.updateChannel
+                    val isDev = channel == "dev"
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = if (isDev) CvCrimson else CvBrassDark.copy(alpha = 0.6f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Clairvoyance Watchapp", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OblivionButton(
+                                    onClick = { repo.setUpdateChannel("main") },
+                                    containerColor = if (!isDev) CvCrimson else CvParchment,
+                                    contentColor = if (!isDev) CvParchmentLight else CvObsidian,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Main (Stable)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                                }
+                                OblivionButton(
+                                    onClick = { repo.setUpdateChannel("dev") },
+                                    containerColor = if (isDev) CvCrimson else CvParchment,
+                                    contentColor = if (isDev) CvParchmentLight else CvObsidian,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Dev", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                                }
+                            }
+                            if (isDev) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(CvCrimson.copy(alpha = 0.12f), OblivionShape(5f))
+                                        .border(1.dp, CvCrimson, OblivionShape(5f))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = CvCrimson, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Only use this if you know what you're doing",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = CvCrimson,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            val verLine = buildString {
+                                append("Installed: ")
+                                append(state.settings.installedWatchVersion.ifBlank { "Unknown" }.let { if (it.startsWith("v") || it == "Unknown") it else "v$it" })
+                                state.latestWatchVersion?.let { append(" · Latest ($channel): v$it") }
+                            }
+                            Text(verLine, style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.SemiBold)
+                            state.latestWatchNotes?.takeIf { it.isNotBlank() }?.let { notes ->
+                                Text(notes, style = MaterialTheme.typography.bodySmall, color = CvMutedInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            state.watchUpdateStatus?.let { status ->
+                                Text(status, style = MaterialTheme.typography.bodySmall, color = if (state.watchUpdateAvailable) CvCrimson else CvSage, fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OblivionButton(
+                                    onClick = { scope.launch { repo.checkForWatchappUpdate(silent = false) } },
+                                    containerColor = CvParchment,
+                                    contentColor = CvObsidian,
+                                    enabled = !state.watchUpdateChecking && !state.watchUpdateInstalling,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(if (state.watchUpdateChecking) "Checking..." else "Check Update", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                }
+                                OblivionButton(
+                                    onClick = { repo.installLatestWatchapp(context) },
+                                    containerColor = CvCrimson,
+                                    contentColor = CvParchmentLight,
+                                    enabled = !state.watchUpdateInstalling,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Row(modifier = Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(if (state.watchUpdateInstalling) "Downloading..." else "Install on Pebble", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -632,9 +737,17 @@ internal fun ClairvoyanceSettingsScreen(
                             Text("API Keys & Tokens", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
                             Text("Tap ⓘ next to any field for step-by-step instructions.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
 
+                            KeyStatusHeader("Gemini API Key", ClairvoyanceStore.TOKEN_GEMINI in state.storedTokenKeys)
                             TokenFieldWithInfo("Gemini API Key", geminiInput, { geminiInput = it }, { onShowTokenGuide(geminiGuide) })
+
+                            KeyStatusHeader("Todoist Token", ClairvoyanceStore.TOKEN_TODOIST in state.storedTokenKeys)
                             TokenFieldWithInfo("Todoist Token", todoistInput, { todoistInput = it }, { onShowTokenGuide(todoistGuide) })
+
+                            KeyStatusHeader("TickTick Token", ClairvoyanceStore.TOKEN_TICKTICK in state.storedTokenKeys)
                             TokenFieldWithInfo("TickTick Token", ticktickInput, { ticktickInput = it }, { onShowTokenGuide(ticktickGuide) })
+
+                            val hasGoogleTok = ClairvoyanceStore.TOKEN_GTASKS in state.storedTokenKeys || ClairvoyanceStore.TOKEN_GMAIL in state.storedTokenKeys
+                            KeyStatusHeader("Google Tasks / Gmail Token", hasGoogleTok)
                             TokenFieldWithInfo("Google Tasks / Gmail Token", gtasksInput, { gtasksInput = it }, { onShowTokenGuide(gtasksGuide) })
 
                             Spacer(Modifier.height(2.dp))
@@ -644,6 +757,7 @@ internal fun ClairvoyanceSettingsScreen(
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TICKTICK, ticktickInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, gtasksInput)
+                                    repo.refreshStoredTokenKeys()
                                     keysSavedNote = "Keys saved & syncing..."
                                     scope.launch {
                                         repo.refreshAll(pushToWatch = state.watchActive)
@@ -664,5 +778,32 @@ internal fun ClairvoyanceSettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun KeyStatusHeader(label: String, isStored: Boolean) {
+    val badgeShape = remember { OblivionShape(4f) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = CvObsidian,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = if (isStored) "Stored ✓" else "Not set",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isStored) Color.White else CvMutedInk,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .background(if (isStored) CvSage else CvParchment, badgeShape)
+                .border(0.8.dp, if (isStored) CvSage else CvBrassDark.copy(alpha = 0.4f), badgeShape)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }

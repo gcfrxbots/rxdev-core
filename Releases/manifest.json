@@ -2,28 +2,28 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T21:29:00Z",
+    "updatedAtUtc":  "2026-12-22T21:59:10Z",
     "core":  {
-                 "versionCode":  40,
-                 "versionName":  "2.0.1-dev",
+                 "versionCode":  41,
+                 "versionName":  "2.0.2-dev",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "1c78c5303577bf86296f74b4dd91f86b25921c855f64fca103f6bd56874a8497",
+                 "sha256":  "a7890f825a86e364eb781c884687303da980917774fba79c34119e38c273c6ff",
                  "sizeBytes":  13692650,
-                 "notes":  "v2.0.1-dev: Handed Clairvoyance watchapp routing to standalone Clairvoyance app and expanded push-sync to include watch \u0026 parking settings"
+                 "notes":  "v2.0.2-dev: Fixed signature-protected push-sync broadcast to standalone Clairvoyance and added synced key name reporting"
              },
     "companionApps":  [
                           {
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  8,
-                              "versionName":  "2.2.0",
+                              "versionCode":  9,
+                              "versionName":  "2.3.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "a2daa930910d7ef02d05fc7b262028439d4b783fe3666d6709818f23b915dd70",
-                              "sizeBytes":  13205882,
-                              "notes":  "v2.2.0: Standalone Pebble watch ownership \u0026 settings sync, 4-tab RPG Settings screen (Watch/Parking/Sources/Keys), and Bluetooth/manual parking saver"
+                              "sha256":  "ffd602ab7d0edfbb40c1e28ecfe2f2756cd7d7cddd7ad00360254b8a37ee702f",
+                              "sizeBytes":  13222826,
+                              "notes":  "v2.3.0: Fixed settings/key push-sync receiver with Stored/Not set badges, added Clairvoyance Watchapp updater (Main/Dev + disclaimer), and auto-sync on app open"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.7.0",
+                          "version":  "2.8.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "1ca772b2fad7c143658110c6866260689024e0910dcd49c004ff58e4e7bad415",
-                          "sizeBytes":  47213,
-                          "notes":  "Clairvoyance watchapp release"
+                          "sha256":  "3e75a76a86e50a7e4ed9d0fb11f73277230519f113123c3687c916ce284c9af6",
+                          "sizeBytes":  46969,
+                          "notes":  "v2.8.0: Replaced closed-scroll startup with instant quirky RxDev Compass Snap \u0026 Pop entrance animation"
                       }
                   ]
 }

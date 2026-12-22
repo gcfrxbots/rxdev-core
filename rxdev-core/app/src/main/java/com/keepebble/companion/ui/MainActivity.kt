@@ -1053,16 +1053,18 @@ private fun DashboardScreen(
                         Button(
                             onClick = {
                                 val app = context.applicationContext as KeepebbleApplication
-                                val count = RxDevSettingsPusher.syncToClairvoyance(
+                                val res = RxDevSettingsPusher.syncToClairvoyanceDetailed(
                                     context = context,
                                     credentialStore = app.credentialStore,
                                     questLogPrefs = app.questLogPreferences,
                                     clairvoyancePrefs = app.clairvoyancePreferences,
                                 )
-                                syncStatusNote = if (count >= 0) {
-                                    "Synced $count key(s) & settings to Clairvoyance."
-                                } else {
-                                    "Clairvoyance app is not installed."
+                                syncStatusNote = when {
+                                    !res.installed -> "Clairvoyance app is not installed."
+                                    !res.signatureOk -> "Signature mismatch: reinstall matching builds of both apps."
+                                    res.keyLabels.isNotEmpty() ->
+                                        "Synced ${res.keyLabels.size} key(s) (${res.keyLabels.joinToString(", ")}) & settings to Clairvoyance."
+                                    else -> "Synced settings to Clairvoyance (0 keys stored in RxDev Core)."
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),

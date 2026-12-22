@@ -71,6 +71,9 @@ data class CvSettings(
     val savedParkingLon: Double? = null,
     val savedParkingAtMs: Long = 0L,
     val parkingBtConnectedSinceMs: Long = 0L,
+    val updateChannel: String = "main",
+    val installedWatchVersion: String = "",
+    val installedWatchSha256: String = "",
     val sortMode: String = "CHRONOLOGICAL",
     val totalXp: Int = 0,
     val activeQuestId: String? = null,
@@ -128,6 +131,14 @@ class ClairvoyanceStore(context: Context) {
         if (value.isNullOrBlank()) editor.remove(key) else editor.putString(key, value.trim())
         editor.apply()
     }
+
+    fun getStoredTokenKeys(): Set<String> = listOf(
+        TOKEN_GEMINI,
+        TOKEN_GMAIL,
+        TOKEN_GTASKS,
+        TOKEN_TODOIST,
+        TOKEN_TICKTICK,
+    ).filter { !getToken(it).isNullOrBlank() }.toSet()
 
     companion object {
         private const val PREFS_NAME = "clairvoyance_store_prefs"

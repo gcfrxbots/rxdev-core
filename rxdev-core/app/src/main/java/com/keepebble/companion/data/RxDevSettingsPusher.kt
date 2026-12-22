@@ -2,6 +2,8 @@ package com.keepebble.companion.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Log
 import com.keepebble.companion.clairvoyance.ClairvoyancePreferences
 import com.keepebble.companion.clairvoyance.MapsNavigationTracker
 import com.keepebble.companion.questlog.QuestLogPreferences
@@ -15,30 +17,57 @@ import com.keepebble.companion.questlog.QuestLogPreferences
 object RxDevSettingsPusher {
 
     const val CLAIRVOYANCE_PKG = "com.rxdev.clairvoyance"
+    private const val CLAIRVOYANCE_RECEIVER = "com.rxdev.clairvoyance.ClairvoyanceSettingsReceiver"
     private const val ACTION_CLAIRVOYANCE_APPLY_SETTINGS = "com.rxdev.clairvoyance.ACTION_APPLY_SETTINGS"
-    private val TOKEN_KEYS = listOf("gemini", "gmail", "gtasks", "todoist", "ticktick")
+    private val TOKEN_ENTRIES = listOf(
+        "gemini" to "Gemini",
+        "gmail" to "Gmail",
+        "gtasks" to "Tasks",
+        "todoist" to "Todoist",
+        "ticktick" to "TickTick",
+    )
 
-    /**
-     * Pushes saved settings & tokens to Clairvoyance.
-     * @return count of non-blank tokens pushed, or -1 if Clairvoyance is not installed.
-     */
-    fun syncToClairvoyance(
+    data class SyncResult(
+        val installed: Boolean,
+        val signatureOk: Boolean,
+        val keyLabels: List<String>,
+    ) {
+        val tokenCount: Int get() = keyLabels.size
+    }
+
+    fun syncToClairvoyanceDetailed(
         context: Context,
         credentialStore: CredentialStore,
         questLogPrefs: QuestLogPreferences,
         clairvoyancePrefs: ClairvoyancePreferences? = null,
-    ): Int {
+    ): SyncResult {
         val pm = context.packageManager
         val installed = runCatching { pm.getPackageInfo(CLAIRVOYANCE_PKG, 0) }.isSuccess
-        if (!installed) return -1
+        if (!installed) return SyncResult(installed = false, signatureOk = false, keyLabels = emptyList())
 
-        val intent = Intent(ACTION_CLAIRVOYANCE_APPLY_SETTINGS).setPackage(CLAIRVOYANCE_PKG)
-        var tokenCount = 0
-        for (key in TOKEN_KEYS) {
-            val value = credentialStore.getQuestSourceToken(key)
-            if (!value.isNullOrBlank()) {
-                intent.putExtra(key, value)
-                tokenCount++
+        val sigMatch = pm.checkSignatures(context.packageName, CLAIRVOYANCE_PKG) == PackageManager.SIGNATURE_MATCH
+        if (!sigMatch) {
+            Log.w("RxDevSettingsPusher", "Signature mismatch with $CLAIRVOYANCE_PKG; broadcast would be blocked")
+            return SyncResult(installed = true, signatureOk = false, keyLabels = emptyList())
+        }
+
+        val intent = Intent(ACTION_CLAIRVOYANCE_APPLY_SETTINGS).apply {
+            setClassName(CLAIRVOYANCE_PKG, CLAIRVOYANCE_RECEIVER)
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+        }
+
+        val cachedGoogleToken = credentialStore.getCachedAccessToken()?.first?.trim()?.takeIf { it.isNotEmpty() }
+        val sentLabels = mutableListOf<String>()
+        for ((key, label) in TOKEN_ENTRIES) {
+            val stored = credentialStore.getQuestSourceToken(key)
+            val resolved = when {
+                !stored.isNullOrBlank() -> stored
+                (key == "gtasks" || key == "gmail") && !cachedGoogleToken.isNullOrBlank() -> cachedGoogleToken
+                else -> null
+            }
+            if (!resolved.isNullOrBlank()) {
+                intent.putExtra(key, resolved)
+                sentLabels.add(label)
             }
         }
 
@@ -69,7 +98,18 @@ object RxDevSettingsPusher {
             }
         }
 
-        context.sendBroadcast(intent, "com.rxdev.clairvoyance.permission.SYNC_SETTINGS")
-        return tokenCount
+        // Receiver declares android:permission="...SYNC_SETTINGS" (signature), so sender does NOT pass receiverPermission.
+        context.sendBroadcast(intent)
+        return SyncResult(installed = true, signatureOk = true, keyLabels = sentLabels)
+    }
+
+    fun syncToClairvoyance(
+        context: Context,
+        credentialStore: CredentialStore,
+        questLogPrefs: QuestLogPreferences,
+        clairvoyancePrefs: ClairvoyancePreferences? = null,
+    ): Int {
+        val res = syncToClairvoyanceDetailed(context, credentialStore, questLogPrefs, clairvoyancePrefs)
+        return if (!res.installed || !res.signatureOk) -1 else res.tokenCount
     }
 }

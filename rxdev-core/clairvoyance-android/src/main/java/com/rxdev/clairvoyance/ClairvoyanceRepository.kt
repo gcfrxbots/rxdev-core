@@ -11,10 +11,15 @@ import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
 import kotlin.math.abs
+import androidx.core.content.FileProvider
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
 import com.keepebble.core.questlog.GeminiLocationClient
 import com.keepebble.core.questlog.TodoIntegrationsClient
+import com.keepebble.core.update.UpdateRepositoryClient
+import com.keepebble.core.update.UpdateVersionComparator
+import com.keepebble.core.update.WatchappReleaseArtifact
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -54,6 +59,14 @@ data class CvUiState(
     val statusText: String = "Ready",
     val errorText: String? = null,
     val watchActive: Boolean = false,
+    val storedTokenKeys: Set<String> = emptySet(),
+    val latestWatchVersion: String? = null,
+    val latestWatchNotes: String? = null,
+    val latestWatchSha256: String? = null,
+    val watchUpdateAvailable: Boolean = false,
+    val watchUpdateChecking: Boolean = false,
+    val watchUpdateInstalling: Boolean = false,
+    val watchUpdateStatus: String? = null,
 )
 
 class ClairvoyanceRepository(
@@ -63,7 +76,10 @@ class ClairvoyanceRepository(
     private val osmClient: OsmPlacesClient = OsmPlacesClient(),
     private val todoClient: TodoIntegrationsClient = TodoIntegrationsClient(),
     private val geminiClient: GeminiLocationClient = GeminiLocationClient(),
+    private val updateClient: UpdateRepositoryClient = UpdateRepositoryClient(),
 ) : SensorEventListener {
+
+    private var cachedWatchArtifact: WatchappReleaseArtifact? = null
 
     private val appContext = context.applicationContext
     private val sensorManager = appContext.getSystemService(SensorManager::class.java)
@@ -82,6 +98,7 @@ class ClairvoyanceRepository(
                 settings = st,
                 rangeMeters = st.rangeMeters.coerceIn(150, 12000),
                 xpProgress = ClairvoyanceProtocol.computeLevelProgress(st.totalXp),
+                storedTokenKeys = store.getStoredTokenKeys(),
             )
         },
     )
@@ -96,7 +113,157 @@ class ClairvoyanceRepository(
         updateSensorState()
         if (active) {
             scope.launch(Dispatchers.IO) {
-                refreshAll(pushToWatch = watchActive)
+                refreshAll(pushToWatch = true)
+                checkForWatchappUpdate(silent = true)
+            }
+        }
+    }
+
+    fun onExternalSettingsApplied() {
+        val next = store.load()
+        _uiState.update {
+            it.copy(
+                settings = next,
+                rangeMeters = next.rangeMeters.coerceIn(150, 12000),
+                storedTokenKeys = store.getStoredTokenKeys(),
+            )
+        }
+    }
+
+    fun refreshStoredTokenKeys() {
+        _uiState.update { it.copy(storedTokenKeys = store.getStoredTokenKeys()) }
+    }
+
+    fun setUpdateChannel(channel: String) {
+        val norm = if (channel.trim().equals("dev", ignoreCase = true)) "dev" else "main"
+        val next = store.update { it.copy(updateChannel = norm) }
+        _uiState.update {
+            it.copy(
+                settings = next,
+                watchUpdateStatus = "Switched to ${if (norm == "dev") "Dev (dev)" else "Main (stable)"} channel",
+            )
+        }
+        scope.launch(Dispatchers.IO) { checkForWatchappUpdate(silent = false) }
+    }
+
+    suspend fun checkForWatchappUpdate(silent: Boolean = false) {
+        val st = store.load()
+        val channel = if (st.updateChannel == "dev") "dev" else "main"
+        if (!silent) {
+            _uiState.update { it.copy(watchUpdateChecking = true, watchUpdateStatus = "Checking $channel...") }
+        } else {
+            _uiState.update { it.copy(watchUpdateChecking = true) }
+        }
+        val url = UpdateRepositoryClient.manifestUrl(branch = channel)
+        val res = updateClient.fetchManifest(url)
+        res.onSuccess { manifest ->
+            val artifact = manifest.watchapps.firstOrNull { it.id == "clairvoyance" }
+            cachedWatchArtifact = artifact
+            if (artifact != null) {
+                val installedVer = st.installedWatchVersion.takeIf { it.isNotBlank() }
+                val installedSha = st.installedWatchSha256.takeIf { it.isNotBlank() }
+                val available = if (installedVer == null && installedSha == null) {
+                    true
+                } else {
+                    UpdateVersionComparator.isWatchappUpdateAvailable(installedVer, installedSha, artifact)
+                }
+                _uiState.update {
+                    it.copy(
+                        watchUpdateChecking = false,
+                        latestWatchVersion = artifact.version,
+                        latestWatchNotes = artifact.notes,
+                        latestWatchSha256 = artifact.sha256,
+                        watchUpdateAvailable = available,
+                        watchUpdateStatus = if (available) "Update available: v${artifact.version} ($channel)" else "Up to date: v${artifact.version} ($channel)",
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        watchUpdateChecking = false,
+                        watchUpdateAvailable = false,
+                        watchUpdateStatus = if (!silent) "No Clairvoyance watchapp found on $channel" else it.watchUpdateStatus,
+                    )
+                }
+            }
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    watchUpdateChecking = false,
+                    watchUpdateStatus = if (!silent) "Check failed: ${err.message}" else it.watchUpdateStatus,
+                )
+            }
+        }
+    }
+
+    fun installLatestWatchapp(activityContext: Context) {
+        scope.launch(Dispatchers.IO) {
+            var artifact = cachedWatchArtifact
+            if (artifact == null) {
+                checkForWatchappUpdate(silent = false)
+                artifact = cachedWatchArtifact
+            }
+            if (artifact == null) return@launch
+
+            _uiState.update { it.copy(watchUpdateInstalling = true, watchUpdateStatus = "Downloading v${artifact.version}...") }
+            val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+            val destFile = File(updatesDir, "clairvoyance.pbw")
+            val dlRes = updateClient.downloadVerifiedFile(
+                downloadUrl = artifact.downloadUrl,
+                expectedSha256 = artifact.sha256,
+                destinationFile = destFile,
+                expectedSizeBytes = artifact.sizeBytes,
+            )
+            dlRes.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        watchUpdateInstalling = false,
+                        watchUpdateStatus = "Download failed: ${err.message}",
+                    )
+                }
+                return@launch
+            }
+
+            runCatching {
+                val uri = FileProvider.getUriForFile(
+                    appContext,
+                    "${appContext.packageName}.fileprovider",
+                    destFile,
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/octet-stream")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val resolved = appContext.packageManager.queryIntentActivities(intent, 0)
+                if (resolved.isNotEmpty()) {
+                    activityContext.startActivity(intent)
+                } else {
+                    val chooser = Intent.createChooser(intent, "Install Clairvoyance on Pebble").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    activityContext.startActivity(chooser)
+                }
+                val next = store.update {
+                    it.copy(
+                        installedWatchVersion = artifact.version,
+                        installedWatchSha256 = artifact.sha256,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        settings = next,
+                        watchUpdateInstalling = false,
+                        watchUpdateAvailable = false,
+                        watchUpdateStatus = "Sent v${artifact.version} to Pebble app.",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        watchUpdateInstalling = false,
+                        watchUpdateStatus = "Could not open .pbw: ${err.message}",
+                    )
+                }
             }
         }
     }

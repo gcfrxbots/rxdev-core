@@ -45,7 +45,7 @@ static int16_t s_shutter_y = 0;
 static int16_t s_scroll_y = 0;
 static int16_t s_target_scroll_y = 0;
 
-// Startup top-to-bottom scroll unroll animation (0..100)
+// Startup quirky RxDev entrance (0 = settled, 1..14 = Compass Snap & Pop)
 static int16_t s_startup_t = 0;
 
 // Persistent Accent Anchor morph (0 = borderless side rail, 100 = detail top header band)
@@ -317,10 +317,11 @@ static void draw_importance_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t 
 }
 
 // Rounded dome wave lump seamlessly fused into the slim crimson right rail
-static void draw_smooth_rail_lump(GContext *ctx, int16_t cy, int16_t extra_pop) {
+static void draw_smooth_rail_lump_at(GContext *ctx, int16_t rail_x, int16_t cy, int16_t extra_pop) {
   static const int8_t k_curve[17] = {
     10, 10, 10, 10, 10, 9, 9, 8, 8, 7, 6, 4, 3, 2, 1, 1, 0
   };
+  if (rail_x >= EMERY_W + 10) return;
   graphics_context_set_stroke_color(ctx, COL_CRIMSON);
   graphics_context_set_stroke_width(ctx, 1);
   for (int16_t dy = -16; dy <= 16; dy++) {
@@ -332,7 +333,10 @@ static void draw_smooth_rail_lump(GContext *ctx, int16_t cy, int16_t extra_pop) 
       w = (int16_t)(w + (extra_pop * w + 5) / 10);
     }
     if (w <= 0) continue;
-    graphics_draw_line(ctx, GPoint(RAIL_X - w, py), GPoint(EMERY_W - 1, py));
+    int16_t x0 = (int16_t)(rail_x - w);
+    if (x0 < EMERY_W) {
+      graphics_draw_line(ctx, GPoint(x0, py), GPoint(EMERY_W - 1, py));
+    }
   }
 }
 
@@ -469,11 +473,14 @@ static void anim_cb(void *ctx) {
     keep = true;
   }
 
-  // Startup top-to-bottom scroll unroll reveal
-  if (s_startup_t < 100) {
-    s_startup_t = (int16_t)(s_startup_t + 3);
-    if (s_startup_t > 100) s_startup_t = 100;
-    keep = true;
+  // Startup quirky RxDev "Compass Snap & Pop" (1..14 -> 0 settled, ~280ms total)
+  if (s_startup_t > 0) {
+    s_startup_t++;
+    if (s_startup_t >= 14) {
+      s_startup_t = 0;
+    } else {
+      keep = true;
+    }
   }
 
   // Persistent Accent Anchor morph (borderless right rail <-> detail top header band)
@@ -632,9 +639,19 @@ static void draw_chest_overlay(GContext *ctx) {
 
 static void draw_list_view(Layer *layer, GContext *ctx) {
   const ClairvoyanceState *st = poi_store_get();
-  int16_t top_y = (int16_t)(s_shutter_y - s_scroll_y);
+  int16_t base_top_y = (int16_t)(s_shutter_y - s_scroll_y);
 
-  // 1) Compact classic Clairvoyance compass (dithered #F7E5CA bg, no framing bars)
+  // Instant quirky RxDev "Compass Snap & Pop" offsets when s_startup_t in 1..13
+  int16_t top_y = base_top_y;
+  int16_t rail_x = RAIL_X;
+  if (s_startup_t > 0) {
+    int16_t hdr_p = (s_startup_t >= 6) ? 100 : (int16_t)((s_startup_t * 100) / 6);
+    int16_t hdr_e = ease_out_pct(hdr_p);
+    top_y = lerp16((int16_t)(-HEADER_TOTAL), base_top_y, hdr_e);
+    rail_x = lerp16(EMERY_W, RAIL_X, hdr_e);
+  }
+
+  // 1) Compact classic Clairvoyance compass (darker warm parchment, no framing bars)
   compass_ui_draw_band(layer, ctx, top_y, COMPASS_H);
 
   // 2) Animated pull-down shutter tab: melts smoothly into descending shutter!
@@ -650,14 +667,30 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
     }
   }
 
+  // Compass center sparkle micro-pop once header snaps into place (ticks 7..13)
+  if (s_startup_t >= 7 && s_startup_t <= 13) {
+    int16_t sp = (int16_t)(s_startup_t - 7); // 0..6
+    int16_t d0 = (int16_t)(8 + sp);
+    int16_t d1 = (int16_t)(d0 + ((sp < 4) ? 4 : 2));
+    int16_t cy_pip = (int16_t)(top_y + 27);
+    graphics_context_set_stroke_color(ctx, (sp & 1) ? COL_BRONZE : COL_CRIMSON);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(EMERY_W / 2 - d0, cy_pip - d0), GPoint(EMERY_W / 2 - d1, cy_pip - d1));
+    graphics_draw_line(ctx, GPoint(EMERY_W / 2 + d0, cy_pip - d0), GPoint(EMERY_W / 2 + d1, cy_pip - d1));
+    graphics_draw_line(ctx, GPoint(EMERY_W / 2 - d0, cy_pip + d0), GPoint(EMERY_W / 2 - d1, cy_pip + d1));
+    graphics_draw_line(ctx, GPoint(EMERY_W / 2 + d0, cy_pip + d0), GPoint(EMERY_W / 2 + d1, cy_pip + d1));
+  }
+
   // 3) Thicker XP bar with destination/status label inside (total header = 61px)
   draw_xp_bar(ctx, (int16_t)(top_y + COMPASS_H));
 
-  // 4) Single smooth, BORDERLESS #713232 right side rail
+  // 4) Single smooth, BORDERLESS crimson right side rail
   int16_t rail_top = (int16_t)(top_y + HEADER_TOTAL);
   if (rail_top < 0) rail_top = 0;
-  graphics_context_set_fill_color(ctx, COL_CRIMSON);
-  graphics_fill_rect(ctx, GRect(RAIL_X, rail_top, RAIL_W, EMERY_H - rail_top), 0, GCornerNone);
+  if (rail_x < EMERY_W) {
+    graphics_context_set_fill_color(ctx, COL_CRIMSON);
+    graphics_fill_rect(ctx, GRect(rail_x, rail_top, EMERY_W - rail_x, EMERY_H - rail_top), 0, GCornerNone);
+  }
 
   // 5) Borderless quests with thin 1px dividing lines + inline day dividers + smooth wave lumps
   if (st->quest_count == 0) {
@@ -704,24 +737,38 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       bool is_act = (q->flags & QUEST_FLAG_ACTIVE) != 0;
 
       // Slim left selection indicator pill (borderless!)
+      int16_t row_dx = 0;
+      int8_t row_bounce = 0;
+      if (s_startup_t > 0) {
+        int16_t rs = (int16_t)(3 + (i < 4 ? i * 2 : 8));
+        if (s_startup_t < rs) {
+          row_dx = -30;
+        } else if (s_startup_t < rs + 5) {
+          int16_t rp = (int16_t)(((s_startup_t - rs) * 100) / 5);
+          row_dx = lerp16(-26, 0, ease_out_pct(rp));
+          int16_t age = (int16_t)(s_startup_t - rs);
+          row_bounce = (age == 3) ? 2 : (age == 4 ? -1 : 0);
+        }
+      }
+
       if (sel) {
         graphics_context_set_fill_color(ctx, is_act ? COL_CRIMSON_LT : COL_CRIMSON);
-        graphics_fill_rect(ctx, GRect(2, qy + 14, 3, ROW_H - 28), 1, GCornersAll);
+        graphics_fill_rect(ctx, GRect(2 + row_dx, qy + 14, 3, ROW_H - 28), 1, GCornersAll);
       }
 
       graphics_context_set_text_color(ctx, is_act ? COL_CRIMSON_LT : COL_BRONZE);
       graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                         GRect(CARD_X, qy + 4, CARD_W, 15),
+                         GRect(CARD_X + row_dx, qy + 4, CARD_W, 15),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
       graphics_context_set_text_color(ctx, COL_OBSIDIAN);
       graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(CARD_X, qy + 19, CARD_W, 22),
+                         GRect(CARD_X + row_dx, qy + 19, CARD_W, 22),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
       graphics_context_set_text_color(ctx, COL_SLATE);
       graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(CARD_X, qy + 41, CARD_W, 15),
+                         GRect(CARD_X + row_dx, qy + 41, CARD_W, 15),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
       // Organically blended bell-curve wave lump on the slim crimson rail (5% parallax!)
@@ -731,14 +778,16 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       int16_t cy = (int16_t)(qy + ROW_H / 2 + parallax);
       int16_t pop = sel ? 2 : 0;
 
-      draw_smooth_rail_lump(ctx, cy, pop);
+      draw_smooth_rail_lump_at(ctx, rail_x, cy, pop);
 
-      int16_t icx = (int16_t)(RAIL_X - 1 - (sel ? 1 : 0));
-      int16_t ib = sel ? bounce : 0;
-      if (is_act) {
-        draw_skyrim_marker(ctx, icx, cy, (int16_t)(12 + ib), COL_CARD_BG, COL_OBSIDIAN);
-      } else {
-        draw_importance_icon(ctx, icx, cy, q->importance, COL_CARD_BG, ib, 6);
+      int16_t icx = (int16_t)(rail_x - 1 - (sel ? 1 : 0));
+      int16_t ib = (sel ? bounce : 0) + row_bounce;
+      if (icx < EMERY_W + 6) {
+        if (is_act) {
+          draw_skyrim_marker(ctx, icx, cy, (int16_t)(12 + ib), COL_CARD_BG, COL_OBSIDIAN);
+        } else {
+          draw_importance_icon(ctx, icx, cy, q->importance, COL_CARD_BG, ib, 6);
+        }
       }
     }
   }
@@ -1054,45 +1103,6 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     int16_t shift_px = lerp16(0, EMERY_W, swoosh_e);
     draw_list_view(layer, ctx);
     shift_framebuffer_left(ctx, shift_px);
-  }
-  if (s_startup_t < 100 && s_mode == ModeList && s_morph_t == 0) {
-    int16_t raw = (s_startup_t < 0) ? 0 : s_startup_t;
-    int16_t ue = ease_out_pct(raw);
-    int16_t top_ry = (ue <= 80) ? 2 : lerp16(2, -12, (int16_t)(((ue - 80) * 100) / 20));
-    int16_t bot_ry = lerp16(14, EMERY_H + 10, ue);
-    int16_t margin = (ue <= 82) ? 6 : lerp16(6, 0, (int16_t)(((ue - 82) * 100) / 18));
-
-    // Obsidian backdrop below the unrolling scroll
-    if (bot_ry + 4 < EMERY_H) {
-      graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
-      graphics_fill_rect(ctx, GRect(0, bot_ry + 4, EMERY_W, EMERY_H - (bot_ry + 4)), 0, GCornerNone);
-    }
-    // Obsidian side margins + crisp bronze parchment edges while unrolling
-    if (margin > 0) {
-      graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
-      graphics_fill_rect(ctx, GRect(0, 0, margin, EMERY_H), 0, GCornerNone);
-      graphics_fill_rect(ctx, GRect(EMERY_W - margin, 0, margin, EMERY_H), 0, GCornerNone);
-      int16_t edge_top = (top_ry + 9 > 0) ? (int16_t)(top_ry + 9) : 0;
-      int16_t edge_bot = (bot_ry < EMERY_H) ? bot_ry : (int16_t)(EMERY_H - 1);
-      if (edge_bot > edge_top) {
-        graphics_context_set_stroke_color(ctx, COL_BRONZE);
-        graphics_context_set_stroke_width(ctx, 1);
-        graphics_draw_line(ctx, GPoint(margin, edge_top), GPoint(margin, edge_bot));
-        graphics_draw_line(ctx, GPoint(EMERY_W - 1 - margin, edge_top), GPoint(EMERY_W - 1 - margin, edge_bot));
-      }
-    }
-    // Subtle 2px curl shadow right above the bottom roller
-    if (bot_ry - 2 > top_ry + 10 && bot_ry - 2 < EMERY_H) {
-      graphics_context_set_fill_color(ctx, COL_BRONZE);
-      graphics_fill_rect(ctx, GRect(margin, bot_ry - 2, EMERY_W - margin * 2, 2), 0, GCornerNone);
-    }
-    // Bottom & top crimson/bronze scroll rollers
-    if (bot_ry < EMERY_H) {
-      draw_scroll_roller_h(ctx, 2, bot_ry, EMERY_W - 4, 10);
-    }
-    if (top_ry > -10) {
-      draw_scroll_roller_h(ctx, 2, top_ry, EMERY_W - 4, 10);
-    }
   }
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc || s_morph_t > 0) {
     draw_detail_view(ctx, st);
@@ -1455,7 +1465,7 @@ static void win_load(Window *w) {
   layer_set_update_proc(s_layer, draw_overlay);
   layer_add_child(root, s_layer);
   compass_ui_init(s_layer);
-  s_startup_t = -6;
+  s_startup_t = 1;
   kick_anim();
 #ifdef PBL_PLATFORM_EMERY
   touch_service_subscribe(overlay_touch_handler, NULL);
