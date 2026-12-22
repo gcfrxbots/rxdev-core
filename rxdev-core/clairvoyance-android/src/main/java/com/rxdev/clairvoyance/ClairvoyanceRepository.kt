@@ -15,6 +15,7 @@ import androidx.core.content.FileProvider
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
 import com.keepebble.core.questlog.GeminiLocationClient
+import com.keepebble.core.questlog.GoogleTasksScopeException
 import com.keepebble.core.questlog.TodoIntegrationsClient
 import com.keepebble.core.update.UpdateRepositoryClient
 import com.keepebble.core.update.UpdateVersionComparator
@@ -22,13 +23,18 @@ import com.keepebble.core.update.WatchappReleaseArtifact
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 import java.util.UUID
 
@@ -91,12 +97,19 @@ class ClairvoyanceRepository(
     private var hasInitialHeading = false
     private var cachedMapsNavQuery: String? = null
     private var cachedMapsNavPlace: CvPlace? = null
+    private var dynamicRangeJob: Job? = null
+    private val osmMutex = Mutex()
+    private var rawOsmCandidates: List<ClairvoyanceProtocol.NearbyPoi> = emptyList()
+    private var lastOsmFetchLat: Double? = null
+    private var lastOsmFetchLon: Double? = null
+    private var lastOsmFetchRadiusM: Int = 0
+    private var lastOsmFetchMs: Long = 0L
 
     private val _uiState = MutableStateFlow(
         store.load().let { st ->
             CvUiState(
                 settings = st,
-                rangeMeters = st.rangeMeters.coerceIn(150, 12000),
+                rangeMeters = st.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS),
                 xpProgress = ClairvoyanceProtocol.computeLevelProgress(st.totalXp),
                 storedTokenKeys = store.getStoredTokenKeys(),
             )
@@ -124,7 +137,7 @@ class ClairvoyanceRepository(
         _uiState.update {
             it.copy(
                 settings = next,
-                rangeMeters = next.rangeMeters.coerceIn(150, 12000),
+                rangeMeters = next.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS),
                 storedTokenKeys = store.getStoredTokenKeys(),
             )
         }
@@ -287,8 +300,19 @@ class ClairvoyanceRepository(
                 sensorManager?.registerListener(this, rot, SensorManager.SENSOR_DELAY_UI)
             }
             updateLastKnownLocation()
+            if (dynamicRangeJob?.isActive != true) {
+                dynamicRangeJob = scope.launch(Dispatchers.IO) {
+                    while (isActive && (foregroundActive || watchActive)) {
+                        delay(RANGE_CHECK_INTERVAL_MS)
+                        if (!foregroundActive && !watchActive) break
+                        runCatching { evaluateDynamicCompassRange() }
+                    }
+                }
+            }
         } else {
             sensorManager?.unregisterListener(this)
+            dynamicRangeJob?.cancel()
+            dynamicRangeJob = null
         }
     }
 
@@ -427,7 +451,22 @@ class ClairvoyanceRepository(
             val gtJob = async {
                 if (st.googleTasksEnabled && !gtasksTok.isNullOrBlank()) {
                     val res = todoClient.fetchGoogleTasks(gtasksTok, nowMs)
-                    if (res.isFailure) errors.add("Tasks: ${res.exceptionOrNull()?.message}")
+                    if (res.isFailure) {
+                        val err = res.exceptionOrNull()
+                        val msg = err?.message.orEmpty()
+                        if (err is GoogleTasksScopeException ||
+                            msg.contains("insufficient authentication scopes", ignoreCase = true) ||
+                            msg.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true)
+                        ) {
+                            store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, null)
+                            _uiState.update { it.copy(storedTokenKeys = store.getStoredTokenKeys()) }
+                            errors.add(
+                                "Tasks: Token missing Google Tasks scope — cleared. Add a valid Tasks OAuth token in Settings → Keys.",
+                            )
+                        } else {
+                            errors.add("Tasks: $msg")
+                        }
+                    }
                     res.getOrDefault(emptyList()).map { item ->
                         val dueMs = item.dueEpochMs ?: (nowMs + 86_400_000L)
                         CvQuest(
@@ -483,9 +522,30 @@ class ClairvoyanceRepository(
             emptyList()
         }
 
+        val parkingTempList = if (currentSt.hasSavedParking) {
+            listOf(
+                CvQuest(
+                    id = "temp_parked_car",
+                    title = "Return to your car",
+                    notes = "Saved parked car location",
+                    source = "temp",
+                    dueEpochMs = nowMs,
+                    dueLabel = "Parked Car",
+                    importance = 1,
+                    location = CvPlace("Parked Car", currentSt.savedParkingLat!!, currentSt.savedParkingLon!!),
+                    isTemporary = true,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+
         // External quests ALWAYS persist until explicitly completed or individually deleted!
-        val combined = (mapsTempList + currentSt.manualQuests + fetchedExternal)
-            .filter { !it.completed && !it.deleted && it.id !in currentSt.deletedExternalIds && it.id !in currentSt.completedExternalIds }
+        val combined = (mapsTempList + parkingTempList + currentSt.manualQuests + fetchedExternal)
+            .filter {
+                !it.completed && !it.deleted &&
+                    (it.id == "temp_parked_car" || (it.id !in currentSt.deletedExternalIds && it.id !in currentSt.completedExternalIds))
+            }
             .distinctBy { it.id }
             .map { q ->
                 val ov = currentSt.questOverrides[q.id]
@@ -508,84 +568,231 @@ class ClairvoyanceRepository(
 
         val sorted = sortQuests(combined, currentSt.activeQuestId, currentSt.sortMode)
 
-        // Fetch nearby POIs if we have a GPS fix or Home location
+        // Fetch nearby POIs (cached & auto-scaled) if we have a GPS fix or Home location
         val loc = updateLastKnownLocation()
         val anchorLat = loc?.latitude ?: currentSt.homeLocation?.lat
         val anchorLon = loc?.longitude ?: currentSt.homeLocation?.lon
         var pois = _uiState.value.pois
+        var effectiveRangeM = currentSt.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
         if (anchorLat != null && anchorLon != null) {
-            val activeQ = sorted.firstOrNull { it.id == currentSt.activeQuestId }
-            val rangeM = currentSt.rangeMeters.coerceIn(150, 12000)
-            val fetchedPois = osmClient.searchNearbyOpenStreetMap(
-                anchorLat,
-                anchorLon,
-                rangeM,
-                limit = currentSt.maxPois.coerceIn(6, 64),
-            ).getOrDefault(emptyList())
-            val activeLoc = activeQ?.location?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
-            val matchedIdx = if (activeLoc != null) {
-                fetchedPois.indexOfFirst { p ->
-                    ClairvoyanceProtocol.haversineMeters(p.lat, p.lon, activeLoc.lat, activeLoc.lon) <= 65.0 ||
-                        p.name.equals(activeLoc.label, ignoreCase = true)
-                }
-            } else -1
-            val withDest = if (activeLoc != null) {
-                if (matchedIdx >= 0) {
-                    // Preserve real POI category icon and layer Skyrim quest marker on top!
-                    fetchedPois.mapIndexed { idx, p ->
-                        if (idx == matchedIdx) p.copy(iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER, isDestination = true) else p
-                    }
-                } else {
-                    val activeDest = ClairvoyanceProtocol.NearbyPoi(
-                        id = "quest_${activeQ.id}",
-                        name = activeLoc.label.ifBlank { activeQ.title },
-                        lat = activeLoc.lat,
-                        lon = activeLoc.lon,
-                        iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER,
-                        bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
-                        distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
-                        priorityRank = 0,
-                        category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
-                        isDestination = true,
-                    )
-                    listOf(activeDest) + fetchedPois
-                }
-            } else {
-                fetchedPois
+            val (scaledRange, selectedPois) = refreshAndScalePois(
+                anchorLat = anchorLat,
+                anchorLon = anchorLon,
+                settings = currentSt,
+                quests = sorted,
+                forceFetch = false,
+            )
+            effectiveRangeM = scaledRange
+            pois = selectedPois
+            if (scaledRange != currentSt.rangeMeters) {
+                currentSt = store.update { it.copy(rangeMeters = scaledRange) }
             }
-            val parkingPoi = if (currentSt.hasSavedParking) {
-                val pLat = currentSt.savedParkingLat!!
-                val pLon = currentSt.savedParkingLon!!
-                ClairvoyanceProtocol.NearbyPoi(
-                    id = "saved_parking",
-                    name = "Parked Car",
-                    lat = pLat,
-                    lon = pLon,
-                    iconId = ClairvoyanceProtocol.ICON_PARKING_CAR,
-                    bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, pLat, pLon).toInt(),
-                    distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, pLat, pLon).toInt(),
-                    priorityRank = 0,
-                    category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
-                    isParking = true,
-                )
-            } else null
-            pois = if (parkingPoi != null) listOf(parkingPoi) + withDest else withDest
         }
 
         _uiState.update {
             it.copy(
                 settings = currentSt,
-                rangeMeters = currentSt.rangeMeters.coerceIn(150, 12000),
+                rangeMeters = effectiveRangeM,
                 quests = sorted,
                 pois = pois,
                 xpProgress = ClairvoyanceProtocol.computeLevelProgress(currentSt.totalXp),
                 syncing = false,
                 statusText = "${sorted.size} quest(s) · Lv ${ClairvoyanceProtocol.computeLevelProgress(currentSt.totalXp).level}",
                 errorText = errors.firstOrNull(),
+                storedTokenKeys = store.getStoredTokenKeys(),
             )
         }
         if (pushToWatch && watchActive) {
             pushWatchSnapshot()
+        }
+    }
+
+    private fun resolvePriorityOrder(settings: CvSettings): List<ClairvoyanceProtocol.PoiCategory> {
+        val mapped = settings.poiPriorityOrder.mapNotNull { ClairvoyanceProtocol.PoiCategory.fromId(it) }.distinct()
+        val missing = ClairvoyanceProtocol.PoiCategory.DEFAULT_ORDER.filterNot { it in mapped }
+        return mapped + missing
+    }
+
+    private suspend fun refreshAndScalePois(
+        anchorLat: Double,
+        anchorLon: Double,
+        settings: CvSettings,
+        quests: List<CvQuest>,
+        forceFetch: Boolean,
+    ): Pair<Int, List<ClairvoyanceProtocol.NearbyPoi>> {
+        val targetMax = settings.maxPois.coerceIn(MIN_COMPASS_POIS, 64)
+        val currentRange = settings.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+        val candidates = osmMutex.withLock {
+            val now = System.currentTimeMillis()
+            val movedDist = if (lastOsmFetchLat != null && lastOsmFetchLon != null) {
+                ClairvoyanceProtocol.haversineMeters(lastOsmFetchLat!!, lastOsmFetchLon!!, anchorLat, anchorLon)
+            } else Double.MAX_VALUE
+            val cacheExpired = now - lastOsmFetchMs > OSM_CACHE_MAX_AGE_MS
+            val needFetch = forceFetch ||
+                rawOsmCandidates.isEmpty() ||
+                movedDist > OSM_REFETCH_MOVE_M ||
+                cacheExpired ||
+                (rawOsmCandidates.size < targetMax && lastOsmFetchRadiusM < MAX_RANGE_METERS)
+            if (needFetch) {
+                // Start with current range (at least 1600m) and escalate up to 10 miles (16094m) until >= 8 POIs found
+                val radii = buildList {
+                    val start = maxOf(currentRange, 1600).coerceAtMost(MAX_RANGE_METERS)
+                    add(start)
+                    for (step in listOf(4000, 8047, MAX_RANGE_METERS)) {
+                        if (step > start) add(step)
+                    }
+                }
+                var merged = if (movedDist > OSM_REFETCH_MOVE_M) emptyList() else rawOsmCandidates
+                var reachedRadius = if (movedDist > OSM_REFETCH_MOVE_M) 0 else lastOsmFetchRadiusM
+                for (r in radii) {
+                    if (merged.size >= maxOf(MIN_COMPASS_POIS, targetMax) && r > startRadiusFloor(currentRange)) break
+                    val fetched = osmClient.searchNearbyOpenStreetMap(
+                        anchorLat,
+                        anchorLon,
+                        r,
+                        limit = maxOf(64, targetMax * 2).coerceAtMost(120),
+                    ).getOrNull()
+                    if (fetched != null) {
+                        merged = (merged + fetched).distinctBy { it.id }
+                        reachedRadius = maxOf(reachedRadius, r)
+                    }
+                    if (merged.size >= MIN_COMPASS_POIS && r >= currentRange) {
+                        if (merged.size >= targetMax || r >= MAX_RANGE_METERS) break
+                    }
+                }
+                if (merged.isNotEmpty() || rawOsmCandidates.isEmpty()) {
+                    rawOsmCandidates = merged
+                }
+                lastOsmFetchLat = anchorLat
+                lastOsmFetchLon = anchorLon
+                lastOsmFetchRadiusM = maxOf(reachedRadius, radii.lastOrNull() ?: currentRange)
+                lastOsmFetchMs = now
+            }
+            rawOsmCandidates
+        }
+
+        val relCandidates = ClairvoyanceProtocol.recalculateRelative(candidates, anchorLat, anchorLon)
+        val activeQ = quests.firstOrNull { it.id == settings.activeQuestId }
+        val activeLoc = activeQ?.location?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
+        val matched = if (activeLoc != null) {
+            relCandidates.firstOrNull { p ->
+                ClairvoyanceProtocol.haversineMeters(p.lat, p.lon, activeLoc.lat, activeLoc.lon) <= 65.0 ||
+                    p.name.equals(activeLoc.label, ignoreCase = true)
+            }
+        } else null
+        val destPoi = if (activeLoc != null) {
+            if (matched != null) {
+                matched.copy(isDestination = true)
+            } else {
+                ClairvoyanceProtocol.NearbyPoi(
+                    id = "quest_${activeQ.id}",
+                    name = activeLoc.label.ifBlank { activeQ.title },
+                    lat = activeLoc.lat,
+                    lon = activeLoc.lon,
+                    iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER,
+                    bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                    distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                    priorityRank = 0,
+                    category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                    isDestination = true,
+                )
+            }
+        } else null
+
+        val parkingPoi = if (settings.hasSavedParking) {
+            val pLat = settings.savedParkingLat!!
+            val pLon = settings.savedParkingLon!!
+            ClairvoyanceProtocol.NearbyPoi(
+                id = ClairvoyanceProtocol.PARKING_POI_ID,
+                name = "Parked Car",
+                lat = pLat,
+                lon = pLon,
+                iconId = ClairvoyanceProtocol.ICON_PARKING_CAR,
+                bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, pLat, pLon).toInt(),
+                distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, pLat, pLon).toInt(),
+                priorityRank = 0,
+                category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                isParking = true,
+            )
+        } else null
+
+        val homePoi = settings.homeLocation?.takeIf { it.lat != 0.0 || it.lon != 0.0 }?.let { h ->
+            ClairvoyanceProtocol.NearbyPoi(
+                id = ClairvoyanceProtocol.HOME_POI_ID,
+                name = h.label.ifBlank { "Home" },
+                lat = h.lat,
+                lon = h.lon,
+                iconId = ClairvoyanceProtocol.ICON_HOME,
+                bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, h.lat, h.lon).toInt(),
+                distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, h.lat, h.lon).toInt(),
+                priorityRank = 0,
+                category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                isHome = true,
+            )
+        }
+
+        val (scaledRange, selected) = computeDynamicRangeAndPois(
+            candidates = relCandidates,
+            currentRangeM = currentRange,
+            targetMaxPois = targetMax,
+            priorityOrder = resolvePriorityOrder(settings),
+            destination = destPoi,
+            parking = parkingPoi,
+            home = homePoi,
+        )
+        return scaledRange to selected
+    }
+
+    private fun startRadiusFloor(currentRange: Int): Int = currentRange.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+
+    private suspend fun evaluateDynamicCompassRange() {
+        val loc = updateLastKnownLocation()
+        val st = store.load()
+        val anchorLat = loc?.latitude ?: st.homeLocation?.lat ?: return
+        val anchorLon = loc?.longitude ?: st.homeLocation?.lon ?: return
+        val prevState = _uiState.value
+        val (scaledRange, selectedPois) = refreshAndScalePois(
+            anchorLat = anchorLat,
+            anchorLon = anchorLon,
+            settings = st,
+            quests = prevState.quests,
+            forceFetch = false,
+        )
+        val rangeChanged = scaledRange != prevState.rangeMeters
+        val poisChanged = selectedPois.map { "${it.id}:${it.distanceMeters / 10}:${it.bearingDeg / 2}:${it.isDestination}:${it.isHome}:${it.isParking}" } !=
+            prevState.pois.map { "${it.id}:${it.distanceMeters / 10}:${it.bearingDeg / 2}:${it.isDestination}:${it.isHome}:${it.isParking}" }
+        val nextSettings = if (scaledRange != st.rangeMeters) {
+            store.update { it.copy(rangeMeters = scaledRange) }
+        } else st
+        if (rangeChanged || poisChanged) {
+            _uiState.update {
+                it.copy(
+                    settings = nextSettings,
+                    rangeMeters = scaledRange,
+                    pois = selectedPois,
+                )
+            }
+            if (watchActive) {
+                bridge?.sendPoiBatches(selectedPois, nextSettings.copy(rangeMeters = scaledRange))
+            }
+        }
+    }
+
+    fun movePoiPriority(categoryId: String, delta: Int) {
+        val next = store.update { cur ->
+            val currentList = resolvePriorityOrder(cur).map { it.id }.toMutableList()
+            val idx = currentList.indexOf(categoryId)
+            val newIdx = (idx + delta).coerceIn(0, currentList.lastIndex)
+            if (idx >= 0 && newIdx != idx) {
+                val item = currentList.removeAt(idx)
+                currentList.add(newIdx, item)
+            }
+            cur.copy(poiPriorityOrder = currentList)
+        }
+        _uiState.update { it.copy(settings = next) }
+        scope.launch(Dispatchers.IO) {
+            evaluateDynamicCompassRange()
+            if (watchActive) pushWatchSnapshot()
         }
     }
 
@@ -722,6 +929,19 @@ class ClairvoyanceRepository(
     }
 
     fun deleteQuest(quest: CvQuest) {
+        if (quest.id == "temp_parked_car") {
+            CvParkingClearWorker.cancel(appContext)
+            store.update { st ->
+                st.copy(
+                    savedParkingLat = null,
+                    savedParkingLon = null,
+                    savedParkingAtMs = 0L,
+                    activeQuestId = if (st.activeQuestId == quest.id) null else st.activeQuestId,
+                )
+            }
+            scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
+            return
+        }
         store.update { st ->
             val nextActive = if (st.activeQuestId == quest.id) null else st.activeQuestId
             if (quest.isTemporary || quest.source == "temp" || quest.source == "manual" || quest.source == "oracle" || quest.source == "voice") {
@@ -745,9 +965,15 @@ class ClairvoyanceRepository(
         val next = store.update { st ->
             val newXp = st.totalXp + xpGain
             val nextActive = if (st.activeQuestId == quest.id) null else st.activeQuestId
+            if (quest.id == "temp_parked_car") {
+                CvParkingClearWorker.cancel(appContext)
+            }
             when (quest.source) {
                 "temp", "manual", "oracle", "voice" -> st.copy(
                     manualQuests = st.manualQuests.filterNot { it.id == quest.id },
+                    savedParkingLat = if (quest.id == "temp_parked_car") null else st.savedParkingLat,
+                    savedParkingLon = if (quest.id == "temp_parked_car") null else st.savedParkingLon,
+                    savedParkingAtMs = if (quest.id == "temp_parked_car") 0L else st.savedParkingAtMs,
                     totalXp = newXp,
                     activeQuestId = nextActive,
                 )
@@ -1004,22 +1230,22 @@ class ClairvoyanceRepository(
     }
 
     fun adjustRange(rangeM: Int) {
-        val clamped = rangeM.coerceIn(150, 12000)
+        val clamped = rangeM.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
         val next = store.update { it.copy(rangeMeters = clamped) }
         _uiState.update { it.copy(settings = next, rangeMeters = clamped) }
         scope.launch(Dispatchers.IO) {
             pushWatchSettingsNow()
-            refreshAll(pushToWatch = watchActive)
+            evaluateDynamicCompassRange()
         }
     }
 
     fun setMaxPois(maxPois: Int) {
-        val clamped = maxPois.coerceIn(6, 64)
+        val clamped = maxPois.coerceIn(MIN_COMPASS_POIS, 64)
         val next = store.update { it.copy(maxPois = clamped) }
         _uiState.update { it.copy(settings = next) }
         scope.launch(Dispatchers.IO) {
             pushWatchSettingsNow()
-            refreshAll(pushToWatch = watchActive)
+            evaluateDynamicCompassRange()
         }
     }
 
@@ -1051,6 +1277,13 @@ class ClairvoyanceRepository(
             val lat = chosen?.latitude ?: _uiState.value.userLat ?: store.load().homeLocation?.lat
             val lon = chosen?.longitude ?: _uiState.value.userLon ?: store.load().homeLocation?.lon
             if (lat != null && lon != null) {
+                val home = store.load().homeLocation
+                val nearHome = home != null && (home.lat != 0.0 || home.lon != 0.0) &&
+                    ClairvoyanceProtocol.haversineMeters(lat, lon, home.lat, home.lon) <= CvParkingReceiver.HOME_PARKING_EXCLUSION_METERS
+                if (nearHome) {
+                    _uiState.update { it.copy(statusText = "Near Home — parking not saved (within 0.5 mi)") }
+                    return@launch
+                }
                 val next = store.update {
                     it.copy(
                         savedParkingLat = lat,
@@ -1165,9 +1398,78 @@ class ClairvoyanceRepository(
                 isOverdue = q.dueEpochMs < System.currentTimeMillis(),
             )
         }
-        b.sendWatchSettings(st.settings)
+        b.sendWatchSettings(st.settings.copy(rangeMeters = st.rangeMeters))
+        delay(50L)
+        b.sendPoiBatches(st.pois, st.settings.copy(rangeMeters = st.rangeMeters))
+        delay(50L)
         b.sendXpState(st.xpProgress)
+        delay(50L)
         b.sendQuestBatches(summaries)
-        b.sendPoiBatches(st.pois, st.settings)
+    }
+
+    companion object {
+        const val MIN_COMPASS_POIS = 8
+        const val MIN_RANGE_METERS = 150
+        const val MAX_RANGE_METERS = 16094 // 10.0 miles
+        const val RANGE_CHECK_INTERVAL_MS = 4_000L
+        private const val OSM_CACHE_MAX_AGE_MS = 120_000L
+        private const val OSM_REFETCH_MOVE_M = 150.0
+
+        /**
+         * Dynamically scales the compass range (150m..10mi) so normal POIs (excluding Home,
+         * Parking, and active Destination) stay between 8 and [targetMaxPois].
+         */
+        fun computeDynamicRangeAndPois(
+            candidates: List<ClairvoyanceProtocol.NearbyPoi>,
+            currentRangeM: Int,
+            targetMaxPois: Int,
+            priorityOrder: List<ClairvoyanceProtocol.PoiCategory> = ClairvoyanceProtocol.PoiCategory.DEFAULT_ORDER,
+            destination: ClairvoyanceProtocol.NearbyPoi? = null,
+            parking: ClairvoyanceProtocol.NearbyPoi? = null,
+            home: ClairvoyanceProtocol.NearbyPoi? = null,
+        ): Pair<Int, List<ClairvoyanceProtocol.NearbyPoi>> {
+            val maxP = targetMaxPois.coerceIn(MIN_COMPASS_POIS, 64)
+            var rangeM = currentRangeM.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+            val normalWithinMax = candidates
+                .asSequence()
+                .filter { !it.isDestination && !it.isParking && !it.isHome }
+                .filter { cand ->
+                    if (destination != null && (destination.lat != 0.0 || destination.lon != 0.0) &&
+                        ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, destination.lat, destination.lon) <= 20.0
+                    ) return@filter false
+                    if (home != null && (home.lat != 0.0 || home.lon != 0.0) &&
+                        ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, home.lat, home.lon) <= 20.0
+                    ) return@filter false
+                    if (parking != null && (parking.lat != 0.0 || parking.lon != 0.0) &&
+                        ClairvoyanceProtocol.haversineMeters(cand.lat, cand.lon, parking.lat, parking.lon) <= 20.0
+                    ) return@filter false
+                    true
+                }
+                .distinctBy { it.id.ifBlank { "${it.name}:${it.lat}:${it.lon}" } }
+                .filter { it.distanceMeters <= MAX_RANGE_METERS }
+                .sortedBy { it.distanceMeters }
+                .toList()
+
+            val countInRange = normalWithinMax.count { it.distanceMeters <= rangeM }
+            rangeM = when {
+                normalWithinMax.size < MIN_COMPASS_POIS -> MAX_RANGE_METERS
+                countInRange < MIN_COMPASS_POIS ->
+                    (normalWithinMax[MIN_COMPASS_POIS - 1].distanceMeters + 50).coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+                countInRange > maxP ->
+                    normalWithinMax[maxP - 1].distanceMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+                else -> rangeM
+            }
+
+            val selected = ClairvoyanceProtocol.selectPrioritizedPois(
+                candidates = candidates,
+                maxPois = maxP,
+                rangeMeters = rangeM,
+                priorityOrder = priorityOrder,
+                destination = destination,
+                parking = parking,
+                home = home,
+            )
+            return rangeM to selected
+        }
     }
 }

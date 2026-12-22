@@ -40,7 +40,7 @@ class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
         val hasHeadingMode = intent.hasExtra("heading_mode")
         val headingMode = intent.getIntExtra("heading_mode", 0)
         val hasMaxPois = intent.hasExtra("max_pois")
-        val maxPois = intent.getIntExtra("max_pois", 24).coerceIn(6, 64)
+        val maxPois = intent.getIntExtra("max_pois", 24).coerceIn(8, 64)
         val hasBtAddr = intent.hasExtra("parking_bt_address")
         val btAddr = intent.getStringExtra("parking_bt_address")?.trim()?.takeIf { it.isNotEmpty() }
         val btName = intent.getStringExtra("parking_bt_name")?.trim()?.takeIf { it.isNotEmpty() }

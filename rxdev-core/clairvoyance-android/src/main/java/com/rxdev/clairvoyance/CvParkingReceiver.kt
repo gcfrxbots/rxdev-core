@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,34 +74,48 @@ class CvParkingReceiver : BroadcastReceiver() {
                     try {
                         val loc = captureBestParkingLocation(appCtx, timeoutMs = 8_000L, minSampleMs = 1_500L)
                         if (loc != null) {
-                            store.update { cur ->
-                                cur.copy(
-                                    savedParkingLat = loc.latitude,
-                                    savedParkingLon = loc.longitude,
-                                    savedParkingAtMs = System.currentTimeMillis(),
-                                    parkingBtConnectedSinceMs = 0L,
-                                )
-                            }
-                            Log.i(TAG, "Saved parking location on BT disconnect ($deviceAddr, acc=${loc.accuracy}m)")
+                            val home = store.load().homeLocation
+                            val nearHome = home != null && (home.lat != 0.0 || home.lon != 0.0) &&
+                                ClairvoyanceProtocol.haversineMeters(loc.latitude, loc.longitude, home.lat, home.lon) <= HOME_PARKING_EXCLUSION_METERS
+                            if (nearHome) {
+                                Log.i(TAG, "Skipping parking save on BT disconnect: within 0.5 mi of Home")
+                            } else {
+                                store.update { cur ->
+                                    cur.copy(
+                                        savedParkingLat = loc.latitude,
+                                        savedParkingLon = loc.longitude,
+                                        savedParkingAtMs = System.currentTimeMillis(),
+                                        parkingBtConnectedSinceMs = 0L,
+                                    )
+                                }
+                                Log.i(TAG, "Saved parking location on BT disconnect ($deviceAddr, acc=${loc.accuracy}m)")
 
-                            val needsRefine = loc.accuracy > 20f || (loc.hasSpeed() && loc.speed > 2.0f)
-                            if (needsRefine && app != null) {
-                                val initAcc = loc.accuracy
-                                app.scope.launch(Dispatchers.IO) {
-                                    val refined = captureBestParkingLocation(appCtx, timeoutMs = 12_000L, minSampleMs = 2_000L)
-                                        ?: return@launch
-                                    val curAfter = store.load()
-                                    if (curAfter.parkingBtConnectedSinceMs != 0L) return@launch
-                                    if (refined.accuracy < initAcc) {
-                                        store.update { cur ->
-                                            cur.copy(
-                                                savedParkingLat = refined.latitude,
-                                                savedParkingLon = refined.longitude,
-                                                savedParkingAtMs = System.currentTimeMillis(),
-                                                parkingBtConnectedSinceMs = 0L,
-                                            )
+                                val needsRefine = loc.accuracy > 20f || (loc.hasSpeed() && loc.speed > 2.0f)
+                                if (needsRefine && app != null) {
+                                    val initAcc = loc.accuracy
+                                    app.scope.launch(Dispatchers.IO) {
+                                        val refined = captureBestParkingLocation(appCtx, timeoutMs = 12_000L, minSampleMs = 2_000L)
+                                            ?: return@launch
+                                        val curAfter = store.load()
+                                        if (curAfter.parkingBtConnectedSinceMs != 0L) return@launch
+                                        val homeAfter = curAfter.homeLocation
+                                        val refinedNearHome = homeAfter != null && (homeAfter.lat != 0.0 || homeAfter.lon != 0.0) &&
+                                            ClairvoyanceProtocol.haversineMeters(refined.latitude, refined.longitude, homeAfter.lat, homeAfter.lon) <= HOME_PARKING_EXCLUSION_METERS
+                                        if (refinedNearHome) {
+                                            Log.i(TAG, "Skipping refined parking save: within 0.5 mi of Home")
+                                            return@launch
                                         }
-                                        app.repository.onParkingChanged()
+                                        if (refined.accuracy < initAcc) {
+                                            store.update { cur ->
+                                                cur.copy(
+                                                    savedParkingLat = refined.latitude,
+                                                    savedParkingLon = refined.longitude,
+                                                    savedParkingAtMs = System.currentTimeMillis(),
+                                                    parkingBtConnectedSinceMs = 0L,
+                                                )
+                                            }
+                                            app.repository.onParkingChanged()
+                                        }
                                     }
                                 }
                             }
@@ -120,6 +135,7 @@ class CvParkingReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "CvParkingReceiver"
+        const val HOME_PARKING_EXCLUSION_METERS = 804.672 // 0.5 miles
         private const val MAX_FRESH_AGE_NANOS = 15_000_000_000L
         private const val MAX_FALLBACK_AGE_NANOS = 120_000_000_000L
         private const val TIGHT_ACCURACY_METERS = 15f

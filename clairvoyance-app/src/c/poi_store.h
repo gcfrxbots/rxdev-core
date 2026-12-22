@@ -11,6 +11,7 @@ typedef struct {
   uint8_t priority_rank;
   bool is_destination;
   bool is_parking;
+  bool is_home;
   char name[MAX_POI_NAME_BYTES + 1];
 } ClairvoyancePoi;
 

@@ -1492,17 +1492,10 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
       }
       kick_anim();
     } else if (s_mode == ModeList && was_compass) {
-      if (compass_ui_is_paused()) {
-        int16_t hit_idx = compass_ui_hit_test_poi(ev->x);
-        if (hit_idx >= 0) {
-          s_pending_dest_poi_idx = hit_idx;
-          s_mode = ModeConfirmDest;
-          compass_ui_extend_pause(2500);
-        } else {
-          compass_ui_trigger_pause();
-        }
-      } else if (compass_ui_has_manual_offset()) {
-        compass_ui_reset_manual_offset();
+      int16_t hit_idx = compass_ui_hit_test_poi(ev->x);
+      if (hit_idx >= 0) {
+        s_pending_dest_poi_idx = hit_idx;
+        s_mode = ModeConfirmDest;
       } else {
         compass_ui_trigger_pause();
       }

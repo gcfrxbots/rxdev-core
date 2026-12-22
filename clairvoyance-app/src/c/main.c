@@ -2,10 +2,12 @@
 #include "comm.h"
 #include "poi_store.h"
 #include "protocol.h"
+#include "compass_ui.h"
 #include "quest_overlay.h"
 
 static void on_data_updated(void) {
   light_enable(poi_store_get()->keep_backlight);
+  compass_ui_sync_range(poi_store_get()->range_m);
   quest_overlay_mark_dirty();
 }
 

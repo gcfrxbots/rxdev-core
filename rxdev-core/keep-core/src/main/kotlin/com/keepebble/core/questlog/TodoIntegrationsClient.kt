@@ -23,6 +23,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
+class GoogleTasksScopeException(message: String) : IOException(message)
+
 /**
  * HTTP client for Todoist REST v2, TickTick Open API v1, and Google Tasks API v1.
  * All calls use direct user API/OAuth tokens stored encrypted on the phone.
@@ -221,7 +223,18 @@ class TodoIntegrationsClient(
 
             val listIds = httpClient.newCall(listsReq).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
-                if (!res.isSuccessful) throw IOException("Google Tasks HTTP ${res.code}: ${raw.take(160)}")
+                if (!res.isSuccessful) {
+                    if ((res.code == 403 || res.code == 401) &&
+                        (raw.contains("insufficient", ignoreCase = true) ||
+                            raw.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true))
+                    ) {
+                        throw GoogleTasksScopeException(
+                            "Google Tasks token is missing the Tasks scope (https://www.googleapis.com/auth/tasks). " +
+                                "Open Settings -> Keys to add a valid Google Tasks OAuth token.",
+                        )
+                    }
+                    throw IOException("Google Tasks HTTP ${res.code}: ${raw.take(160)}")
+                }
                 val root = json.parseToJsonElement(raw).jsonObject
                 (root["items"] as? JsonArray)?.mapNotNull {
                     (it as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() }

@@ -196,10 +196,13 @@ object ClairvoyanceProtocol {
 
     const val ICON_QUEST_MARKER = 0
     const val ICON_PARKING_CAR = 1
+    const val ICON_HOME = 24
     const val ICON_DEFAULT_LANDMARK = 63
     const val POI_FLAG_DESTINATION = 0x80
     const val POI_FLAG_PARKING = 0x40
+    const val POI_FLAG_HOME = 0x20
     const val PARKING_POI_ID = "saved_parking_location"
+    const val HOME_POI_ID = "saved_home_location"
 
     const val MAX_POIS_PROTOCOL = 64
     const val MAX_POI_NAME_BYTES = 36
@@ -241,6 +244,7 @@ object ClairvoyanceProtocol {
         val priorityRank: Int = 6,
         val isDestination: Boolean = false,
         val isParking: Boolean = false,
+        val isHome: Boolean = false,
     )
 
     private const val EARTH_RADIUS_METERS = 6_371_000.0
@@ -371,6 +375,7 @@ object ClairvoyanceProtocol {
         destination: NearbyPoi? = null,
         parking: NearbyPoi? = null,
         excludedIds: Set<String> = emptySet(),
+        home: NearbyPoi? = null,
     ): List<NearbyPoi> {
         val cap = maxPois.coerceIn(0, MAX_POIS_PROTOCOL)
         if (cap == 0) return emptyList()
@@ -381,18 +386,32 @@ object ClairvoyanceProtocol {
                 destination.id == PARKING_POI_ID ||
                 haversineMeters(destination.lat, destination.lon, parking.lat, parking.lon) <= 20.0
             )
+        val sameDestAndHome = destination != null && home != null && !sameDestAndParking && (
+            destination.isHome ||
+                destination.id == HOME_POI_ID ||
+                ((destination.lat != 0.0 || destination.lon != 0.0) &&
+                    (home.lat != 0.0 || home.lon != 0.0) &&
+                    haversineMeters(destination.lat, destination.lon, home.lat, home.lon) <= 20.0)
+            )
+        val sameParkingAndHome = parking != null && home != null && (
+            (parking.lat != 0.0 || parking.lon != 0.0) &&
+                (home.lat != 0.0 || home.lon != 0.0) &&
+                haversineMeters(parking.lat, parking.lon, home.lat, home.lon) <= 20.0
+            )
 
         val destEntry = destination?.let { d ->
             val resolvedIsParking = sameDestAndParking || d.isParking
+            val resolvedIsHome = !resolvedIsParking && (sameDestAndHome || d.isHome)
             val resolvedIcon = when {
                 resolvedIsParking -> ICON_PARKING_CAR
+                resolvedIsHome -> ICON_HOME
                 d.iconId in 2..63 -> d.iconId
                 else -> ICON_QUEST_MARKER
             }
-            val resolvedName = if (resolvedIsParking) {
-                "Parked Car"
-            } else {
-                d.name.trim().ifEmpty { "Destination" }
+            val resolvedName = when {
+                resolvedIsParking -> "Parked Car"
+                resolvedIsHome -> d.name.trim().ifEmpty { "Home" }
+                else -> d.name.trim().ifEmpty { "Destination" }
             }
             d.copy(
                 name = resolvedName,
@@ -400,6 +419,7 @@ object ClairvoyanceProtocol {
                 priorityRank = 0,
                 isDestination = true,
                 isParking = resolvedIsParking,
+                isHome = resolvedIsHome,
             )
         }
 
@@ -411,28 +431,52 @@ object ClairvoyanceProtocol {
                 priorityRank = 0,
                 isDestination = false,
                 isParking = true,
+                isHome = false,
             )
         } else {
             null
         }
 
-        val specialEntries = listOfNotNull(destEntry, parkingEntry).take(cap)
-        val remainingCap = cap - specialEntries.size
-        if (remainingCap <= 0 || candidates.isEmpty()) {
+        val homeEntry = if (home != null && !sameDestAndHome && !sameParkingAndHome) {
+            home.copy(
+                id = HOME_POI_ID,
+                name = home.name.trim().ifEmpty { "Home" },
+                iconId = ICON_HOME,
+                priorityRank = 0,
+                isDestination = false,
+                isParking = false,
+                isHome = true,
+            )
+        } else {
+            null
+        }
+
+        val specialEntries = listOfNotNull(destEntry, parkingEntry, homeEntry)
+        val remainingCap = cap
+        if (candidates.isEmpty()) {
             return specialEntries
         }
 
         val rankLookup = priorityOrder.withIndex().associate { it.value to it.index }
         val normalized = candidates
             .asSequence()
-            .filter { !it.isDestination && !it.isParking }
+            .filter { !it.isDestination && !it.isParking && !it.isHome }
             .filter { cand -> excludedIds.isEmpty() || cand.id !in excludedIds }
             .filter { cand ->
-                if (destEntry == null) return@filter true
-                if (cand.id.isNotBlank() && cand.id == destEntry.id) return@filter false
-                if (destEntry.lat != 0.0 || destEntry.lon != 0.0) {
-                    if (haversineMeters(cand.lat, cand.lon, destEntry.lat, destEntry.lon) <= 20.0) {
-                        return@filter false
+                if (destEntry != null) {
+                    if (cand.id.isNotBlank() && cand.id == destEntry.id) return@filter false
+                    if (destEntry.lat != 0.0 || destEntry.lon != 0.0) {
+                        if (haversineMeters(cand.lat, cand.lon, destEntry.lat, destEntry.lon) <= 20.0) {
+                            return@filter false
+                        }
+                    }
+                }
+                if (homeEntry != null) {
+                    if (cand.id.isNotBlank() && cand.id == homeEntry.id) return@filter false
+                    if (homeEntry.lat != 0.0 || homeEntry.lon != 0.0) {
+                        if (haversineMeters(cand.lat, cand.lon, homeEntry.lat, homeEntry.lon) <= 20.0) {
+                            return@filter false
+                        }
                     }
                 }
                 true
@@ -608,6 +652,7 @@ object ClairvoyanceProtocol {
     private fun encodePoiRecord(poi: NearbyPoi): ByteArray {
         val defaultLabel = when {
             poi.isParking -> "Parked Car"
+            poi.isHome -> "Home"
             poi.isDestination -> "Destination"
             else -> "Unknown"
         }
@@ -619,13 +664,15 @@ object ClairvoyanceProtocol {
         val dist = poi.distanceMeters.coerceIn(0, 65535)
         val iconId = when {
             poi.isParking -> ICON_PARKING_CAR
+            poi.isHome -> ICON_HOME
             poi.isDestination -> if (poi.iconId == ICON_PARKING_CAR || poi.iconId !in 0..63) ICON_QUEST_MARKER else poi.iconId
             poi.iconId == ICON_QUEST_MARKER || poi.iconId == ICON_PARKING_CAR -> ICON_DEFAULT_LANDMARK
             else -> poi.iconId.coerceIn(2, 63)
         }
         val meta = (poi.priorityRank.coerceIn(0, 15)) or
             (if (poi.isDestination) POI_FLAG_DESTINATION else 0) or
-            (if (poi.isParking) POI_FLAG_PARKING else 0)
+            (if (poi.isParking) POI_FLAG_PARKING else 0) or
+            (if (poi.isHome) POI_FLAG_HOME else 0)
 
         val rec = ByteArray(recordLen)
         rec[0] = (bearing and 0xFF).toByte()
@@ -657,9 +704,11 @@ object ClairvoyanceProtocol {
             pos += nameLen
             val isDest = (meta and POI_FLAG_DESTINATION) != 0
             val isPark = (meta and POI_FLAG_PARKING) != 0
+            val isHome = (meta and POI_FLAG_HOME) != 0
             val rank = meta and 0x0F
             val resolvedIcon = when {
                 isPark -> ICON_PARKING_CAR
+                isHome -> ICON_HOME
                 isDest -> if (iconId == ICON_PARKING_CAR || iconId >= 64) ICON_QUEST_MARKER else iconId
                 iconId == ICON_QUEST_MARKER || iconId == ICON_PARKING_CAR || iconId >= 64 -> ICON_DEFAULT_LANDMARK
                 else -> iconId
@@ -676,6 +725,7 @@ object ClairvoyanceProtocol {
                     priorityRank = rank,
                     isDestination = isDest,
                     isParking = isPark,
+                    isHome = isHome,
                 ),
             )
         }

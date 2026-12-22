@@ -26,9 +26,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
@@ -80,14 +84,19 @@ internal fun ClairvoyanceSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Watch", "Parking", "Sources", "Keys")
+    var pebbleExpanded by remember { mutableStateOf(true) }
+    val tabs = listOf("Watch", "Compass", "Parking", "Sources", "Keys")
 
     // Snappy local state for smooth toggles & sliders
     var backlightOn by remember { mutableStateOf(state.settings.keepBacklightOnWatch) }
     var headingMode by remember { mutableIntStateOf(state.settings.headingMode) }
-    var rangeSlider by remember { mutableFloatStateOf(state.settings.rangeMeters.toFloat()) }
-    var maxPoisSlider by remember { mutableFloatStateOf(state.settings.maxPois.toFloat()) }
+    var rangeSlider by remember { mutableFloatStateOf(state.rangeMeters.toFloat().coerceIn(150f, 16094f)) }
+    var maxPoisSlider by remember { mutableFloatStateOf(state.settings.maxPois.toFloat().coerceIn(8f, 64f)) }
     var arrivalOn by remember { mutableStateOf(state.settings.arrivalNotifyEnabled) }
+
+    LaunchedEffect(state.rangeMeters) {
+        rangeSlider = state.rangeMeters.toFloat().coerceIn(150f, 16094f)
+    }
 
     var calOn by remember { mutableStateOf(state.settings.calendarEnabled) }
     var todoistOn by remember { mutableStateOf(state.settings.todoistEnabled) }
@@ -173,17 +182,17 @@ internal fun ClairvoyanceSettingsScreen(
             )
         }
 
-        // Crisp RPG 4-tab bar
+        // Crisp RPG 5-tab bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(CvObsidian)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             tabs.forEachIndexed { idx, label ->
                 val active = selectedTab == idx
-                val shape = remember { OblivionShape(6f) }
+                val shape = remember { OblivionShape(5f) }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -194,14 +203,14 @@ internal fun ClairvoyanceSettingsScreen(
                             shape = shape,
                         )
                         .clickable { selectedTab = idx }
-                        .padding(vertical = 8.dp),
+                        .padding(horizontal = 2.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = label,
                         fontFamily = FontFamily.Serif,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 13.sp,
+                        fontSize = 11.sp,
                         color = if (active) CvParchmentLight else CvParchment.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -223,63 +232,235 @@ internal fun ClairvoyanceSettingsScreen(
             when (selectedTab) {
                 // ── TAB 0: WATCH ────────────────────────────────────────────────
                 0 -> {
+                    val channel = state.settings.updateChannel
+                    val isDev = channel == "dev"
+                    val badgeShape = remember { OblivionShape(4f) }
+
                     OblivionCard(
                         containerColor = CvParchmentLight,
                         modifier = Modifier.fillMaxWidth(),
-                        borderColor = if (state.watchActive) CvSage else CvBrassDark.copy(alpha = 0.6f),
+                        borderColor = if (state.watchActive) CvSage else CvBrassDark.copy(alpha = 0.7f),
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Watch,
-                                    contentDescription = null,
-                                    tint = if (state.watchActive) CvSage else CvCrimson,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (state.watchActive) "Pebble Connected" else "Watch Idle",
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = CvObsidian,
-                                )
-                            }
-                            Text(
-                                text = if (state.watchActive) {
-                                    "Clairvoyance is active on your Pebble. Changes below sync directly to the watch."
-                                } else {
-                                    "Open Clairvoyance on your Pebble to sync quests, compass data, and settings live."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CvMutedInk,
-                            )
-                            OblivionButton(
-                                onClick = {
-                                    scope.launch {
-                                        repo.pushWatchSettingsNow()
-                                        repo.refreshAll(pushToWatch = true)
-                                    }
-                                },
-                                containerColor = CvCrimson,
-                                contentColor = CvParchmentLight,
-                                modifier = Modifier.fillMaxWidth(),
+                            // Collapsible "Pebble" dropdown header
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { pebbleExpanded = !pebbleExpanded }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Watch,
+                                        contentDescription = null,
+                                        tint = if (state.watchActive) CvSage else CvCrimson,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Pebble",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = CvObsidian,
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (state.watchActive) "Connected" else "Idle",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (state.watchActive) Color.White else CvMutedInk,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .background(if (state.watchActive) CvSage else CvParchment, badgeShape)
+                                            .border(0.8.dp, if (state.watchActive) CvSage else CvBrassDark.copy(alpha = 0.4f), badgeShape)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Sync Watch Now", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Icon(
+                                        imageVector = if (pebbleExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (pebbleExpanded) "Collapse Pebble settings" else "Expand Pebble settings",
+                                        tint = CvObsidian,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+
+                            if (pebbleExpanded) {
+                                HorizontalDivider(color = CvBrassDark.copy(alpha = 0.3f))
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = if (state.watchActive) {
+                                            "Clairvoyance is active on your Pebble. Changes below sync directly to the watch."
+                                        } else {
+                                            "Open Clairvoyance on your Pebble to sync quests, compass data, and settings live."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = CvMutedInk,
+                                    )
+                                    OblivionButton(
+                                        onClick = {
+                                            scope.launch {
+                                                repo.pushWatchSettingsNow()
+                                                repo.refreshAll(pushToWatch = true)
+                                            }
+                                        },
+                                        containerColor = CvCrimson,
+                                        contentColor = CvParchmentLight,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Sync Watch Now", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                                    Text("Display & Sensor", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                                    ToggleRow("Keep Watch Backlight On", backlightOn) {
+                                        backlightOn = it
+                                        repo.updateSettings { s -> s.copy(keepBacklightOnWatch = it) }
+                                        repo.pushWatchSettingsNow()
+                                    }
+
+                                    Text("Compass Sensor Source", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = CvObsidian)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        val watchSel = headingMode != 2
+                                        OblivionButton(
+                                            onClick = {
+                                                headingMode = 0
+                                                repo.setHeadingMode(0)
+                                            },
+                                            containerColor = if (watchSel) CvCrimson else CvParchment,
+                                            contentColor = if (watchSel) CvParchmentLight else CvObsidian,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text("Watch Compass", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                        }
+                                        OblivionButton(
+                                            onClick = {
+                                                headingMode = 2
+                                                repo.setHeadingMode(2)
+                                            },
+                                            containerColor = if (!watchSel) CvCrimson else CvParchment,
+                                            contentColor = if (!watchSel) CvParchmentLight else CvObsidian,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text("Phone Compass", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                                    Text("Clairvoyance Watchapp", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OblivionButton(
+                                            onClick = { repo.setUpdateChannel("main") },
+                                            containerColor = if (!isDev) CvCrimson else CvParchment,
+                                            contentColor = if (!isDev) CvParchmentLight else CvObsidian,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text("Main (Stable)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                                        }
+                                        OblivionButton(
+                                            onClick = { repo.setUpdateChannel("dev") },
+                                            containerColor = if (isDev) CvCrimson else CvParchment,
+                                            contentColor = if (isDev) CvParchmentLight else CvObsidian,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text("Dev", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                                        }
+                                    }
+                                    if (isDev) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(CvCrimson.copy(alpha = 0.12f), OblivionShape(5f))
+                                                .border(1.dp, CvCrimson, OblivionShape(5f))
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Default.Warning, contentDescription = null, tint = CvCrimson, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Only use this if you know what you're doing",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = CvCrimson,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                    val verLine = buildString {
+                                        append("Installed: ")
+                                        append(state.settings.installedWatchVersion.ifBlank { "Unknown" }.let { if (it.startsWith("v") || it == "Unknown") it else "v$it" })
+                                        state.latestWatchVersion?.let { append(" · Latest ($channel): v$it") }
+                                    }
+                                    Text(verLine, style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.SemiBold)
+                                    state.latestWatchNotes?.takeIf { it.isNotBlank() }?.let { notes ->
+                                        Text(notes, style = MaterialTheme.typography.bodySmall, color = CvMutedInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    state.watchUpdateStatus?.let { status ->
+                                        Text(status, style = MaterialTheme.typography.bodySmall, color = if (state.watchUpdateAvailable) CvCrimson else CvSage, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OblivionButton(
+                                            onClick = { scope.launch { repo.checkForWatchappUpdate(silent = false) } },
+                                            containerColor = CvParchment,
+                                            contentColor = CvObsidian,
+                                            enabled = !state.watchUpdateChecking && !state.watchUpdateInstalling,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text(if (state.watchUpdateChecking) "Checking..." else "Check Update", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                        }
+                                        OblivionButton(
+                                            onClick = { repo.installLatestWatchapp(context) },
+                                            containerColor = CvCrimson,
+                                            contentColor = CvParchmentLight,
+                                            enabled = !state.watchUpdateInstalling,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Row(modifier = Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(if (state.watchUpdateInstalling) "Downloading..." else "Install on Pebble", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
+                    Text(
+                        text = "Additional watch platforms can be added here later.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CvMutedInk,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                }
+
+                // ── TAB 1: COMPASS (PHONE & WATCH) ──────────────────────────────
+                1 -> {
                     OblivionCard(
                         containerColor = CvParchmentLight,
                         modifier = Modifier.fillMaxWidth(),
@@ -288,164 +469,133 @@ internal fun ClairvoyanceSettingsScreen(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("Compass & Display", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
-                            ToggleRow("Keep Watch Backlight On", backlightOn) {
-                                backlightOn = it
-                                repo.updateSettings { s -> s.copy(keepBacklightOnWatch = it) }
-                                repo.pushWatchSettingsNow()
-                            }
-                            ToggleRow("5-min Arrival Notification", arrivalOn) {
-                                arrivalOn = it
-                                repo.updateSettings { s -> s.copy(arrivalNotifyEnabled = it) }
-                            }
-
-                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
-                            Text("Compass Sensor Source", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = CvObsidian)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                val watchSel = headingMode != 2
-                                OblivionButton(
-                                    onClick = {
-                                        headingMode = 0
-                                        repo.setHeadingMode(0)
-                                    },
-                                    containerColor = if (watchSel) CvCrimson else CvParchment,
-                                    contentColor = if (watchSel) CvParchmentLight else CvObsidian,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Watch Compass", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
-                                }
-                                OblivionButton(
-                                    onClick = {
-                                        headingMode = 2
-                                        repo.setHeadingMode(2)
-                                    },
-                                    containerColor = if (!watchSel) CvCrimson else CvParchment,
-                                    contentColor = if (!watchSel) CvParchmentLight else CvObsidian,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Phone Compass", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
-                                }
-                            }
-
-                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Compass Range", style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.Bold)
-                                Text(ClairvoyanceProtocol.formatDistanceImperial(rangeSlider.toInt()), style = MaterialTheme.typography.bodySmall, color = CvCrimson, fontWeight = FontWeight.Bold)
-                            }
-                            Slider(
-                                value = rangeSlider,
-                                onValueChange = { rangeSlider = it },
-                                onValueChangeFinished = { repo.adjustRange(rangeSlider.toInt()) },
-                                valueRange = 150f..12000f,
-                                colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
+                            Text("Shared Compass Settings", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = CvObsidian)
+                            Text(
+                                text = "Applies to both the phone and watch compasses. Home and Parked Car always stay visible regardless of range.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
                             )
 
+                            val activeRangeStr = ClairvoyanceProtocol.formatDistanceImperial(state.rangeMeters)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(CvParchment, OblivionShape(5f))
+                                    .border(1.dp, CvBrassDark.copy(alpha = 0.45f), OblivionShape(5f))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = "Active Range: $activeRangeStr · Auto-scales every 4s for 8–${maxPoisSlider.toInt()} POIs, max 10 mi",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CvCrimson,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+
+                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Max POIs on Watch", style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.Bold)
+                                Text("Max POIs (Phone & Watch)", style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.Bold)
                                 Text("${maxPoisSlider.toInt()}", style = MaterialTheme.typography.bodySmall, color = CvCrimson, fontWeight = FontWeight.Bold)
                             }
                             Slider(
                                 value = maxPoisSlider,
                                 onValueChange = { maxPoisSlider = it },
                                 onValueChangeFinished = { repo.setMaxPois(maxPoisSlider.toInt()) },
-                                valueRange = 6f..64f,
+                                valueRange = 8f..64f,
                                 colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
                             )
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Target Compass Range", style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.Bold)
+                                Text(ClairvoyanceProtocol.formatDistanceImperial(rangeSlider.toInt()), style = MaterialTheme.typography.bodySmall, color = CvCrimson, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = rangeSlider,
+                                onValueChange = { rangeSlider = it },
+                                onValueChangeFinished = { repo.adjustRange(rangeSlider.toInt()) },
+                                valueRange = 150f..16094f,
+                                colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
+                            )
+
+                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                            ToggleRow("5-min Arrival Notification", arrivalOn) {
+                                arrivalOn = it
+                                repo.updateSettings { s -> s.copy(arrivalNotifyEnabled = it) }
+                            }
                         }
                     }
 
-                    // Watchapp Updater (Main / Dev channel with disclaimer)
-                    val channel = state.settings.updateChannel
-                    val isDev = channel == "dev"
+                    // POI Priority Order card
+                    val orderedCategories = remember(state.settings.poiPriorityOrder) {
+                        val mapped = state.settings.poiPriorityOrder.mapNotNull { ClairvoyanceProtocol.PoiCategory.fromId(it) }.distinct()
+                        val missing = ClairvoyanceProtocol.PoiCategory.DEFAULT_ORDER.filterNot { it in mapped }
+                        mapped + missing
+                    }
                     OblivionCard(
                         containerColor = CvParchmentLight,
                         modifier = Modifier.fillMaxWidth(),
-                        borderColor = if (isDev) CvCrimson else CvBrassDark.copy(alpha = 0.6f),
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Clairvoyance Watchapp", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OblivionButton(
-                                    onClick = { repo.setUpdateChannel("main") },
-                                    containerColor = if (!isDev) CvCrimson else CvParchment,
-                                    contentColor = if (!isDev) CvParchmentLight else CvObsidian,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Main (Stable)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
-                                }
-                                OblivionButton(
-                                    onClick = { repo.setUpdateChannel("dev") },
-                                    containerColor = if (isDev) CvCrimson else CvParchment,
-                                    contentColor = if (isDev) CvParchmentLight else CvObsidian,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Dev", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
-                                }
-                            }
-                            if (isDev) {
+                            Text("POI Priority Order", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            Text(
+                                text = "Higher-priority categories appear farther away; lower-priority items only show closeby.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                            )
+                            orderedCategories.forEachIndexed { idx, cat ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(CvCrimson.copy(alpha = 0.12f), OblivionShape(5f))
-                                        .border(1.dp, CvCrimson, OblivionShape(5f))
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        .background(CvParchment, OblivionShape(5f))
+                                        .border(0.8.dp, CvBrassDark.copy(alpha = 0.35f), OblivionShape(5f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = CvCrimson, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Only use this if you know what you're doing",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = CvCrimson,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                            val verLine = buildString {
-                                append("Installed: ")
-                                append(state.settings.installedWatchVersion.ifBlank { "Unknown" }.let { if (it.startsWith("v") || it == "Unknown") it else "v$it" })
-                                state.latestWatchVersion?.let { append(" · Latest ($channel): v$it") }
-                            }
-                            Text(verLine, style = MaterialTheme.typography.bodySmall, color = CvObsidian, fontWeight = FontWeight.SemiBold)
-                            state.latestWatchNotes?.takeIf { it.isNotBlank() }?.let { notes ->
-                                Text(notes, style = MaterialTheme.typography.bodySmall, color = CvMutedInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            state.watchUpdateStatus?.let { status ->
-                                Text(status, style = MaterialTheme.typography.bodySmall, color = if (state.watchUpdateAvailable) CvCrimson else CvSage, fontWeight = FontWeight.Bold)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OblivionButton(
-                                    onClick = { scope.launch { repo.checkForWatchappUpdate(silent = false) } },
-                                    containerColor = CvParchment,
-                                    contentColor = CvObsidian,
-                                    enabled = !state.watchUpdateChecking && !state.watchUpdateInstalling,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(if (state.watchUpdateChecking) "Checking..." else "Check Update", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
-                                }
-                                OblivionButton(
-                                    onClick = { repo.installLatestWatchapp(context) },
-                                    containerColor = CvCrimson,
-                                    contentColor = CvParchmentLight,
-                                    enabled = !state.watchUpdateInstalling,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Row(modifier = Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(if (state.watchUpdateInstalling) "Downloading..." else "Install on Pebble", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${idx + 1}. ${cat.displayName}",
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = CvObsidian,
+                                        )
+                                        Text(
+                                            text = cat.examples,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CvMutedInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Row {
+                                        IconButton(
+                                            onClick = { repo.movePoiPriority(cat.id, -1) },
+                                            enabled = idx > 0,
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowUpward,
+                                                contentDescription = "Move up",
+                                                tint = if (idx > 0) CvCrimson else CvMutedInk.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { repo.movePoiPriority(cat.id, 1) },
+                                            enabled = idx < orderedCategories.lastIndex,
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowDownward,
+                                                contentDescription = "Move down",
+                                                tint = if (idx < orderedCategories.lastIndex) CvCrimson else CvMutedInk.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -453,8 +603,8 @@ internal fun ClairvoyanceSettingsScreen(
                     }
                 }
 
-                // ── TAB 1: PARKING ──────────────────────────────────────────────
-                1 -> {
+                // ── TAB 2: PARKING ──────────────────────────────────────────────
+                2 -> {
                     val hasSaved = state.settings.hasSavedParking
                     val distText = remember(state.settings.savedParkingLat, state.settings.savedParkingLon, state.userLat, state.userLon) {
                         if (hasSaved && state.userLat != null && state.userLon != null) {
@@ -648,8 +798,8 @@ internal fun ClairvoyanceSettingsScreen(
                     }
                 }
 
-                // ── TAB 2: SOURCES ──────────────────────────────────────────────
-                2 -> {
+                // ── TAB 3: SOURCES ──────────────────────────────────────────────
+                3 -> {
                     OblivionCard(
                         containerColor = CvParchmentLight,
                         modifier = Modifier.fillMaxWidth(),
@@ -724,8 +874,8 @@ internal fun ClairvoyanceSettingsScreen(
                     }
                 }
 
-                // ── TAB 3: KEYS ─────────────────────────────────────────────────
-                3 -> {
+                // ── TAB 4: KEYS ─────────────────────────────────────────────────
+                4 -> {
                     OblivionCard(
                         containerColor = CvParchmentLight,
                         modifier = Modifier.fillMaxWidth(),

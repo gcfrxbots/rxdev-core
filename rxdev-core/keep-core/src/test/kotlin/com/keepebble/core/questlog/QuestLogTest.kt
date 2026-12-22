@@ -140,4 +140,26 @@ class QuestLogTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `TodoIntegrationsClient throws GoogleTasksScopeException on 403 insufficient scopes`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(
+                MockResponse().setResponseCode(403).setBody(
+                    """{"error":{"code":403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}""",
+                ),
+            )
+            val client = TodoIntegrationsClient(
+                googleTasksBaseUrl = server.url("").toString().trimEnd('/'),
+            )
+            val res = client.fetchGoogleTasks("keep_only_token")
+            assertTrue(res.isFailure)
+            assertTrue(res.exceptionOrNull() is GoogleTasksScopeException)
+            assertTrue(res.exceptionOrNull()!!.message!!.contains("auth/tasks"))
+        } finally {
+            server.shutdown()
+        }
+    }
 }

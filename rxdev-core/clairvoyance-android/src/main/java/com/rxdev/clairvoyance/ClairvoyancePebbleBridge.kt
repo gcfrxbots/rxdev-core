@@ -116,9 +116,9 @@ class ClairvoyancePebbleBridge(
         send(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_STATE),
-                ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 12000).toUShort()),
+                ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()),
                 ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
-                ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(6, 64).toUByte()),
+                ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(8, 64).toUByte()),
                 ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
             ),
         )
@@ -161,18 +161,21 @@ class ClairvoyancePebbleBridge(
     }
 
     suspend fun sendPoiBatches(pois: List<ClairvoyanceProtocol.NearbyPoi>, settings: CvSettings) {
-        val bytes = ClairvoyanceProtocol.packPoiBatch(pois)
-        send(
-            mapOf(
-                ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_POI_BATCH),
-                ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 12000).toUShort()),
-                ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
-                ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(6, 64).toUByte()),
-                ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
-                ClairvoyanceProtocol.KEY_BATCH_APPEND to PebbleDictionaryItem.UInt8(0u),
-                ClairvoyanceProtocol.KEY_POI_BATCH to PebbleDictionaryItem.Bytes(bytes),
-            ),
-        )
+        val chunks = ClairvoyanceProtocol.packPoiBatches(pois, maxBytesPerChunk = 800)
+        chunks.forEachIndexed { idx, bytes ->
+            send(
+                mapOf(
+                    ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_POI_BATCH),
+                    ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()),
+                    ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
+                    ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(8, 64).toUByte()),
+                    ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
+                    ClairvoyanceProtocol.KEY_BATCH_APPEND to PebbleDictionaryItem.UInt8(if (idx == 0) 0u else 1u),
+                    ClairvoyanceProtocol.KEY_POI_BATCH to PebbleDictionaryItem.Bytes(bytes),
+                ),
+            )
+            if (idx + 1 < chunks.size) delay(45L)
+        }
     }
 
     suspend fun sendOracleItem(idx: Int, sug: CvOracleSuggestion) {

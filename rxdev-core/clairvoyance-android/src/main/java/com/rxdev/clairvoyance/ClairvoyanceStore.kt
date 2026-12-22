@@ -65,6 +65,7 @@ data class CvSettings(
     val headingMode: Int = 0, // 0 = Watch Compass, 2 = Phone Compass
     val maxPois: Int = 24,
     val rangeMeters: Int = 1600,
+    val poiPriorityOrder: List<String> = com.keepebble.core.clairvoyance.ClairvoyanceProtocol.PoiCategory.DEFAULT_ORDER.map { it.id },
     val parkingBtAddress: String? = null,
     val parkingBtName: String? = null,
     val savedParkingLat: Double? = null,

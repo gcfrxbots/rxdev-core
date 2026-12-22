@@ -79,7 +79,7 @@ class OsmPlacesClient(
             val radiusKmStr = String.format(
                 java.util.Locale.US,
                 "%.2f",
-                (radiusMeters / 1000.0).coerceIn(0.2, 15.0),
+                (radiusMeters / 1000.0).coerceIn(0.2, 16.2),
             )
             val latStr = String.format(java.util.Locale.US, "%.6f", lat)
             val lonStr = String.format(java.util.Locale.US, "%.6f", lon)
@@ -380,7 +380,7 @@ class OsmPlacesClient(
         limit: Int = 20,
     ): Result<List<ClairvoyanceProtocol.NearbyPoi>> = withContext(Dispatchers.IO) {
         try {
-            val r = radiusMeters.coerceIn(100, 12_000)
+            val r = radiusMeters.coerceIn(100, 16_200)
             val dLat = r / 111_320.0
             val cosLat = cos(lat * PI / 180.0).coerceAtLeast(0.2)
             val dLon = r / (111_320.0 * cosLat)

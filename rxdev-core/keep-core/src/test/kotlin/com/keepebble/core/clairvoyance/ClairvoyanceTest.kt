@@ -769,4 +769,63 @@ class ClairvoyanceTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `home pin is always preserved with ICON_HOME and round-trips through POI batch`() {
+        val home = ClairvoyanceProtocol.NearbyPoi(
+            id = ClairvoyanceProtocol.HOME_POI_ID,
+            name = "Home",
+            lat = 40.0,
+            lon = -75.0,
+            iconId = ClairvoyanceProtocol.ICON_HOME,
+            bearingDeg = 180,
+            distanceMeters = 12_000,
+            isHome = true,
+        )
+        val diners = (1..10).map { i ->
+            ClairvoyanceProtocol.NearbyPoi(
+                id = "diner_$i",
+                name = "Diner $i",
+                lat = 40.0 + i * 0.002,
+                lon = -75.0,
+                iconId = 2,
+                bearingDeg = (i * 36) % 360,
+                distanceMeters = i * 100,
+                primaryType = "restaurant",
+                category = ClairvoyanceProtocol.PoiCategory.FOOD,
+            )
+        }
+        val selected = ClairvoyanceProtocol.selectPrioritizedPois(
+            candidates = diners,
+            maxPois = 8,
+            rangeMeters = 1000,
+            home = home,
+        )
+        // Home does NOT consume the 8-POI cap (1 Home + 8 normal POIs)
+        assertEquals(9, selected.size)
+        val selectedHome = selected.first { it.isHome }
+        assertEquals(ClairvoyanceProtocol.ICON_HOME, selectedHome.iconId)
+        assertEquals("Home", selectedHome.name)
+
+        val chunks = ClairvoyanceProtocol.packPoiBatches(selected, maxBytesPerChunk = 800)
+        val unpacked = chunks.flatMap { ClairvoyanceProtocol.unpackPoiBatch(it) }
+        assertEquals(9, unpacked.size)
+        val unpackedHome = unpacked.first { it.isHome }
+        assertEquals(ClairvoyanceProtocol.ICON_HOME, unpackedHome.iconId)
+        assertEquals(12_000, unpackedHome.distanceMeters)
+        assertEquals(180, unpackedHome.bearingDeg)
+
+        // When Home is also the active destination, it merges into a single entry with both flags
+        val merged = ClairvoyanceProtocol.selectPrioritizedPois(
+            candidates = diners,
+            maxPois = 8,
+            rangeMeters = 1000,
+            destination = home.copy(isDestination = true),
+            home = home,
+        )
+        val homeEntries = merged.filter { it.isHome }
+        assertEquals(1, homeEntries.size)
+        assertTrue(homeEntries[0].isDestination)
+        assertEquals(ClairvoyanceProtocol.ICON_HOME, homeEntries[0].iconId)
+    }
 }

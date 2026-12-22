@@ -76,13 +76,17 @@ static void unpack_records_into(const uint8_t *data, uint16_t len, uint8_t start
     ClairvoyancePoi *poi = &s_state.pois[parsed];
     bool is_dest = (meta & POI_FLAG_DESTINATION) != 0;
     bool is_park = (meta & POI_FLAG_PARKING) != 0;
+    bool is_home = (meta & POI_FLAG_HOME) != 0;
     poi->bearing_deg = bearing % 360;
     poi->dist_m = dist;
     poi->is_destination = is_dest;
     poi->is_parking = is_park;
+    poi->is_home = is_home;
     poi->priority_rank = meta & 0x0F;
     if (is_park) {
       poi->icon_id = ICON_PARKING_CAR;
+    } else if (is_home) {
+      poi->icon_id = ICON_HOME;
     } else if (is_dest) {
       poi->icon_id = (icon_id == ICON_PARKING_CAR || icon_id >= 64) ? ICON_QUEST_MARKER : icon_id;
     } else {
@@ -115,7 +119,7 @@ void poi_store_append_batch(const uint8_t *data, uint16_t len) {
 }
 
 void poi_store_set_max_pois(uint8_t max_pois) {
-  if (max_pois < 6) max_pois = 6;
+  if (max_pois < 8) max_pois = 8;
   if (max_pois > MAX_POIS) max_pois = MAX_POIS;
   s_state.max_pois = max_pois;
 }

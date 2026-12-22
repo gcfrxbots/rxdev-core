@@ -92,9 +92,11 @@
 
 #define ICON_QUEST_MARKER     0
 #define ICON_PARKING_CAR      1
+#define ICON_HOME             24
 #define ICON_DEFAULT_LANDMARK 63
 #define POI_FLAG_DESTINATION  0x80
 #define POI_FLAG_PARKING      0x40
+#define POI_FLAG_HOME         0x20
 
 #define MAX_POIS              64
 #define MAX_POI_NAME_BYTES    36

@@ -56,17 +56,13 @@ object RxDevSettingsPusher {
             addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
         }
 
-        val cachedGoogleToken = credentialStore.getCachedAccessToken()?.first?.trim()?.takeIf { it.isNotEmpty() }
         val sentLabels = mutableListOf<String>()
         for ((key, label) in TOKEN_ENTRIES) {
+            // Only push dedicated Quest/Oracle tokens; never fall back to the Keep-only OAuth token,
+            // which lacks the Google Tasks/Gmail scopes and causes HTTP 403 insufficient scopes.
             val stored = credentialStore.getQuestSourceToken(key)
-            val resolved = when {
-                !stored.isNullOrBlank() -> stored
-                (key == "gtasks" || key == "gmail") && !cachedGoogleToken.isNullOrBlank() -> cachedGoogleToken
-                else -> null
-            }
-            if (!resolved.isNullOrBlank()) {
-                intent.putExtra(key, resolved)
+            if (!stored.isNullOrBlank()) {
+                intent.putExtra(key, stored)
                 sentLabels.add(label)
             }
         }

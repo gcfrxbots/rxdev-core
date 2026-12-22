@@ -137,7 +137,6 @@ fun ClairvoyanceMainScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var manualPanDeg by remember { mutableFloatStateOf(0f) }
     var showNewQuestScroll by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var showOracleDialog by remember { mutableStateOf(false) }
@@ -246,15 +245,11 @@ fun ClairvoyanceMainScreen(
                     .background(CvBrassDark),
             )
 
-            // Live Skyrim Compass Header with Pebble-matched smoothing, scaling, tap-to-pause & POI tap
+            // Live Skyrim Compass Header with Pebble-matched smoothing, scaling, tap-to-pause & direct POI tap
             ClairvoyanceCompassHeader(
-                headingDeg = (state.headingDeg + manualPanDeg + 360f) % 360f,
+                headingDeg = state.headingDeg,
                 pois = state.pois,
                 rangeMeters = state.rangeMeters,
-                pauseHold = pendingCompassDest != null,
-                onPanBy = { dx -> manualPanDeg = (manualPanDeg - dx * 0.25f) % 360f },
-                onResetPan = { manualPanDeg = 0f },
-                hasManualPan = abs(manualPanDeg) > 1f,
                 onSelectPoi = { poi -> pendingCompassDest = poi },
             )
 
@@ -1012,17 +1007,15 @@ private fun ClairvoyanceCompassHeader(
     headingDeg: Float,
     pois: List<ClairvoyanceProtocol.NearbyPoi>,
     rangeMeters: Int,
-    pauseHold: Boolean,
-    onPanBy: (Float) -> Unit,
-    onResetPan: () -> Unit,
-    hasManualPan: Boolean,
     onSelectPoi: (ClairvoyanceProtocol.NearbyPoi) -> Unit,
 ) {
     val fovDeg = 92f
     val density = LocalDensity.current
     val targetHeadingState = rememberUpdatedState(headingDeg)
-    val pauseHoldState = rememberUpdatedState(pauseHold)
 
+    var manualPanDeg by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var recenterDelayMs by remember { mutableFloatStateOf(0f) }
     var midDeg by remember { mutableFloatStateOf(headingDeg) }
     var displayDeg by remember { mutableFloatStateOf(headingDeg) }
     var isPaused by remember { mutableStateOf(false) }
@@ -1031,7 +1024,7 @@ private fun ClairvoyanceCompassHeader(
     var canvasWidthPx by remember { mutableFloatStateOf(1f) }
     val lastRenderedPois = remember { mutableListOf<Pair<Float, ClairvoyanceProtocol.NearbyPoi>>() }
 
-    // 60fps two-stage circular EMA glide + smooth 1s tap-to-pause ramp
+    // 60fps two-stage circular EMA glide + smooth 1s tap-to-pause ramp + 2s auto-recenter
     LaunchedEffect(Unit) {
         var lastNs = 0L
         while (true) {
@@ -1039,7 +1032,19 @@ private fun ClairvoyanceCompassHeader(
                 val dtMs = if (lastNs == 0L) 16f else ((ns - lastNs) / 1_000_000f).coerceIn(1f, 50f)
                 lastNs = ns
 
-                val wantPause = pauseRemainingMs > 0f || pauseHoldState.value
+                if (!isDragging && abs(manualPanDeg) > 0.05f) {
+                    if (recenterDelayMs > 0f) {
+                        recenterDelayMs = (recenterDelayMs - dtMs).coerceAtLeast(0f)
+                    } else {
+                        val step = (0.14f * (dtMs / 16f)).coerceIn(0f, 0.35f)
+                        var diff = -manualPanDeg
+                        if (diff > 180f) diff -= 360f
+                        if (diff < -180f) diff += 360f
+                        manualPanDeg = if (abs(diff) <= 0.15f) 0f else (manualPanDeg + diff * step)
+                    }
+                }
+
+                val wantPause = pauseRemainingMs > 0f
                 if (pauseRemainingMs > 0f) {
                     pauseRemainingMs = (pauseRemainingMs - dtMs).coerceAtLeast(0f)
                 }
@@ -1055,7 +1060,8 @@ private fun ClairvoyanceCompassHeader(
                 // Heavy two-stage circular smoothing scaled by speedFactor
                 val alpha = (0.08f * (dtMs / 16f) * speedFactor).coerceIn(0f, 0.28f)
                 if (alpha > 0.0005f) {
-                    var d1 = targetHeadingState.value - midDeg
+                    val effectiveTarget = (targetHeadingState.value + manualPanDeg + 360f) % 360f
+                    var d1 = effectiveTarget - midDeg
                     if (d1 > 180f) d1 -= 360f
                     if (d1 < -180f) d1 += 360f
                     midDeg = (midDeg + d1 * alpha + 360f) % 360f
@@ -1086,31 +1092,36 @@ private fun ClairvoyanceCompassHeader(
             .fillMaxWidth()
             .background(CvParchment)
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dragAmount ->
-                    if (!pauseHoldState.value) {
-                        onPanBy(dragAmount)
-                    }
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        recenterDelayMs = 2000f
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        recenterDelayMs = 2000f
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        recenterDelayMs = 2000f
+                    },
+                ) { _, dragAmount ->
+                    manualPanDeg = (manualPanDeg - dragAmount * 0.25f) % 360f
+                    recenterDelayMs = 2000f
                 }
             }
             .pointerInput(Unit) {
                 detectTapGestures { tapOffset ->
                     val hitRadiusPx = with(density) { 26.dp.toPx() }
-                    if (isPaused || speedFactor < 0.6f) {
-                        val hit = lastRenderedPois.minByOrNull { (px, _) -> abs(px - tapOffset.x) }
-                            ?.takeIf { (px, _) -> abs(px - tapOffset.x) <= hitRadiusPx }
-                        if (hit != null) {
-                            pauseRemainingMs = 1500f
-                            onSelectPoi(hit.second)
-                            return@detectTapGestures
-                        }
+                    val hit = lastRenderedPois.minByOrNull { (px, _) -> abs(px - tapOffset.x) }
+                        ?.takeIf { (px, _) -> abs(px - tapOffset.x) <= hitRadiusPx }
+                    if (hit != null) {
+                        onSelectPoi(hit.second)
+                        return@detectTapGestures
                     }
-                    if (!isPaused && hasManualPan) {
-                        onResetPan()
-                    } else {
-                        // Smooth 1s tap-to-pause (decelerates 260ms -> holds ~1.1s -> accelerates 260ms)
-                        pauseRemainingMs = 1360f
-                        isPaused = true
-                    }
+                    // Tapped outside any icon: smooth 1s pause
+                    pauseRemainingMs = 1360f
+                    isPaused = true
                 }
             }
             .padding(top = 6.dp, bottom = 8.dp),
@@ -1179,10 +1190,11 @@ private fun ClairvoyanceCompassHeader(
                     }
                 }
 
-                // Render farthest-to-nearest so closer POIs, parking car, & destination marker sit cleanly on top
-                val drawList = pois.take(24).sortedWith(
+                // Render farthest-to-nearest so closer POIs, Home, parking car, & destination marker sit cleanly on top
+                val drawList = pois.sortedWith(
                     compareBy<ClairvoyanceProtocol.NearbyPoi> { it.isDestination || it.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER }
                         .thenBy { it.isParking }
+                        .thenBy { it.isHome }
                         .thenByDescending { it.distanceMeters },
                 )
                 lastRenderedPois.clear()
@@ -1192,6 +1204,7 @@ private fun ClairvoyanceCompassHeader(
                     if (delta < -180f) delta += 360f
                     val isDest = p.isDestination || p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER
                     val isPark = p.isParking
+                    val isHome = p.isHome
                     val closeness = (1f - (p.distanceMeters.toFloat() / rangeF)).coerceIn(0f, 1f)
                     val baseR = (8.5f + closeness * 5.5f) * u
                     val baseAlpha = 0.45f + closeness * 0.55f
@@ -1199,11 +1212,16 @@ private fun ClairvoyanceCompassHeader(
                     val x: Float
                     val drawR: Float
                     val alpha: Float
-                    if (isDest || isPark) {
-                        x = when {
-                            delta < -fovDeg / 2f -> 16f * u
-                            delta > fovDeg / 2f -> w - 16f * u
-                            else -> w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
+                    if (isDest || isPark || isHome) {
+                        if (isDest) {
+                            x = when {
+                                delta < -fovDeg / 2f -> 16f * u
+                                delta > fovDeg / 2f -> w - 16f * u
+                                else -> w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
+                            }
+                        } else {
+                            if (abs(delta) > fovDeg / 2f) continue
+                            x = w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
                         }
                         drawR = baseR.coerceAtLeast(11f * u)
                         alpha = 1f
@@ -1219,10 +1237,10 @@ private fun ClairvoyanceCompassHeader(
                     }
 
                     lastRenderedPois.add((x + 14f * u) to p)
-                    if (isPark) {
-                        drawParkingCarIcon(x, cy, drawR, alpha)
-                    } else {
-                        drawRpgPoiIcon(x, cy, p.category, drawR, alpha)
+                    when {
+                        isPark -> drawParkingCarIcon(x, cy, drawR, alpha)
+                        isHome -> drawHomeIcon(x, cy, drawR, alpha)
+                        else -> drawRpgPoiIcon(x, cy, p.category, drawR, alpha)
                     }
                     if (isDest) {
                         // Layer Skyrim quest marker ON TOP of the real POI icon (just like Pebble!)
@@ -1285,7 +1303,7 @@ private fun ClairvoyanceCompassHeader(
                     else -> "NORTHWEST"
                 }
                 Text(
-                    text = if (hasManualPan) "$cardName · Tap to recenter" else "$cardName · Tap to pause",
+                    text = "$cardName · Tap to pause",
                     fontFamily = FontFamily.Serif,
                     style = MaterialTheme.typography.labelSmall,
                     color = CvMutedInk,
@@ -1315,6 +1333,32 @@ private fun DrawScope.drawSkyrimMarkerCanvas(cx: Float, cy: Float, h: Float, fil
     drawPath(top, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
     drawPath(body, fill)
     drawPath(body, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
+}
+
+private fun DrawScope.drawHomeIcon(cx: Float, cy: Float, bgR: Float, alpha: Float) {
+    val u = bgR / 11.5f
+    val ink = CvObsidian.copy(alpha = alpha)
+    val crim = CvCrimson.copy(alpha = alpha)
+    val parch = CvParchment.copy(alpha = alpha)
+    val parchL = CvParchmentLight.copy(alpha = alpha)
+    val brass = CvBrass.copy(alpha = alpha)
+
+    drawCircle(parchL, radius = bgR, center = Offset(cx, cy))
+    drawCircle(brass, radius = bgR, center = Offset(cx, cy), style = Stroke(width = (1.6f * u).coerceAtLeast(1.2f)))
+    // House body
+    drawRect(parch, topLeft = Offset(cx - 4.4f * u, cy - 0.2f * u), size = Size(8.8f * u, 5.8f * u))
+    drawRect(ink, topLeft = Offset(cx - 4.4f * u, cy - 0.2f * u), size = Size(8.8f * u, 5.8f * u), style = Stroke(1.1f * u))
+    // Crimson pitched roof
+    val roof = Path().apply {
+        moveTo(cx - 6.2f * u, cy + 0.4f * u)
+        lineTo(cx, cy - 6.0f * u)
+        lineTo(cx + 6.2f * u, cy + 0.4f * u)
+        close()
+    }
+    drawPath(roof, crim)
+    drawPath(roof, ink, style = Stroke(1.1f * u, join = StrokeJoin.Round))
+    // Door
+    drawRect(ink, topLeft = Offset(cx - 1.4f * u, cy + 2.2f * u), size = Size(2.8f * u, 3.4f * u))
 }
 
 private fun DrawScope.drawParkingCarIcon(cx: Float, cy: Float, bgR: Float, alpha: Float) {

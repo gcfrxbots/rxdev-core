@@ -52,7 +52,7 @@ static uint8_t s_last_vis_count = 0;
 static AppTimer *s_anim_timer = NULL;
 
 #define DEST_HOLD_TOTAL_MS   2000
-#define RECENTER_IDLE_TICKS  180  // ~6 seconds after last touch before gliding back to live heading
+#define RECENTER_IDLE_TICKS  61   // ~2.0 seconds after last touch before gliding back to live heading
 
 typedef struct {
   uint8_t idx;
@@ -63,6 +63,7 @@ typedef struct {
   uint8_t icon_id;
   bool is_dest;
   bool is_parking;
+  bool is_home;
 } CirclePoi;
 
 typedef struct {
@@ -75,6 +76,7 @@ typedef struct {
   uint8_t icon_id;
   bool is_dest;
   bool is_parking;
+  bool is_home;
   bool is_pinned;
 } VisiblePoi;
 
@@ -223,6 +225,10 @@ void compass_ui_init(Layer *view_layer) {
   s_dest_cooldown_ticks = 0;
   s_custom_toast[0] = '\0';
   s_custom_toast_ticks = 0;
+  uint16_t init_range = poi_store_get()->range_m;
+  if (init_range < 150) init_range = 500;
+  s_target_range_m = init_range;
+  s_display_range_m = init_range;
   if (!s_atlas) {
     s_atlas = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_POI_ATLAS);
   }
@@ -729,7 +735,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       int32_t close_pct = 100 - (capped * 100) / effective_range;
       base_sz = (int16_t)(28 + (close_pct * 24) / 100);
       base_op = 100;
-    } else if (poi->is_parking) {
+    } else if (poi->is_parking || poi->is_home) {
       int32_t capped = (poi->dist_m < effective_range) ? poi->dist_m : effective_range;
       int32_t close_pct = 100 - (capped * 100) / effective_range;
       base_sz = (int16_t)(30 + (close_pct * 18) / 100);
@@ -765,10 +771,11 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       .icon_id = poi->icon_id,
       .is_dest = poi->is_destination,
       .is_parking = poi->is_parking,
+      .is_home = poi->is_home,
     };
   }
 
-  // Deterministic full-360 sort: Destination -> Parking -> Priority Rank -> Closest Distance
+  // Deterministic full-360 sort: Destination -> Parking -> Home -> Priority Rank -> Closest Distance
   for (uint8_t i = 0; i + 1 < circle_count; i++) {
     for (uint8_t j = i + 1; j < circle_count; j++) {
       const CirclePoi *a = &s_circle[i];
@@ -778,6 +785,8 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
         swap = b->is_dest;
       } else if (a->is_parking != b->is_parking) {
         swap = b->is_parking;
+      } else if (a->is_home != b->is_home) {
+        swap = b->is_home;
       } else if (a->rank != b->rank) {
         swap = (b->rank < a->rank);
       } else if (st->pois[a->idx].dist_m != st->pois[b->idx].dist_m) {
@@ -791,13 +800,13 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     }
   }
 
-  // Full-360 circular anti-overlap (<= 15% overlap; Destination & Parking never evicted,
-  // and normal POIs collide against both so nothing pops in beside/under a Destination)
+  // Full-360 circular anti-overlap (<= 15% overlap; Destination, Parking & Home never evicted,
+  // and normal POIs collide against them so nothing pops in beside/under a pinned marker)
   uint8_t admit_count = 0;
   for (uint8_t i = 0; i < circle_count; i++) {
     const CirclePoi *cand = &s_circle[i];
     bool collides = false;
-    if (!cand->is_dest && !cand->is_parking) {
+    if (!cand->is_dest && !cand->is_parking && !cand->is_home) {
       for (uint8_t p = 0; p < admit_count; p++) {
         int32_t sep_tenth = shortest_arc_tenth(cand->bearing_tenth, s_admitted[p].bearing_tenth);
         if (sep_tenth < 0) sep_tenth = -sep_tenth;
@@ -873,6 +882,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       .icon_id = cand->icon_id,
       .is_dest = cand->is_dest,
       .is_parking = cand->is_parking,
+      .is_home = cand->is_home,
       .is_pinned = pinned,
     };
   }
@@ -905,7 +915,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   s_focused_poi_idx = focused_poi_idx;
   s_last_vis_count = vis_count;
 
-  // Sort draw order: normal POIs (farthest-to-nearest) -> Parking -> Destination
+  // Sort draw order: normal POIs (farthest-to-nearest) -> Home -> Parking -> Destination
   for (uint8_t i = 0; i + 1 < vis_count; i++) {
     for (uint8_t j = i + 1; j < vis_count; j++) {
       const VisiblePoi *a = &s_placed[i];
@@ -915,6 +925,8 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
         swap = a->is_dest;
       } else if (a->is_parking != b->is_parking) {
         swap = a->is_parking;
+      } else if (a->is_home != b->is_home) {
+        swap = a->is_home;
       } else if (st->pois[a->idx].dist_m < st->pois[b->idx].dist_m) {
         swap = true;
       }
@@ -939,6 +951,8 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
         uint8_t draw_icon;
         if (poi->is_parking) {
           draw_icon = ICON_PARKING_CAR;
+        } else if (poi->is_home) {
+          draw_icon = ICON_HOME;
         } else {
           draw_icon = (poi->icon_id == ICON_QUEST_MARKER || poi->icon_id == ICON_PARKING_CAR)
               ? ICON_DEFAULT_LANDMARK
@@ -1061,7 +1075,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   } else if (s_manual_offset_tenth != 0) {
     graphics_context_set_text_color(ctx, accent_bronze);
-    graphics_draw_text(ctx, "Free look · Tap to center", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+    graphics_draw_text(ctx, "Free look", fonts_get_system_font(FONT_KEY_GOTHIC_14),
                        GRect(10, EMERY_H - 31, EMERY_W - 20, 16),
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   } else if (s_needs_calib_hint && st->heading_mode != HEADING_PHONE) {
@@ -1130,7 +1144,7 @@ void compass_ui_get_band_label(char *buf, size_t buf_sz) {
     strncpy(buf, st->status_text, buf_sz - 1);
     buf[buf_sz - 1] = '\0';
   } else if (s_manual_offset_tenth != 0) {
-    strncpy(buf, "Free look · Tap to center", buf_sz - 1);
+    strncpy(buf, "Free look", buf_sz - 1);
     buf[buf_sz - 1] = '\0';
   }
 }
