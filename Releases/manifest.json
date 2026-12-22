@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T21:12:47Z",
+    "updatedAtUtc":  "2026-12-22T21:15:07Z",
     "core":  {
                  "versionCode":  39,
                  "versionName":  "2.0.0-dev",
@@ -23,7 +23,7 @@
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
                               "sha256":  "234dbb1d3eee99bb00915e79aaa69462ff4d53de62a1b09779c015ddd73c50b0",
                               "sizeBytes":  13172946,
-                              "notes":  "v2.1.2: Updated Clairvoyance launcher icon to Level 5 quest emblem"
+                              "notes":  "Clairvoyance Android release"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.5.1",
+                          "version":  "2.6.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "c015e544a91d71de02a1c2e0cb82eef5e7c05a1b2411850b0bb2bf14923b837b",
-                          "sizeBytes":  46185,
-                          "notes":  "v2.5.1: Updated Clairvoyance watchapp icon to Level 5 quest emblem"
+                          "sha256":  "76e0472d527343033bc5e4d961ec8fe4f9d91be5f4282d0fe74aca395a982438",
+                          "sizeBytes":  46949,
+                          "notes":  "v2.6.0: Smoother real-hardware startup scroll unroll animation (no OS slide conflict) and vertically stacked Set Active Quest / Complete Quest buttons"
                       }
                   ]
 }

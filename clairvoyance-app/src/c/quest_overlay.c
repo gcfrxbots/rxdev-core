@@ -53,6 +53,7 @@ static int16_t s_morph_t = 0;
 static int16_t s_hero_tick = 0;
 static int16_t s_detail_scroll_y = 0;
 static int16_t s_detail_target_sy = 0;
+static int s_detail_btn_sel = 0; // 0 = Set Active Quest, 1 = Complete Quest
 
 // Damped springy overshoot on icons ONLY (+2 -> -1 -> 0)
 static int8_t s_bounce_step = 0;
@@ -470,7 +471,7 @@ static void anim_cb(void *ctx) {
 
   // Startup top-to-bottom scroll unroll reveal
   if (s_startup_t < 100) {
-    s_startup_t = (int16_t)(s_startup_t + 6);
+    s_startup_t = (int16_t)(s_startup_t + 3);
     if (s_startup_t > 100) s_startup_t = 100;
     keep = true;
   }
@@ -766,10 +767,9 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
 }
 
 // Compact RPG parchment scroll roller with crimson wood bar & bronze end-caps
-static void draw_scroll_roller(GContext *ctx, int16_t x, int16_t y, int16_t w) {
-  if (w < 20) return;
-  const int16_t h = 8;
-  const int16_t cap_w = 8;
+static void draw_scroll_roller_h(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_t h) {
+  if (w < 20 || h < 6) return;
+  const int16_t cap_w = (h >= 10) ? 10 : 8;
   // Crimson wood cylinder
   graphics_context_set_fill_color(ctx, COL_CRIMSON);
   graphics_fill_rect(ctx, GRect(x + cap_w - 1, y + 1, w - cap_w * 2 + 2, h - 2), 0, GCornerNone);
@@ -786,6 +786,10 @@ static void draw_scroll_roller(GContext *ctx, int16_t x, int16_t y, int16_t w) {
   graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
   graphics_draw_round_rect(ctx, GRect(x, y, cap_w, h), 2);
   graphics_draw_round_rect(ctx, GRect(x + w - cap_w, y, cap_w, h), 2);
+}
+
+static void draw_scroll_roller(GContext *ctx, int16_t x, int16_t y, int16_t w) {
+  draw_scroll_roller_h(ctx, x, y, w, 8);
 }
 
 static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
@@ -815,7 +819,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
   const int16_t roller_w = EMERY_W - 12; // 188px
   const int16_t scroll_x = lerp16(EMERY_W, 6, fly_e);
   const int16_t scroll_top_y = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 4);
-  const int16_t scroll_full_h = 152;
+  const int16_t scroll_full_h = 160;
   const int16_t cur_h = lerp16(8, scroll_full_h, unfurl_e);
   const int16_t sheet_x = (int16_t)(scroll_x + 6);
   const int16_t sheet_w = (int16_t)(roller_w - 12); // 176px
@@ -836,28 +840,28 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
   // Clean zero-fade clip reveal: draw each element only once the unfurling roller clears it!
   const ClairvoyanceQuest *q = (s_sel_idx >= 0 && s_sel_idx < st->quest_count) ? &st->quests[s_sel_idx] : NULL;
   if (q && unfurl_e > 15 && sheet_x < EMERY_W) {
-    int16_t title_y = (int16_t)(sheet_top + 6);
-    if (sheet_bot >= title_y + 26) {
+    int16_t title_y = (int16_t)(sheet_top + 4);
+    if (sheet_bot >= title_y + 24) {
       graphics_context_set_text_color(ctx, COL_OBSIDIAN);
       graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                         GRect(sheet_x + 8, title_y, sheet_w - 16, 46),
+                         GRect(sheet_x + 8, title_y, sheet_w - 16, 42),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     }
-    int16_t loc_y = (int16_t)(sheet_top + 52);
-    if (sheet_bot >= loc_y + 18) {
+    int16_t loc_y = (int16_t)(sheet_top + 46);
+    if (sheet_bot >= loc_y + 16) {
       graphics_context_set_text_color(ctx, COL_CRIMSON_LT);
       graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(sheet_x + 8, loc_y, sheet_w - 16, 22),
+                         GRect(sheet_x + 8, loc_y, sheet_w - 16, 20),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     }
-    int16_t rew_y = (int16_t)(sheet_top + 74);
+    int16_t rew_y = (int16_t)(sheet_top + 66);
     if (sheet_bot >= rew_y + 14) {
       char reward[36];
       snprintf(reward, sizeof(reward), "+%u XP  ·  Priority %u",
                (unsigned)(100 * q->importance * q->importance), (unsigned)q->importance);
       graphics_context_set_text_color(ctx, COL_SLATE);
       graphics_draw_text(ctx, reward, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                         GRect(sheet_x + 8, rew_y, sheet_w - 16, 18),
+                         GRect(sheet_x + 8, rew_y, sheet_w - 16, 16),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     }
 
@@ -871,17 +875,34 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
     } else {
-      GRect act_btn = GRect(sheet_x + 6, sheet_top + 98, (sheet_w - 20) / 2, 34);
-      GRect done_btn = GRect(sheet_x + 14 + (sheet_w - 20) / 2, sheet_top + 98, (sheet_w - 20) / 2, 34);
+      GRect act_btn = GRect(sheet_x + 6, sheet_top + 85, sheet_w - 12, 27);
       if (sheet_bot >= act_btn.origin.y + act_btn.size.h) {
-        draw_oblivion_rect(ctx, act_btn, 4, COL_CRIMSON, COL_OBSIDIAN);
-        draw_oblivion_rect(ctx, done_btn, 4, COL_OBSIDIAN, COL_BRONZE);
-        graphics_context_set_text_color(ctx, COL_CARD_BG);
-        graphics_draw_text(ctx, "Track", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                           GRect(act_btn.origin.x, act_btn.origin.y + 5, act_btn.size.w, 24),
+        bool sel0 = (s_detail_btn_sel == 0);
+        draw_oblivion_rect(ctx, act_btn, 4,
+                           sel0 ? COL_CRIMSON : COL_CARD_BG,
+                           sel0 ? COL_OBSIDIAN : COL_CRIMSON);
+        if (sel0) {
+          draw_diamond(ctx, (int16_t)(act_btn.origin.x + 10), (int16_t)(act_btn.origin.y + 13),
+                       3, 4, COL_CARD_BG, COL_CARD_BG, 1);
+        }
+        graphics_context_set_text_color(ctx, sel0 ? COL_CARD_BG : COL_CRIMSON);
+        graphics_draw_text(ctx, "Set Active Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(act_btn.origin.x + 14, act_btn.origin.y + 2, act_btn.size.w - 18, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-        graphics_draw_text(ctx, "Done", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                           GRect(done_btn.origin.x, done_btn.origin.y + 5, done_btn.size.w, 24),
+      }
+      GRect done_btn = GRect(sheet_x + 6, sheet_top + 116, sheet_w - 12, 27);
+      if (sheet_bot >= done_btn.origin.y + done_btn.size.h) {
+        bool sel1 = (s_detail_btn_sel == 1);
+        draw_oblivion_rect(ctx, done_btn, 4,
+                           sel1 ? COL_OBSIDIAN : COL_CARD_BG,
+                           sel1 ? COL_BRONZE : COL_OBSIDIAN);
+        if (sel1) {
+          draw_diamond(ctx, (int16_t)(done_btn.origin.x + 10), (int16_t)(done_btn.origin.y + 13),
+                       3, 4, COL_CARD_BG, COL_CARD_BG, 1);
+        }
+        graphics_context_set_text_color(ctx, sel1 ? COL_CARD_BG : COL_OBSIDIAN);
+        graphics_draw_text(ctx, "Complete Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(done_btn.origin.x + 14, done_btn.origin.y + 2, done_btn.size.w - 18, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
     }
@@ -989,16 +1010,42 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     draw_list_view(layer, ctx);
   }
   if (s_startup_t < 100 && s_mode == ModeList && s_morph_t == 0) {
-    int16_t ue = ease_out_pct(s_startup_t);
-    int16_t reveal_y = lerp16(12, EMERY_H + 10, ue);
-    if (reveal_y < EMERY_H) {
+    int16_t raw = (s_startup_t < 0) ? 0 : s_startup_t;
+    int16_t ue = ease_out_pct(raw);
+    int16_t top_ry = (ue <= 80) ? 2 : lerp16(2, -12, (int16_t)(((ue - 80) * 100) / 20));
+    int16_t bot_ry = lerp16(14, EMERY_H + 10, ue);
+    int16_t margin = (ue <= 82) ? 6 : lerp16(6, 0, (int16_t)(((ue - 82) * 100) / 18));
+
+    // Obsidian backdrop below the unrolling scroll
+    if (bot_ry + 4 < EMERY_H) {
       graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
-      graphics_fill_rect(ctx, GRect(0, reveal_y, EMERY_W, EMERY_H - reveal_y), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(0, bot_ry + 4, EMERY_W, EMERY_H - (bot_ry + 4)), 0, GCornerNone);
     }
-    draw_scroll_roller(ctx, 4, (int16_t)(reveal_y - 4), EMERY_W - 8);
-    int16_t top_ry = (ue <= 75) ? 0 : lerp16(0, -10, (int16_t)(((ue - 75) * 100) / 25));
-    if (top_ry > -8) {
-      draw_scroll_roller(ctx, 4, top_ry, EMERY_W - 8);
+    // Obsidian side margins + crisp bronze parchment edges while unrolling
+    if (margin > 0) {
+      graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
+      graphics_fill_rect(ctx, GRect(0, 0, margin, EMERY_H), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(EMERY_W - margin, 0, margin, EMERY_H), 0, GCornerNone);
+      int16_t edge_top = (top_ry + 9 > 0) ? (int16_t)(top_ry + 9) : 0;
+      int16_t edge_bot = (bot_ry < EMERY_H) ? bot_ry : (int16_t)(EMERY_H - 1);
+      if (edge_bot > edge_top) {
+        graphics_context_set_stroke_color(ctx, COL_BRONZE);
+        graphics_context_set_stroke_width(ctx, 1);
+        graphics_draw_line(ctx, GPoint(margin, edge_top), GPoint(margin, edge_bot));
+        graphics_draw_line(ctx, GPoint(EMERY_W - 1 - margin, edge_top), GPoint(EMERY_W - 1 - margin, edge_bot));
+      }
+    }
+    // Subtle 2px curl shadow right above the bottom roller
+    if (bot_ry - 2 > top_ry + 10 && bot_ry - 2 < EMERY_H) {
+      graphics_context_set_fill_color(ctx, COL_BRONZE);
+      graphics_fill_rect(ctx, GRect(margin, bot_ry - 2, EMERY_W - margin * 2, 2), 0, GCornerNone);
+    }
+    // Bottom & top crimson/bronze scroll rollers
+    if (bot_ry < EMERY_H) {
+      draw_scroll_roller_h(ctx, 2, bot_ry, EMERY_W - 4, 10);
+    }
+    if (top_ry > -10) {
+      draw_scroll_roller_h(ctx, 2, top_ry, EMERY_W - 4, 10);
     }
   }
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc || s_morph_t > 0) {
@@ -1047,6 +1094,7 @@ static void open_detail_for_selected(void) {
   s_hero_tick = 0;
   s_detail_scroll_y = 0;
   s_detail_target_sy = 0;
+  s_detail_btn_sel = 0;
   kick_anim();
 }
 
@@ -1058,6 +1106,11 @@ static void close_detail_animated(void) {
 static void up_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
+    if (s_mode == ModeDetail && s_detail_btn_sel > 0) {
+      s_detail_btn_sel = 0;
+      if (s_layer) layer_mark_dirty(s_layer);
+      return;
+    }
     s_detail_target_sy = (int16_t)(s_detail_target_sy - 32);
     if (s_detail_target_sy < 0) s_detail_target_sy = 0;
     kick_anim();
@@ -1089,6 +1142,11 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   const ClairvoyanceState *st = poi_store_get();
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
+    if (s_mode == ModeDetail && s_detail_btn_sel == 0) {
+      s_detail_btn_sel = 1;
+      if (s_layer) layer_mark_dirty(s_layer);
+      return;
+    }
     s_detail_target_sy = (int16_t)(s_detail_target_sy + 32);
     if (s_detail_target_sy > DETAIL_MAX_SY) s_detail_target_sy = DETAIL_MAX_SY;
     kick_anim();
@@ -1130,7 +1188,13 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
     return;
   }
   if (s_mode == ModeDetail) {
-    complete_selected_quest(false);
+    if (s_detail_btn_sel == 0) {
+      comm_send_set_active_quest((uint8_t)s_sel_idx);
+      vibes_short_pulse();
+      close_detail_animated();
+    } else {
+      complete_selected_quest(false);
+    }
     return;
   }
   if (s_mode == ModeOracle) {
@@ -1294,11 +1358,16 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
     if (s_mode == ModeChestAnim) {
       s_mode = ModeList;
     } else if (s_mode == ModeDetail) {
-      int16_t btn_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 106);
-      if (ev->y >= btn_top && ev->x < EMERY_W / 2) {
+      int16_t sheet_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 11);
+      int16_t btn1_top = (int16_t)(sheet_top + 85);
+      int16_t btn1_bot = (int16_t)(btn1_top + 27);
+      int16_t btn2_top = (int16_t)(sheet_top + 116);
+      int16_t btn2_bot = (int16_t)(btn2_top + 27);
+      if (ev->y >= btn1_top && ev->y <= btn1_bot) {
         comm_send_set_active_quest((uint8_t)s_sel_idx);
+        vibes_short_pulse();
         close_detail_animated();
-      } else if (ev->y >= btn_top && ev->x >= EMERY_W / 2) {
+      } else if (ev->y >= btn2_top && ev->y <= btn2_bot) {
         complete_selected_quest(false);
       }
     } else if (s_mode == ModeList && s_shutter_open) {
@@ -1340,7 +1409,7 @@ static void win_load(Window *w) {
   layer_set_update_proc(s_layer, draw_overlay);
   layer_add_child(root, s_layer);
   compass_ui_init(s_layer);
-  s_startup_t = 0;
+  s_startup_t = -6;
   kick_anim();
 #ifdef PBL_PLATFORM_EMERY
   touch_service_subscribe(overlay_touch_handler, NULL);
@@ -1369,7 +1438,7 @@ void quest_overlay_init(void) {
   window_set_background_color(s_win, COL_PARCHMENT);
   window_set_click_config_provider(s_win, click_config);
   window_set_window_handlers(s_win, (WindowHandlers){ .load = win_load, .unload = win_unload });
-  window_stack_push(s_win, true);
+  window_stack_push(s_win, false);
 }
 
 void quest_overlay_deinit(void) {
