@@ -30,6 +30,7 @@ typedef enum {
   ModeOracle,
   ModeVoicePreview,
   ModeChestAnim,
+  ModeConfirmDest,
 } OverlayMode;
 
 static Window *s_win = NULL;
@@ -64,6 +65,7 @@ static int16_t s_inline_div_tick = 0; // 0 = settled, 1..16 = animating
 
 // Oracle & Voice preview state
 static uint8_t s_oracle_sel = 0;
+static int16_t s_pending_dest_poi_idx = -1;
 #ifdef PBL_MICROPHONE
 static DictationSession *s_dictation = NULL;
 static char s_voice_buf[96];
@@ -1064,6 +1066,38 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     return;
   }
 
+  if (s_mode == ModeConfirmDest) {
+    graphics_context_set_fill_color(ctx, COL_CRIMSON);
+    graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 34), 0, GCornerNone);
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
+    graphics_draw_text(ctx, "SET DESTINATION?", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(10, 8, EMERY_W - 20, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    const char *dest_name = (s_pending_dest_poi_idx >= 0 && s_pending_dest_poi_idx < st->poi_count)
+        ? st->pois[s_pending_dest_poi_idx].name
+        : "Location";
+    draw_oblivion_rect(ctx, GRect(10, 48, EMERY_W - 20, 96), 5, COL_CARD_BG, COL_BRONZE);
+    graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+    graphics_draw_text(ctx, dest_name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(16, 62, EMERY_W - 32, 68),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    GRect cancel_btn = GRect(10, 162, 86, 40);
+    GRect yes_btn = GRect(104, 162, 86, 40);
+    draw_oblivion_rect(ctx, cancel_btn, 4, COL_CARD_BG, COL_OBSIDIAN);
+    draw_oblivion_rect(ctx, yes_btn, 4, COL_CRIMSON, COL_OBSIDIAN);
+    graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+    graphics_draw_text(ctx, "Cancel", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(cancel_btn.origin.x, cancel_btn.origin.y + 8, cancel_btn.size.w, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
+    graphics_draw_text(ctx, "Yes", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(yes_btn.origin.x, yes_btn.origin.y + 8, yes_btn.size.w, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    return;
+  }
+
   if (s_mode == ModeVoicePreview && st->has_voice_preview) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 34), 0, GCornerNone);
@@ -1235,6 +1269,16 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
 static void select_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   if (s_mode == ModeChestAnim) {
+    s_mode = ModeList;
+    if (s_layer) layer_mark_dirty(s_layer);
+    return;
+  }
+  if (s_mode == ModeConfirmDest) {
+    if (s_pending_dest_poi_idx >= 0) {
+      comm_send_set_dest((uint8_t)s_pending_dest_poi_idx);
+      vibes_short_pulse();
+    }
+    s_pending_dest_poi_idx = -1;
     s_mode = ModeList;
     if (s_layer) layer_mark_dirty(s_layer);
     return;
@@ -1413,6 +1457,13 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
 
     if (s_mode == ModeChestAnim) {
       s_mode = ModeList;
+    } else if (s_mode == ModeConfirmDest) {
+      if (ev->x >= EMERY_W / 2 && s_pending_dest_poi_idx >= 0) {
+        comm_send_set_dest((uint8_t)s_pending_dest_poi_idx);
+        vibes_short_pulse();
+      }
+      s_pending_dest_poi_idx = -1;
+      s_mode = ModeList;
     } else if (s_mode == ModeDetail) {
       int16_t sheet_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 11);
       int16_t btn1_top = (int16_t)(sheet_top + 85);
@@ -1440,8 +1491,21 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         s_shutter_open = false;
       }
       kick_anim();
-    } else if (s_mode == ModeList && was_compass && compass_ui_has_manual_offset()) {
-      compass_ui_reset_manual_offset();
+    } else if (s_mode == ModeList && was_compass) {
+      if (compass_ui_is_paused()) {
+        int16_t hit_idx = compass_ui_hit_test_poi(ev->x);
+        if (hit_idx >= 0) {
+          s_pending_dest_poi_idx = hit_idx;
+          s_mode = ModeConfirmDest;
+          compass_ui_extend_pause(2500);
+        } else {
+          compass_ui_trigger_pause();
+        }
+      } else if (compass_ui_has_manual_offset()) {
+        compass_ui_reset_manual_offset();
+      } else {
+        compass_ui_trigger_pause();
+      }
     } else if (s_mode == ModeList) {
       const ClairvoyanceState *st = poi_store_get();
       int16_t abs_y = (int16_t)(ev->y + s_scroll_y - s_shutter_y);

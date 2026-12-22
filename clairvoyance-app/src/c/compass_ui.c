@@ -46,6 +46,9 @@ static uint16_t s_dest_cooldown_ticks = 0;
 static char s_custom_toast[28] = "";
 static uint16_t s_custom_toast_ticks = 0;
 static bool s_needs_calib_hint = false;
+static uint16_t s_pause_rem_ms = 0;
+static int16_t s_speed_pct = 100;
+static uint8_t s_last_vis_count = 0;
 static AppTimer *s_anim_timer = NULL;
 
 #define DEST_HOLD_TOTAL_MS   2000
@@ -97,22 +100,42 @@ static void anim_timer_cb(void *ctx) {
   s_anim_timer = NULL;
   bool keep_going = false;
 
-  // Deepened two-stage circular EMA glide
-  int32_t d1 = shortest_arc_tenth(s_target_heading_tenth, s_mid_heading_tenth);
-  int32_t d2 = shortest_arc_tenth(s_mid_heading_tenth, s_display_heading_tenth);
-  if (d1 >= -3 && d1 <= 3 && d2 >= -3 && d2 <= 3) {
-    s_mid_heading_tenth = s_target_heading_tenth;
-    s_display_heading_tenth = s_target_heading_tenth;
-  } else {
-    int32_t s1 = (d1 * 7) / 50;
-    if (s1 == 0 && d1 != 0) s1 = (d1 > 0) ? 1 : -1;
-    s_mid_heading_tenth = wrap_tenth(s_mid_heading_tenth + s1);
-
-    int32_t d2_next = shortest_arc_tenth(s_mid_heading_tenth, s_display_heading_tenth);
-    int32_t s2 = (d2_next * 7) / 50;
-    if (s2 == 0 && d2_next != 0) s2 = (d2_next > 0) ? 1 : -1;
-    s_display_heading_tenth = wrap_tenth(s_display_heading_tenth + s2);
+  // Smooth 1s tap-to-pause slowdown/speedup ramp (100% -> 0% -> 100%)
+  if (s_pause_rem_ms > 0) {
+    if (s_pause_rem_ms > ANIM_STEP_MS) {
+      s_pause_rem_ms = (uint16_t)(s_pause_rem_ms - ANIM_STEP_MS);
+    } else {
+      s_pause_rem_ms = 0;
+    }
+    if (s_speed_pct > 0) {
+      s_speed_pct = (int16_t)(s_speed_pct - 13);
+      if (s_speed_pct < 0) s_speed_pct = 0;
+    }
     keep_going = true;
+  } else if (s_speed_pct < 100) {
+    s_speed_pct = (int16_t)(s_speed_pct + 13);
+    if (s_speed_pct > 100) s_speed_pct = 100;
+    keep_going = true;
+  }
+
+  // Deepened two-stage circular EMA glide scaled smoothly by s_speed_pct
+  if (s_speed_pct > 0) {
+    int32_t d1 = shortest_arc_tenth(s_target_heading_tenth, s_mid_heading_tenth);
+    int32_t d2 = shortest_arc_tenth(s_mid_heading_tenth, s_display_heading_tenth);
+    if (d1 >= -3 && d1 <= 3 && d2 >= -3 && d2 <= 3) {
+      s_mid_heading_tenth = s_target_heading_tenth;
+      s_display_heading_tenth = s_target_heading_tenth;
+    } else {
+      int32_t s1 = (d1 * 7 * s_speed_pct) / 5000;
+      if (s1 == 0 && d1 != 0 && s_speed_pct >= 30) s1 = (d1 > 0) ? 1 : -1;
+      s_mid_heading_tenth = wrap_tenth(s_mid_heading_tenth + s1);
+
+      int32_t d2_next = shortest_arc_tenth(s_mid_heading_tenth, s_display_heading_tenth);
+      int32_t s2 = (d2_next * 7 * s_speed_pct) / 5000;
+      if (s2 == 0 && d2_next != 0 && s_speed_pct >= 30) s2 = (d2_next > 0) ? 1 : -1;
+      s_display_heading_tenth = wrap_tenth(s_display_heading_tenth + s2);
+      keep_going = true;
+    }
   }
 
   int32_t rdiff = (int32_t)s_target_range_m - (int32_t)s_display_range_m;
@@ -646,7 +669,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   }
 
   if (compass_y >= clip_y0 && compass_y < clip_y1) {
-    graphics_context_set_stroke_color(ctx, rail_dark);
+    graphics_context_set_stroke_color(ctx, compass_ui_is_paused() ? COL_CRIMSON : rail_dark);
     graphics_context_set_stroke_width(ctx, 2);
     graphics_draw_line(ctx, GPoint(10, compass_y), GPoint(EMERY_W - 10, compass_y));
 
@@ -880,6 +903,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     }
   }
   s_focused_poi_idx = focused_poi_idx;
+  s_last_vis_count = vis_count;
 
   // Sort draw order: normal POIs (farthest-to-nearest) -> Parking -> Destination
   for (uint8_t i = 0; i + 1 < vis_count; i++) {
@@ -991,6 +1015,21 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
                        GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
   }
 
+  // Short expanding bottom-middle 1s timer bar during pause
+  if (band_mode && s_pause_rem_ms > 0) {
+    int16_t prog_pct = (int16_t)(((int32_t)(1360 - s_pause_rem_ms) * 100) / 1360);
+    if (prog_pct < 0) prog_pct = 0;
+    if (prog_pct > 100) prog_pct = 100;
+    int16_t half_w = (int16_t)((54 * prog_pct) / 100);
+    int16_t bar_y = (int16_t)(top_y + band_h - 3);
+    if (bar_y >= clip_y0 && bar_y < clip_y1) {
+      graphics_context_set_fill_color(ctx, COL_CRIMSON);
+      graphics_fill_rect(ctx, GRect(CENTER_X - half_w, bar_y, half_w * 2 + 1, 3), 0, GCornerNone);
+      graphics_context_set_fill_color(ctx, COL_BRONZE);
+      graphics_fill_rect(ctx, GRect(CENTER_X - 1, bar_y, 3, 3), 0, GCornerNone);
+    }
+  }
+
   if (band_mode) return;
 
   // Bottom transient status / range / pause / hold hint (cleanly above bottom ornate rule at EMERY_H - 10)
@@ -1041,9 +1080,48 @@ void compass_ui_draw_band(Layer *layer, GContext *ctx, int16_t top_y, int16_t ba
   compass_ui_draw_internal(layer, ctx, true, top_y, band_h);
 }
 
+void compass_ui_trigger_pause(void) {
+  s_pause_rem_ms = 1360;
+  if (!s_anim_timer) {
+    s_anim_timer = app_timer_register(ANIM_STEP_MS, anim_timer_cb, NULL);
+  }
+  if (s_layer) layer_mark_dirty(s_layer);
+}
+
+void compass_ui_extend_pause(uint16_t ms) {
+  s_pause_rem_ms = ms;
+  if (!s_anim_timer) {
+    s_anim_timer = app_timer_register(ANIM_STEP_MS, anim_timer_cb, NULL);
+  }
+  if (s_layer) layer_mark_dirty(s_layer);
+}
+
+bool compass_ui_is_paused(void) {
+  return s_pause_rem_ms > 0 || s_speed_pct < 85;
+}
+
+int16_t compass_ui_hit_test_poi(int16_t tap_x) {
+  int16_t best_idx = -1;
+  int16_t best_dist = 23;
+  for (uint8_t i = 0; i < s_last_vis_count && i < MAX_POIS; i++) {
+    int16_t d = (int16_t)(s_placed[i].x - tap_x);
+    if (d < 0) d = -d;
+    if (d < best_dist) {
+      best_dist = d;
+      best_idx = s_placed[i].idx;
+    }
+  }
+  return best_idx;
+}
+
 void compass_ui_get_band_label(char *buf, size_t buf_sz) {
   if (!buf || buf_sz == 0) return;
   buf[0] = '\0';
+  if (compass_ui_is_paused()) {
+    strncpy(buf, "PAUSED · Tap icon", buf_sz - 1);
+    buf[buf_sz - 1] = '\0';
+    return;
+  }
   const ClairvoyanceState *st = poi_store_get();
   if (s_focused_poi_idx >= 0 && s_focused_poi_idx < st->poi_count) {
     strncpy(buf, st->pois[s_focused_poi_idx].name, buf_sz - 1);

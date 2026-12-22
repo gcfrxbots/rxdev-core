@@ -1229,6 +1229,21 @@ private fun ClairvoyanceCompassHeader(
                         drawSkyrimMarkerCanvas(x, cy - drawR - 4f * u, 16f * u, CvCrimson, CvObsidian)
                     }
                 }
+
+                // Short expanding bottom-middle timer bar showing the 1s pause countdown
+                if (pauseRemainingMs > 0f) {
+                    val prog = ((1360f - pauseRemainingMs) / 1360f).coerceIn(0f, 1f)
+                    val halfW = (w * 0.28f) * prog
+                    val barY = size.height - 2.5f * u
+                    drawLine(
+                        color = CvCrimson,
+                        start = Offset(w / 2f - halfW, barY),
+                        end = Offset(w / 2f + halfW, barY),
+                        strokeWidth = 3f * u,
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(CvBrass, radius = 2f * u, center = Offset(w / 2f, barY))
+                }
             }
         }
         // Focused label or pause/cardinal hint
