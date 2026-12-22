@@ -15,8 +15,33 @@ typedef struct {
 } ClairvoyancePoi;
 
 typedef struct {
+  uint8_t flags;
+  uint8_t importance;
+  char title[MAX_QUEST_TITLE_BYTES + 1];
+  char due[MAX_QUEST_DUE_BYTES + 1];
+  char loc[MAX_QUEST_LOC_BYTES + 1];
+} ClairvoyanceQuest;
+
+typedef struct {
+  uint8_t index;
+  uint8_t importance;
+  char title[MAX_QUEST_TITLE_BYTES + 1];
+  char due[MAX_QUEST_DUE_BYTES + 1];
+  char loc[MAX_QUEST_LOC_BYTES + 1];
+} OracleSuggestion;
+
+typedef struct {
   ClairvoyancePoi pois[MAX_POIS];
   uint8_t poi_count;
+  ClairvoyanceQuest quests[MAX_QUESTS];
+  uint8_t quest_count;
+  OracleSuggestion oracle[MAX_ORACLE_ITEMS];
+  uint8_t oracle_count;
+  bool has_voice_preview;
+  OracleSuggestion voice_preview;
+  uint8_t xp_level;
+  uint16_t xp_in_level;
+  uint16_t xp_for_next;
   int16_t declination_deg;
   uint16_t range_m;
   uint8_t speed_tier;
@@ -33,6 +58,11 @@ void poi_store_init(void);
 ClairvoyanceState *poi_store_get(void);
 void poi_store_unpack_batch(const uint8_t *data, uint16_t len);
 void poi_store_append_batch(const uint8_t *data, uint16_t len);
+void poi_store_unpack_quests(const uint8_t *data, uint16_t len, bool append);
+void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next);
+void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *title, const char *due, const char *loc);
+void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc);
+void poi_store_clear_voice_preview(void);
 void poi_store_set_max_pois(uint8_t max_pois);
 void poi_store_set_heading_mode(uint8_t heading_mode);
 void poi_store_set_keep_backlight(bool enabled);

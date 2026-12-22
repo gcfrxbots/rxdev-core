@@ -5,10 +5,14 @@
 
 typedef void (*ClairvoyanceDataCb)(void);
 typedef void (*ClairvoyanceHeadingCb)(uint16_t phone_heading_deg);
+typedef void (*ClairvoyanceXpCb)(uint16_t xp_gain, uint8_t new_level);
+typedef void (*ClairvoyanceOracleCb)(void);
+typedef void (*ClairvoyanceVoicePreviewCb)(void);
 
 void comm_init(void);
 void comm_deinit(void);
 void comm_set_callbacks(ClairvoyanceDataCb data_cb, ClairvoyanceHeadingCb heading_cb);
+void comm_set_quest_callbacks(ClairvoyanceXpCb xp_cb, ClairvoyanceOracleCb oracle_cb, ClairvoyanceVoicePreviewCb voice_cb);
 
 void comm_send_start(void);
 void comm_send_refresh(void);
@@ -20,3 +24,9 @@ void comm_send_find_new(void);
 void comm_send_set_max_pois(uint8_t max_pois);
 void comm_send_save_parking(void);
 void comm_send_set_heading_mode(uint8_t heading_mode);
+void comm_send_set_active_quest(uint8_t quest_index);
+void comm_send_complete_quest(uint8_t quest_index);
+void comm_send_consult_oracle(void);
+void comm_send_accept_oracle(uint8_t oracle_index);
+void comm_send_voice_quest(const char *text);
+void comm_send_confirm_voice_quest(void);

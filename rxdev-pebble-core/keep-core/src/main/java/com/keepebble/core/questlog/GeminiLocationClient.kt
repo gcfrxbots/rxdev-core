@@ -69,6 +69,7 @@ class GeminiLocationClient(
         val locationCategory: String = "",
         val needsLocationPrompt: Boolean = false,
         val locationPromptQuestion: String = "",
+        val importance: Int = 2,
     )
 
     data class ResolvedUserPlace(
@@ -248,8 +249,11 @@ class GeminiLocationClient(
         val prompt = """
             You are a proactive personal quest recommender for a smartwatch task list app.
             Current local date/time: $nowStr.
-            Analyze the user's recent personal text messages (from saved contacts), high-priority primary emails, calendar events, and contacts to suggest up to 3 NEW actionable tasks/errands they haven't added yet.
+            Analyze the user's recent personal text messages (from saved contacts), high-priority primary emails, calendar events, and contacts to suggest up to 10 NEW actionable tasks/errands they haven't added yet.
             STRICTLY IGNORE spam, marketing, newsletters, shipping/bank alerts, OTP codes, and automated notifications.
+
+            IMPORTANCE RULES:
+            - Assign "importance" from 1 to 5 (1 = tiny simple chore, 2 = routine errand, 3 = normal priority, 4 = important deadline/appointment, 5 = crucial/urgent).
 
             DATE & TIME RULES (CRITICAL):
             - EVERY recommended quest MUST have a concrete date/time in "due" and "dueIso" (yyyy-MM-ddTHH:mm). NEVER return "Anytime" or an empty "dueIso".
@@ -259,7 +263,7 @@ class GeminiLocationClient(
             LOCATION RULES (CRITICAL):
             - If the task happens at Home (chores, cleaning, calls, personal reminders, holidays), set "kind": "HOME", "needsLocationPrompt": false.
             - If the source message/email explicitly names a specific business or street address (e.g. "Haircut at Great Clips on Main St"), set "kind": "PLACE", "needsLocationPrompt": false, and provide "queries".
-            - If the task is obviously away from Home AND the specific store/venue is NOT named (e.g. "Buy cheese" -> grocery store, "Get gas" -> gas station, "Pick up prescription" -> pharmacy), set "kind": "PLACE", "needsLocationPrompt": true, "locationCategory": "<short category like 'grocery store'>", and "locationPromptQuestion": "Where is your preferred <category>?".
+            - If the task is obviously away from Home AND the specific store/venue is NOT named (e.g. "Buy cheese" -> grocery store, "Get gas" -> gas station, "Pick up prescription" -> pharmacy), set "kind": "PLACE", "needsLocationPrompt": true, "locationCategory": "<short category like 'grocery store'>", and "locationPromptQuestion": "Which <category> do you prefer to go to?".
 
             Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
             Home label: ${homeLabel ?: "Home"}
@@ -270,24 +274,94 @@ class GeminiLocationClient(
             Upcoming Calendar: ${JSONArrayString(calendarTitles.take(15))}
             Contacts with addresses: ${JSONArrayString(contactAddresses.take(15))}
 
-            Return ONLY a JSON array of up to 3 objects:
+            Return ONLY a JSON array of up to 10 objects:
             [
               {
                 "title": "<short actionable task, e.g. 'Buy cheese'>",
                 "reason": "<short source note, e.g. 'Text from Sarah: grab cheese'>",
+                "importance": 1..5,
                 "due": "<human label, e.g. 'Today 6:00 PM' or 'Dec 22'>",
                 "dueIso": "<REQUIRED ISO local datetime yyyy-MM-ddTHH:mm>",
                 "kind": "HOME" | "PLACE" | "UNKNOWN",
                 "locationLabel": "<short place name, e.g. 'Grocery Store' or 'Home'>",
                 "locationCategory": "<short category if generic errand, e.g. 'grocery store', else ''>",
                 "needsLocationPrompt": true | false,
-                "locationPromptQuestion": "<e.g. 'Where is your preferred grocery store?' if needsLocationPrompt is true, else ''>",
+                "locationPromptQuestion": "<e.g. 'Which grocery store do you prefer to go to?' if needsLocationPrompt is true, else ''>",
                 "queries": ["<local OSM search query>", "<fallback query>"]
               }
             ]
         """.trimIndent()
 
         callGeminiWithParser(key, prompt) { parseRecommendedQuests(it) }
+    }
+
+    suspend fun parseVoiceQuest(
+        apiKey: String,
+        dictatedText: String,
+        homeLabel: String? = null,
+        nearLat: Double? = null,
+        nearLon: Double? = null,
+        learnedPlaceLabels: List<String> = emptyList(),
+    ): Result<RecommendedQuest> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        val raw = dictatedText.trim()
+        if (raw.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Empty voice dictation"))
+        }
+        if (key.isEmpty()) {
+            return@withContext Result.success(
+                RecommendedQuest(
+                    title = raw.take(48),
+                    reason = "Added by voice",
+                    dueLabel = "Tomorrow",
+                    dueEpochMs = System.currentTimeMillis() + 24L * 60L * 60L * 1000L,
+                    kind = InferredKind.HOME,
+                    locationLabel = homeLabel ?: "Home",
+                    queries = emptyList(),
+                    importance = 2,
+                ),
+            )
+        }
+        val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date())
+        val prompt = """
+            Convert the user's voice dictation into a structured quest for a Skyrim-themed todo & compass app.
+            Current local date/time: $nowStr.
+            User dictation: "$raw"
+            User approximate coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
+            Home label: ${homeLabel ?: "Home"}
+            Known user places: ${learnedPlaceLabels.distinct().take(15).joinToString(", ")}
+
+            Return ONLY a JSON array with 1 object:
+            [
+              {
+                "title": "<clean concise quest title>",
+                "reason": "Added by voice",
+                "importance": 1..5,
+                "due": "<human label e.g. 'Today 6:00 PM' or 'Tomorrow'>",
+                "dueIso": "<REQUIRED ISO local datetime yyyy-MM-ddTHH:mm>",
+                "kind": "HOME" | "PLACE" | "UNKNOWN",
+                "locationLabel": "<short place name or 'Home'>",
+                "locationCategory": "<short category if generic errand, else ''>",
+                "needsLocationPrompt": true | false,
+                "locationPromptQuestion": "<e.g. 'Which grocery store do you prefer to go to?' if needsLocationPrompt is true, else ''>",
+                "queries": ["<local OSM search query>", "<fallback query>"]
+              }
+            ]
+        """.trimIndent()
+        val parsed = callGeminiWithParser(key, prompt) { parseRecommendedQuests(it) }
+        parsed.map { list ->
+            list.firstOrNull() ?: RecommendedQuest(
+                title = raw.take(48),
+                reason = "Added by voice",
+                dueLabel = "Tomorrow",
+                dueEpochMs = System.currentTimeMillis() + 24L * 60L * 60L * 1000L,
+                kind = InferredKind.HOME,
+                locationLabel = homeLabel ?: "Home",
+                queries = emptyList(),
+                importance = 2,
+            )
+        }
     }
 
     suspend fun resolveUserPlaceAnswer(
@@ -662,7 +736,8 @@ class GeminiLocationClient(
             val locLabel = obj["locationLabel"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val locationCategory = obj["locationCategory"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val needsPrompt = obj["needsLocationPrompt"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase() == "true"
-            val promptQ = obj["locationPromptQuestion"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val locationPromptQuestion = obj["locationPromptQuestion"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val importance = (obj["importance"]?.jsonPrimitive?.contentOrNull?.trim()?.toIntOrNull() ?: 2).coerceIn(1, 5)
             val queries = obj["queries"]?.let { qEl ->
                 runCatching { qEl.jsonArray }.getOrNull()
             }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
@@ -678,7 +753,8 @@ class GeminiLocationClient(
                     queries = queries,
                     locationCategory = locationCategory,
                     needsLocationPrompt = needsPrompt,
-                    locationPromptQuestion = promptQ,
+                    locationPromptQuestion = locationPromptQuestion,
+                    importance = importance,
                 ),
             )
         }

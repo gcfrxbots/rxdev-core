@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import com.keepebble.core.update.CompanionAppReleaseArtifact
 import com.keepebble.core.update.ReleaseManifest
 import com.keepebble.core.update.UpdateRepositoryClient
 import com.keepebble.core.update.UpdateVersionComparator
@@ -55,6 +56,7 @@ data class UpdateUiState(
     val statusMessage: String? = null,
     val manifest: ReleaseManifest? = null,
     val installedWatchapps: Map<String, InstalledWatchappRecord> = emptyMap(),
+    val installedCompanionVersions: Map<String, Pair<Long, String>> = emptyMap(),
     val downloadProgress: DownloadProgressState? = null,
     val coreUpdateAvailable: Boolean = false,
     val coreIsDowngrade: Boolean = false,
@@ -497,9 +499,78 @@ class UpdateManager(
         return state.copy(
             coreUpdateAvailable = coreUpdate,
             coreIsDowngrade = coreDowngrade,
+            installedCompanionVersions = readInstalledCompanionVersions(manifest.companionApps),
             availableWatchappUpdateCount = watchappUpdates,
             totalAvailableUpdates = (if (coreUpdate) 1 else 0) + watchappUpdates,
         )
+    }
+
+    private fun readInstalledCompanionVersions(apps: List<CompanionAppReleaseArtifact>): Map<String, Pair<Long, String>> {
+        val out = mutableMapOf<String, Pair<Long, String>>()
+        for (a in apps) {
+            runCatching {
+                val info = appContext.packageManager.getPackageInfo(a.packageName, 0)
+                val code = PackageInfoCompat.getLongVersionCode(info)
+                val name = info.versionName ?: "1.0.0"
+                out[a.id] = code to name
+            }
+        }
+        return out
+    }
+
+    suspend fun downloadAndInstallCompanionApp(
+        activityContext: Context,
+        artifact: CompanionAppReleaseArtifact,
+    ): Result<Unit> = downloadMutex.withLock {
+        if (!canInstallPackages()) {
+            openUnknownSourcesSettings(activityContext)
+            return Result.failure(SecurityException("Install unknown apps permission required"))
+        }
+        val effectiveUrl = resolveBranchUrl(artifact.downloadUrl, _uiState.value.branch)
+        val sanitizedName = sanitizeFilename(artifact.file, "${artifact.id}.apk")
+        val destFile = File(File(appContext.cacheDir, UPDATES_DIR_NAME), sanitizedName)
+        _uiState.update {
+            it.copy(
+                lastError = null,
+                statusMessage = "Downloading ${artifact.name} v${artifact.versionName}...",
+                downloadProgress = DownloadProgressState(
+                    targetId = artifact.id,
+                    label = "${artifact.name} v${artifact.versionName}",
+                    downloadedBytes = 0L,
+                    totalBytes = artifact.sizeBytes,
+                ),
+            )
+        }
+        val dl = client.downloadVerifiedFile(
+            downloadUrl = effectiveUrl,
+            expectedSha256 = artifact.sha256,
+            destinationFile = destFile,
+            expectedSizeBytes = artifact.sizeBytes,
+            onProgress = { d, t ->
+                _uiState.update { st -> st.copy(downloadProgress = st.downloadProgress?.copy(downloadedBytes = d, totalBytes = t)) }
+            },
+        )
+        dl.onFailure { err ->
+            _uiState.update { it.copy(downloadProgress = null, lastError = err.message ?: "Download failed") }
+            return Result.failure(err)
+        }
+        return try {
+            withContext(Dispatchers.Main) {
+                val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", destFile)
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, APK_MIME_TYPE)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activityContext.startActivity(intent)
+            }
+            _uiState.update {
+                it.copy(downloadProgress = null, statusMessage = "Installer opened for ${artifact.name} v${artifact.versionName}.")
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            _uiState.update { it.copy(downloadProgress = null, lastError = "Unable to open APK installer: ${t.message}") }
+            Result.failure(t)
+        }
     }
 
     private fun resolveBranchUrl(url: String, branch: String): String {

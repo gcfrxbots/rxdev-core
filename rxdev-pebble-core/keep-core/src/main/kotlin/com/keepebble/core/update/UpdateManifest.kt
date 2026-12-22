@@ -21,6 +21,21 @@ data class ReleaseManifest(
     val updatedAtUtc: String = "",
     val core: CoreReleaseArtifact,
     val watchapps: List<WatchappReleaseArtifact> = emptyList(),
+    val companionApps: List<CompanionAppReleaseArtifact> = emptyList(),
+)
+
+@Serializable
+data class CompanionAppReleaseArtifact(
+    val id: String,
+    val name: String,
+    val packageName: String,
+    val versionCode: Int,
+    val versionName: String,
+    val file: String,
+    val downloadUrl: String,
+    val sha256: String,
+    val sizeBytes: Long = 0L,
+    val notes: String = "",
 )
 
 @Serializable

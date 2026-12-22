@@ -22,8 +22,35 @@ void poi_store_init(void) {
       ? persist_read_bool(PERSIST_KEY_BACKLIGHT)
       : true;
   s_state.max_pois = 24;
+  s_state.xp_level = 1;
+  s_state.xp_in_level = 150;
+  s_state.xp_for_next = 500;
   s_state.status_code = STATUS_SEARCHING;
   strncpy(s_state.status_text, "Scanning nearby...", sizeof(s_state.status_text) - 1);
+
+  // Clean placeholder quests shown until phone sync replaces them
+  s_state.quest_count = 3;
+  s_state.quests[0] = (ClairvoyanceQuest){
+    .flags = QUEST_FLAG_ACTIVE | QUEST_FLAG_HAS_LOC | QUEST_FLAG_AT_LOCATION,
+    .importance = 4,
+    .title = "Buy cheese at store",
+    .due = "Today 6:00 PM",
+    .loc = "Food Lion",
+  };
+  s_state.quests[1] = (ClairvoyanceQuest){
+    .flags = QUEST_FLAG_HAS_LOC | QUEST_FLAG_IS_HOME | QUEST_FLAG_AT_LOCATION,
+    .importance = 2,
+    .title = "Take out the trash",
+    .due = "Tonight",
+    .loc = "Home",
+  };
+  s_state.quests[2] = (ClairvoyanceQuest){
+    .flags = QUEST_FLAG_HAS_LOC,
+    .importance = 5,
+    .title = "Dentist checkup",
+    .due = "Tomorrow 9 AM",
+    .loc = "Oakwood Dental",
+  };
 }
 
 ClairvoyanceState *poi_store_get(void) {
@@ -129,4 +156,80 @@ void poi_store_set_status(uint8_t status_code, const char *text) {
   } else {
     s_state.status_text[0] = '\0';
   }
+}
+
+void poi_store_unpack_quests(const uint8_t *data, uint16_t len, bool append) {
+  if (!data || len < 1) return;
+  if (!append) s_state.quest_count = 0;
+  uint8_t count = data[0];
+  uint16_t pos = 1;
+  uint8_t parsed = s_state.quest_count;
+  for (uint8_t i = 0; i < count && parsed < MAX_QUESTS; i++) {
+    if (pos + 5 > len) break;
+    uint8_t flags = data[pos];
+    uint8_t imp = data[pos + 1];
+    uint8_t tlen = data[pos + 2];
+    uint8_t dlen = data[pos + 3];
+    uint8_t llen = data[pos + 4];
+    pos += 5;
+    if (pos + tlen + dlen + llen > len) break;
+
+    ClairvoyanceQuest *q = &s_state.quests[parsed];
+    q->flags = flags;
+    q->importance = (imp >= 1 && imp <= 5) ? imp : 2;
+    uint8_t tc = (tlen <= MAX_QUEST_TITLE_BYTES) ? tlen : MAX_QUEST_TITLE_BYTES;
+    if (tc) memcpy(q->title, &data[pos], tc);
+    q->title[tc] = '\0';
+    pos += tlen;
+
+    uint8_t dc = (dlen <= MAX_QUEST_DUE_BYTES) ? dlen : MAX_QUEST_DUE_BYTES;
+    if (dc) memcpy(q->due, &data[pos], dc);
+    q->due[dc] = '\0';
+    pos += dlen;
+
+    uint8_t lc = (llen <= MAX_QUEST_LOC_BYTES) ? llen : MAX_QUEST_LOC_BYTES;
+    if (lc) memcpy(q->loc, &data[pos], lc);
+    q->loc[lc] = '\0';
+    pos += llen;
+    parsed++;
+  }
+  s_state.quest_count = parsed;
+}
+
+void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next) {
+  s_state.xp_level = level > 0 ? level : 1;
+  s_state.xp_in_level = xp_in_level;
+  s_state.xp_for_next = xp_for_next > 0 ? xp_for_next : 500;
+}
+
+void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *title, const char *due, const char *loc) {
+  if (idx == 0) s_state.oracle_count = 0;
+  if (s_state.oracle_count >= MAX_ORACLE_ITEMS || !title || !title[0]) return;
+  OracleSuggestion *o = &s_state.oracle[s_state.oracle_count++];
+  o->index = idx;
+  o->importance = (importance >= 1 && importance <= 5) ? importance : 2;
+  strncpy(o->title, title, MAX_QUEST_TITLE_BYTES);
+  o->title[MAX_QUEST_TITLE_BYTES] = '\0';
+  strncpy(o->due, due ? due : "", MAX_QUEST_DUE_BYTES);
+  o->due[MAX_QUEST_DUE_BYTES] = '\0';
+  strncpy(o->loc, loc ? loc : "Home", MAX_QUEST_LOC_BYTES);
+  o->loc[MAX_QUEST_LOC_BYTES] = '\0';
+}
+
+void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc) {
+  if (!title || !title[0]) return;
+  s_state.has_voice_preview = true;
+  OracleSuggestion *o = &s_state.voice_preview;
+  o->index = 0;
+  o->importance = (importance >= 1 && importance <= 5) ? importance : 2;
+  strncpy(o->title, title, MAX_QUEST_TITLE_BYTES);
+  o->title[MAX_QUEST_TITLE_BYTES] = '\0';
+  strncpy(o->due, due ? due : "", MAX_QUEST_DUE_BYTES);
+  o->due[MAX_QUEST_DUE_BYTES] = '\0';
+  strncpy(o->loc, loc ? loc : "Home", MAX_QUEST_LOC_BYTES);
+  o->loc[MAX_QUEST_LOC_BYTES] = '\0';
+}
+
+void poi_store_clear_voice_preview(void) {
+  s_state.has_voice_preview = false;
 }

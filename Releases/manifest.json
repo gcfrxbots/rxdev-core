@@ -2,16 +2,30 @@
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
   "branch": "dev",
-  "updatedAtUtc": "2026-12-22T19:05:00Z",
+  "updatedAtUtc": "2026-12-22T19:13:00Z",
   "core": {
-    "versionCode": 36,
-    "versionName": "1.15.7-dev",
+    "versionCode": 37,
+    "versionName": "1.16.0-dev",
     "file": "rxdev-pebble-core.apk",
     "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/rxdev-pebble-core.apk",
-    "sha256": "b358890c7f82eb68cba1bbdd0789c5ca93c8fd37577569c59b01164f3577b4a9",
-    "sizeBytes": 13676238,
-    "notes": "v1.15.7-dev: Cache-bust GitHub raw manifest.json fetches so dev/prod switches see new releases immediately"
+    "sha256": "b1cbc89eb85331a3c90d85662f5175e869e7f602e2d7d485e59cb23745768e0c",
+    "sizeBytes": 13676242,
+    "notes": "v1.16.0-dev: Multi-APK companion app updater (Clairvoyance standalone app) and Quest Log removed"
   },
+  "companionApps": [
+    {
+      "id": "clairvoyance_android",
+      "name": "Clairvoyance",
+      "packageName": "com.rxdev.clairvoyance",
+      "versionCode": 1,
+      "versionName": "2.0.0",
+      "file": "clairvoyance.apk",
+      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.apk",
+      "sha256": "75ae4d1c55feeaa5d51328d5825fa917c7b40525a7e221296cfe3bc9d1269253",
+      "sizeBytes": 13121526,
+      "notes": "v2.0.0: Standalone Skyrim compass + todo/productivity companion app with XP/leveling, Oracle (Gemini), voice quests, and RxDev palette"
+    }
+  ],
   "watchapps": [
     {
       "id": "keepebble",
@@ -48,15 +62,15 @@
       "id": "clairvoyance",
       "name": "Clairvoyance",
       "watchappUuid": "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-      "version": "1.9.0",
+      "version": "2.0.0",
       "platforms": [
         "emery"
       ],
       "file": "clairvoyance.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/clairvoyance.pbw",
-      "sha256": "7e426ae95b71f4d4cafa621477f4e4e1116ef95adcc4a938c9bec5430fb4cbc6",
-      "sizeBytes": 37622,
-      "notes": "Clairvoyance Skyrim compass release"
+      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.pbw",
+      "sha256": "64ab08f27c09d8bfce44bf8ba617ee8e6b57812269d2e68098aa41ee7be5bfd1",
+      "sizeBytes": 34880,
+      "notes": "v2.0.0: Compass + XP bar + dual-column quest list, Oracle/Voice shutter, RxDev animations, 3-tier treasure chest XP animation, and official palette"
     }
   ]
 }

@@ -1,10 +1,11 @@
 {
   "name": "clairvoyance",
   "author": "RxDev",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "keywords": [
     "clairvoyance-app",
     "compass",
+    "quests",
     "skyrim",
     "rxdev"
   ],
@@ -25,6 +26,9 @@
       "android": {
         "url": "https://github.com/gcfrxbots/rxdev-pebble-core",
         "apps": [
+          {
+            "package": "com.rxdev.clairvoyance"
+          },
           {
             "package": "com.keepebble.companion"
           }

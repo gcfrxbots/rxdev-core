@@ -32,6 +32,15 @@ object ClairvoyanceProtocol {
     const val KEY_POI_INDEX: UInt = 11u
     const val KEY_BATCH_APPEND: UInt = 12u
     const val KEY_KEEP_BACKLIGHT: UInt = 13u
+    const val KEY_QUEST_BATCH: UInt = 14u
+    const val KEY_QUEST_INDEX: UInt = 15u
+    const val KEY_XP_TOTAL: UInt = 16u
+    const val KEY_XP_LEVEL: UInt = 17u
+    const val KEY_XP_GAIN: UInt = 18u
+    const val KEY_QUEST_IMPORTANCE: UInt = 19u
+    const val KEY_QUEST_FLAGS: UInt = 20u
+    const val KEY_QUEST_DUE: UInt = 21u
+    const val KEY_QUEST_LOC: UInt = 22u
 
     // Watch -> Phone opcodes
     const val MSG_W2P_START: UByte = 1u
@@ -44,12 +53,134 @@ object ClairvoyanceProtocol {
     const val MSG_W2P_SET_MAX_POIS: UByte = 8u
     const val MSG_W2P_SAVE_PARKING: UByte = 9u
     const val MSG_W2P_SET_HEADING_MODE: UByte = 10u
+    const val MSG_W2P_SET_ACTIVE_QUEST: UByte = 11u
+    const val MSG_W2P_COMPLETE_QUEST: UByte = 12u
+    const val MSG_W2P_CONSULT_ORACLE: UByte = 13u
+    const val MSG_W2P_ACCEPT_ORACLE: UByte = 14u
+    const val MSG_W2P_VOICE_QUEST: UByte = 15u
+    const val MSG_W2P_CONFIRM_VOICE_QUEST: UByte = 16u
 
     // Phone -> Watch opcodes
     const val MSG_P2W_POI_BATCH: UByte = 10u
     const val MSG_P2W_STATE: UByte = 11u
     const val MSG_P2W_HEADING: UByte = 12u
     const val MSG_P2W_STATUS: UByte = 13u
+    const val MSG_P2W_QUEST_BATCH: UByte = 14u
+    const val MSG_P2W_XP_STATE: UByte = 15u
+    const val MSG_P2W_XP_AWARDED: UByte = 16u
+    const val MSG_P2W_ORACLE_ITEM: UByte = 17u
+    const val MSG_P2W_VOICE_PREVIEW: UByte = 18u
+
+    // Quest summary bitmask flags
+    const val QUEST_FLAG_ACTIVE: Int = 0x01
+    const val QUEST_FLAG_HAS_LOC: Int = 0x02
+    const val QUEST_FLAG_AT_LOCATION: Int = 0x04
+    const val QUEST_FLAG_IS_HOME: Int = 0x08
+    const val QUEST_FLAG_OVERDUE: Int = 0x10
+
+    const val MAX_QUESTS_PROTOCOL = 24
+    const val MAX_QUEST_TITLE_BYTES = 40
+    const val MAX_QUEST_DUE_BYTES = 18
+    const val MAX_QUEST_LOC_BYTES = 24
+
+    data class QuestSummary(
+        val id: String,
+        val title: String,
+        val dueLabel: String,
+        val locationLabel: String,
+        val importance: Int = 2,
+        val isActive: Boolean = false,
+        val hasLocation: Boolean = false,
+        val atLocation: Boolean = true,
+        val isHome: Boolean = false,
+        val isOverdue: Boolean = false,
+    )
+
+    data class XpLevelProgress(
+        val level: Int,
+        val xpInLevel: Int,
+        val xpForNextLevel: Int,
+        val totalXp: Int,
+    )
+
+    fun xpForImportance(importance: Int): Int {
+        val clamped = importance.coerceIn(1, 5)
+        return 100 * clamped * clamped
+    }
+
+    /** Progressive XP requirement where each level needs strictly more XP than the last. */
+    fun xpRequiredForLevel(level: Int): Int = 500 * level.coerceAtLeast(1)
+
+    fun computeLevelProgress(totalXp: Int): XpLevelProgress {
+        var remaining = totalXp.coerceAtLeast(0)
+        var lvl = 1
+        while (remaining >= xpRequiredForLevel(lvl)) {
+            remaining -= xpRequiredForLevel(lvl)
+            lvl++
+        }
+        return XpLevelProgress(
+            level = lvl,
+            xpInLevel = remaining,
+            xpForNextLevel = xpRequiredForLevel(lvl),
+            totalXp = totalXp.coerceAtLeast(0),
+        )
+    }
+
+    /**
+     * Packs quests into compact binary chunks <= [maxBytesPerChunk].
+     * Record: `[flags:u8][importance:u8][titleLen:u8][dueLen:u8][locLen:u8][title][due][loc]`
+     */
+    fun packQuestBatches(
+        quests: List<QuestSummary>,
+        maxBytesPerChunk: Int = 920,
+    ): List<ByteArray> {
+        val capped = quests.take(MAX_QUESTS_PROTOCOL)
+        if (capped.isEmpty()) return listOf(byteArrayOf(0))
+        val chunks = ArrayList<ByteArray>()
+        val records = ArrayList<ByteArray>(capped.size)
+        var used = 1
+        fun flush() {
+            if (records.isEmpty()) return
+            val out = ByteArrayOutputStream(used)
+            out.write(records.size and 0xFF)
+            records.forEach { out.write(it) }
+            chunks.add(out.toByteArray())
+            records.clear()
+            used = 1
+        }
+        for (q in capped) {
+            val t = q.title.trim().ifEmpty { "Quest" }.toByteArray(Charsets.UTF_8).let {
+                if (it.size > MAX_QUEST_TITLE_BYTES) it.copyOf(MAX_QUEST_TITLE_BYTES) else it
+            }
+            val d = q.dueLabel.trim().toByteArray(Charsets.UTF_8).let {
+                if (it.size > MAX_QUEST_DUE_BYTES) it.copyOf(MAX_QUEST_DUE_BYTES) else it
+            }
+            val l = q.locationLabel.trim().toByteArray(Charsets.UTF_8).let {
+                if (it.size > MAX_QUEST_LOC_BYTES) it.copyOf(MAX_QUEST_LOC_BYTES) else it
+            }
+            val flags = (if (q.isActive) QUEST_FLAG_ACTIVE else 0) or
+                (if (q.hasLocation) QUEST_FLAG_HAS_LOC else 0) or
+                (if (q.atLocation) QUEST_FLAG_AT_LOCATION else 0) or
+                (if (q.isHome) QUEST_FLAG_IS_HOME else 0) or
+                (if (q.isOverdue) QUEST_FLAG_OVERDUE else 0)
+            val rec = ByteArray(5 + t.size + d.size + l.size)
+            rec[0] = flags.toByte()
+            rec[1] = q.importance.coerceIn(1, 5).toByte()
+            rec[2] = t.size.toByte()
+            rec[3] = d.size.toByte()
+            rec[4] = l.size.toByte()
+            System.arraycopy(t, 0, rec, 5, t.size)
+            System.arraycopy(d, 0, rec, 5 + t.size, d.size)
+            System.arraycopy(l, 0, rec, 5 + t.size + d.size, l.size)
+            if (used + rec.size > maxBytesPerChunk && records.isNotEmpty()) flush()
+            if (1 + rec.size <= maxBytesPerChunk) {
+                records.add(rec)
+                used += rec.size
+            }
+        }
+        flush()
+        return if (chunks.isEmpty()) listOf(byteArrayOf(0)) else chunks
+    }
 
     // Heading modes
     const val HEADING_WATCH: UByte = 0u

@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "rxdev-pebble-core"
 include(":keep-core")
 include(":app")
+include(":clairvoyance-android")

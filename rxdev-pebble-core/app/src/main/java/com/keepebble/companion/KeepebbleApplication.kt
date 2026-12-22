@@ -143,7 +143,6 @@ class KeepebbleApplication : Application() {
         pebbleCoreRouter.registerModule(keepebbleModule)
         pebbleCoreRouter.registerModule(shutterbeamModule)
         pebbleCoreRouter.registerModule(clairvoyanceModule)
-        pebbleCoreRouter.registerModule(questLogModule)
 
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)
         emulatorBridgeClient.attachRouter(pebbleCoreRouter)

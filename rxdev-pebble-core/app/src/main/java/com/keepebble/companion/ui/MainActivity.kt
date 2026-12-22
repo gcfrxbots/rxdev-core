@@ -142,6 +142,7 @@ import com.keepebble.core.keep.NewItemPlacement
 import com.keepebble.core.protocol.PebbleProtocol
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.shutterbeam.ShutterbeamProtocol
+import com.keepebble.core.update.CompanionAppReleaseArtifact
 import com.keepebble.core.update.UpdateVersionComparator
 import com.keepebble.core.update.WatchappReleaseArtifact
 import io.rebble.pebblekit2.client.DefaultPebbleInfoRetriever
@@ -660,6 +661,9 @@ private fun RxDevPebbleCoreApp(
                 onOpenUnknownSourcesSettings = { updateManager.openUnknownSourcesSettings(context) },
                 onInstallWatchapp = { watchapp ->
                     scope.launch { updateManager.downloadAndInstallWatchapp(context, watchapp) }
+                },
+                onInstallCompanionApp = { appArt ->
+                    scope.launch { updateManager.downloadAndInstallCompanionApp(context, appArt) }
                 },
                 onMarkWatchappInstalled = { watchapp ->
                     updateManager.markWatchappInstalled(watchapp)
@@ -2724,6 +2728,7 @@ private fun SoftwareUpdatesScreen(
     onInstallCoreUpdate: () -> Unit,
     onOpenUnknownSourcesSettings: () -> Unit,
     onInstallWatchapp: (WatchappReleaseArtifact) -> Unit,
+    onInstallCompanionApp: (CompanionAppReleaseArtifact) -> Unit,
     onMarkWatchappInstalled: (WatchappReleaseArtifact) -> Unit,
 ) {
     val activeDownload = state.downloadProgress
@@ -3007,6 +3012,47 @@ private fun SoftwareUpdatesScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = RxTextSecondary,
                             )
+                        }
+                    }
+                }
+            }
+
+            val companionApps = state.manifest?.companionApps.orEmpty()
+            if (companionApps.isNotEmpty()) {
+                item { SectionHeader("COMPANION APPS (.APK)") }
+                items(companionApps, key = { "comp_${it.id}" }) { appArt ->
+                    val installed = state.installedCompanionVersions[appArt.id]
+                    val mismatch = installed != null && (installed.first != appArt.versionCode.toLong() || installed.second != appArt.versionName)
+                    RxCard(borderColor = if (mismatch || installed == null) RxRed else RxBorder) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("${appArt.name} (${appArt.packageName})", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                            Text(
+                                text = buildString {
+                                    append(if (installed != null) "Installed: v${installed.second} (${installed.first})" else "Not installed")
+                                    append(" · GitHub: v${appArt.versionName} (${appArt.versionCode})")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
+                            if (appArt.notes.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(appArt.notes, style = MaterialTheme.typography.bodySmall, color = RxTextPrimary)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = { onInstallCompanionApp(appArt) },
+                                enabled = !busy,
+                                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    when {
+                                        installed == null -> "Download & Install ${appArt.name}"
+                                        mismatch -> "Update ${appArt.name} to v${appArt.versionName}"
+                                        else -> "Reinstall ${appArt.name} v${appArt.versionName}"
+                                    },
+                                )
+                            }
                         }
                     }
                 }
