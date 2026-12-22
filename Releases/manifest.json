@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
-  "branch": "main",
-  "updatedAtUtc": "2026-12-22T03:42:00Z",
+  "branch": "dev",
+  "updatedAtUtc": "2026-12-22T04:08:00Z",
   "core": {
     "versionCode": 35,
     "versionName": "1.15.6",
@@ -71,6 +71,20 @@
       "sha256": "55201bea2fd1d87b9867ef308c7737e1a2620f51a63ae70f45a4c8ad8815ad1d",
       "sizeBytes": 23993,
       "notes": "v1.9.0: Top-left diamond icon, ovular pulldown tab with animated New Quests shutter, cleaner whitespace & wrapped titles, and hand-drawn line art animations"
+    },
+    {
+      "id": "rxtest",
+      "name": "RxTest",
+      "watchappUuid": "c38e6254-bf71-4d0e-b092-5b2e7d1f6005",
+      "version": "1.0.0",
+      "platforms": [
+        "emery"
+      ],
+      "file": "rxtest.pbw",
+      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/rxtest.pbw",
+      "sha256": "0f97bab0d48309dfbdf8e4a2a5b6ec4289a3f5d47dca513259aa67eff8249b28",
+      "sizeBytes": 16571,
+      "notes": "v1.0.0: PebbleOS Timeline recreation for Pebble Time 2 (emery)"
     }
   ]
 }
