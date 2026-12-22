@@ -128,9 +128,7 @@ fun ClairvoyanceMainScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .padding(padding),
         ) {
             // Top bar inside compass area
             Row(

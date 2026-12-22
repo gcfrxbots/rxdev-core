@@ -7,9 +7,9 @@ import androidx.compose.ui.graphics.Color
 
 // Official RxDev Palette
 val CvSage = Color(0xFF76877D)
-val CvParchment = Color(0xFFF7E5CA)
-val CvParchmentLight = Color(0xFFFBF1E1)
-val CvParchmentDeep = Color(0xFFEBD3AE)
+val CvParchment = Color(0xFFFCF6ED)
+val CvParchmentLight = Color(0xFFFFFBF5)
+val CvParchmentDeep = Color(0xFFF3E7D4)
 val CvCrimson = Color(0xFF713232)
 val CvCrimsonLight = Color(0xFF8C4444)
 val CvObsidian = Color(0xFF0C0910)
