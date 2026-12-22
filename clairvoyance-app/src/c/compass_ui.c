@@ -577,36 +577,34 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
 
   const int16_t clip_y0 = band_mode ? ((top_y < 0) ? 0 : top_y) : 0;
   const int16_t clip_y1 = band_mode ? (((top_y + band_h) > EMERY_H) ? EMERY_H : (top_y + band_h)) : EMERY_H;
-  const int16_t compass_y = band_mode ? (int16_t)(top_y + 56) : COMPASS_Y;
-  const int16_t rail_half_h = band_mode ? 24 : 28;
+  const int16_t compass_y = band_mode ? (int16_t)(top_y + 36) : COMPASS_Y;
+  const int16_t rail_half_h = band_mode ? 10 : 28;
 
-  // Classic Clairvoyance warm parchment background + crisp Skyrim/RPG palette (ZERO green!)
-  GColor bg = GColorFromRGB(0xFF, 0xFF, 0xAA);
-  GColor ink = GColorBlack;
-  GColor accent_north = GColorFromRGB(0xAA, 0x00, 0x00);
-  GColor accent_bronze = GColorFromRGB(0xAA, 0x55, 0x00);
-  GColor rail_dark = GColorFromRGB(0x55, 0x55, 0x55);
-  GColor rail_light = GColorFromRGB(0xAA, 0xAA, 0x55);
+  // Classic Clairvoyance palette tuned to #F7E5CA (ZERO yellow, ZERO green!)
+  GColor bg = COL_PARCHMENT;
+  GColor ink = COL_OBSIDIAN;
+  GColor accent_north = COL_CRIMSON_LT;
+  GColor accent_bronze = COL_BRONZE;
+  GColor rail_dark = COL_SLATE;
+  GColor rail_light = COL_SLATE_LT;
 
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, GRect(0, clip_y0, EMERY_W, clip_y1 - clip_y0), 0, GCornerNone);
 
-  // Subtle top & bottom ornate divider bars (full-screen mode only; band mode uses XP divider below)
+  // Subtle top & bottom ornate divider bars & framing hairlines (full-screen mode only)
   if (!band_mode) {
     draw_ornate_rule(ctx, 8, accent_bronze, rail_light);
     draw_ornate_rule(ctx, EMERY_H - 10, accent_bronze, rail_light);
-  }
-
-  // Compass horizontal rail + framing hairlines + end diamond finials + center tick
-  if (compass_y - rail_half_h >= clip_y0 && compass_y - rail_half_h < clip_y1) {
-    graphics_context_set_stroke_color(ctx, rail_light);
-    graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_line(ctx, GPoint(14, compass_y - rail_half_h), GPoint(EMERY_W - 14, compass_y - rail_half_h));
-  }
-  if (compass_y + rail_half_h >= clip_y0 && compass_y + rail_half_h < clip_y1) {
-    graphics_context_set_stroke_color(ctx, rail_light);
-    graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_line(ctx, GPoint(14, compass_y + rail_half_h), GPoint(EMERY_W - 14, compass_y + rail_half_h));
+    if (compass_y - rail_half_h >= clip_y0 && compass_y - rail_half_h < clip_y1) {
+      graphics_context_set_stroke_color(ctx, rail_light);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_line(ctx, GPoint(14, compass_y - rail_half_h), GPoint(EMERY_W - 14, compass_y - rail_half_h));
+    }
+    if (compass_y + rail_half_h >= clip_y0 && compass_y + rail_half_h < clip_y1) {
+      graphics_context_set_stroke_color(ctx, rail_light);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_line(ctx, GPoint(14, compass_y + rail_half_h), GPoint(EMERY_W - 14, compass_y + rail_half_h));
+    }
   }
 
   if (compass_y >= clip_y0 && compass_y < clip_y1) {
@@ -633,8 +631,10 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     bool is_north = (i == 0);
     bool is_major = ((i & 1) == 0);
 
-    int16_t tick_top = (int16_t)(compass_y - (is_major ? (rail_half_h + 3) : rail_half_h));
-    int16_t tick_bot = (int16_t)(compass_y - 3);
+    int16_t tick_top = band_mode
+        ? (int16_t)(compass_y - (is_major ? 12 : 9))
+        : (int16_t)(compass_y - (is_major ? (rail_half_h + 3) : rail_half_h));
+    int16_t tick_bot = (int16_t)(compass_y - 2);
     if (tick_bot > clip_y0 && tick_top < clip_y1) {
       int16_t ty0 = (tick_top < clip_y0) ? clip_y0 : tick_top;
       int16_t ty1 = (tick_bot >= clip_y1) ? (clip_y1 - 1) : tick_bot;
@@ -643,7 +643,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       graphics_draw_line(ctx, GPoint(mx, ty0), GPoint(mx, ty1));
     }
 
-    int16_t lbl_y = band_mode ? (int16_t)(compass_y - 45) : (int16_t)(COMPASS_Y - 50);
+    int16_t lbl_y = band_mode ? (int16_t)(compass_y - 27) : (int16_t)(COMPASS_Y - 50);
     if (lbl_y >= clip_y0 && lbl_y + 14 <= clip_y1) {
       GColor label_color = is_north ? accent_north : (is_major ? ink : rail_dark);
       graphics_context_set_text_color(ctx, label_color);
@@ -687,6 +687,12 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
         base_op = (uint8_t)(50 - (over * 40) / fade_span);
         if (base_sz < 10 || base_op < 12) continue;
       }
+    }
+
+    if (band_mode) {
+      base_sz = (int16_t)((base_sz * 3) / 4);
+      if (base_sz < 18) base_sz = 18;
+      if (base_sz > 34) base_sz = 34;
     }
 
     s_circle[circle_count++] = (CirclePoi){
@@ -922,18 +928,16 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
     graphics_context_set_text_color(ctx, ink);
     if (band_mode) {
-      int16_t dist_y = (int16_t)(top_y + 1);
-      if (dist_y >= clip_y0 && dist_y + 18 <= clip_y1) {
-        graphics_draw_text(ctx, dist_buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                           GRect(8, dist_y, EMERY_W - 16, 22),
+      int16_t dist_y = (int16_t)(top_y + 8);
+      if (dist_y >= clip_y0 && dist_y + 14 <= clip_y1) {
+        graphics_draw_text(ctx, dist_buf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(8, dist_y, EMERY_W - 16, 16),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
-      int16_t name_y = (int16_t)(top_y + 84);
-      if (name_y >= clip_y0 && name_y + 16 <= clip_y1) {
-        size_t nlen = strlen(focused->name);
-        GFont title_font = fonts_get_system_font(nlen <= 22 ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
-        graphics_draw_text(ctx, focused->name, title_font,
-                           GRect(6, name_y, EMERY_W - 12, 22),
+      int16_t name_y = (int16_t)(top_y + 52);
+      if (name_y >= clip_y0 && name_y + 14 <= clip_y1) {
+        graphics_draw_text(ctx, focused->name, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(6, name_y, EMERY_W - 12, 17),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
     } else {
@@ -950,10 +954,10 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   } else if (st->status_code != STATUS_READY && st->status_text[0] != '\0') {
     graphics_context_set_text_color(ctx, rail_dark);
     if (band_mode) {
-      int16_t status_y = (int16_t)(top_y + 85);
-      if (status_y >= clip_y0 && status_y + 16 <= clip_y1) {
+      int16_t status_y = (int16_t)(top_y + 52);
+      if (status_y >= clip_y0 && status_y + 14 <= clip_y1) {
         graphics_draw_text(ctx, st->status_text, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                           GRect(8, status_y, EMERY_W - 16, 20),
+                           GRect(8, status_y, EMERY_W - 16, 17),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
     } else {
@@ -962,11 +966,11 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
                          GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     }
   } else if (band_mode && s_manual_offset_tenth != 0) {
-    int16_t hint_y = (int16_t)(top_y + 86);
-    if (hint_y >= clip_y0 && hint_y + 16 <= clip_y1) {
+    int16_t hint_y = (int16_t)(top_y + 52);
+    if (hint_y >= clip_y0 && hint_y + 14 <= clip_y1) {
       graphics_context_set_text_color(ctx, accent_bronze);
       graphics_draw_text(ctx, "Free look · Tap to center", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(8, hint_y, EMERY_W - 16, 18),
+                         GRect(8, hint_y, EMERY_W - 16, 17),
                          GTextOverflowModeFill, GTextAlignmentCenter, NULL);
     }
   }

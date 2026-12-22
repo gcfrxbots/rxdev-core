@@ -4,10 +4,11 @@ Use this color palette and animation language for **all future Pebble apps and c
 *(Do NOT retroactively alter Keepebble or Shutterbeam animations unless requested.)*
 
 ## Official Palette
-- **Sage:** `#76877D` (GColorFromRGB `0x76, 0x87, 0x7D`)
+- **Sage:** `#76877D` (Android companion accent) — *do NOT use on Pebble 64-color, as it quantizes to muddy green.*
 - **Parchment:** `#F7E5CA` (GColorFromRGB `0xF7, 0xE5, 0xCA`)
 - **Skyrim Crimson:** `#713232` (GColorFromRGB `0x71, 0x32, 0x32`)
 - **Obsidian:** `#0C0910` (GColorFromRGB `0x0C, 0x09, 0x10`)
+- **Pebble 64-Color Rule:** Never use yellow (`0xFFFFAA`, `0xFFAA00`) or green-quantized sage (`0x76877D`). Use `GColorFromRGB(0xF7, 0xE5, 0xCA)`, `GColorWhite`, `GColorFromRGB(0x71, 0x32, 0x32)`, `GColorFromRGB(0xAA, 0x00, 0x00)`, `GColorFromRGB(0xAA, 0x55, 0x00)` (bronze trim), `GColorDarkGray`, `GColorLightGray`, and `GColorFromRGB(0x0C, 0x09, 0x10)`.
 
 ## RxDev Animation Principles (11 Rules)
 1. **Zero Fades, Sharp Edges:** Never use opacity cross-fades or blur. Stick to hard-edged clipping, solid-color wipes, and pure X/Y slides with a steep ease-out curve (~200–300 ms).
