@@ -24,7 +24,7 @@
     },
     "companionApp": {
       "android": {
-        "url": "https://github.com/gcfrxbots/rxdev-pebble-core",
+        "url": "https://github.com/gcfrxbots/rxdev-core",
         "apps": [
           {
             "package": "com.rxdev.clairvoyance"

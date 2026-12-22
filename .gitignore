@@ -5,11 +5,11 @@
 Thumbs.db
 
 # Gradle / Android
-rxdev-pebble-core/.gradle/
-rxdev-pebble-core/build/
-rxdev-pebble-core/*/build/
-rxdev-pebble-core/local.properties
-rxdev-pebble-core/captures/
+rxdev-core/.gradle/
+rxdev-core/build/
+rxdev-core/*/build/
+rxdev-core/local.properties
+rxdev-core/captures/
 *.apk
 !Releases/
 !Releases/*.apk

@@ -1,76 +1,76 @@
 {
-  "schemaVersion": 1,
-  "repo": "gcfrxbots/rxdev-pebble-core",
-  "branch": "dev",
-  "updatedAtUtc": "2026-12-22T20:52:35Z",
-  "core": {
-    "versionCode": 38,
-    "versionName": "1.16.1-dev",
-    "file": "rxdev-pebble-core.apk",
-    "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/rxdev-pebble-core.apk",
-    "sha256": "30168d068f4d909ff8a5c65a9929af83f253276570438fad0f402914cd35cc11",
-    "sizeBytes": 13692746,
-    "notes": "v1.16.1-dev: Added signature-protected RxDevTokenExportProvider for importing API keys & active Google Maps navigation into standalone Clairvoyance"
-  },
-  "companionApps": [
-    {
-      "id": "clairvoyance_android",
-      "name": "Clairvoyance",
-      "packageName": "com.rxdev.clairvoyance",
-      "versionCode": 5,
-      "versionName": "2.1.0",
-      "file": "clairvoyance.apk",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.apk",
-      "sha256": "6e7793de3c197b1806320afb01802d10c6ec07e1b082bede0794d3927edc5c3e",
-      "sizeBytes": 13170798,
-      "notes": "v2.1.0: Heavily smoothed compass with edge/distance scaling & opacity, 1s tap-to-pause + tap-POI destination, 25 XP temp journey quests, snappy settings (Calendar off), and RxDev Core key import"
-    }
-  ],
-  "watchapps": [
-    {
-      "id": "keepebble",
-      "name": "Keepebble",
-      "watchappUuid": "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
-      "version": "1.0.0",
-      "platforms": [
-        "emery",
-        "basalt",
-        "chalk",
-        "diorite"
-      ],
-      "file": "keepebble.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/keepebble.pbw",
-      "sha256": "81e39d4beb6a805179b33cd0e5e561e38429a9f33f5c9e579149bd512831b28f",
-      "sizeBytes": 142821,
-      "notes": "Keepebble watchapp release"
-    },
-    {
-      "id": "shutterbeam",
-      "name": "Shutterbeam",
-      "watchappUuid": "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
-      "version": "1.3.0",
-      "platforms": [
-        "emery"
-      ],
-      "file": "shutterbeam.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/shutterbeam.pbw",
-      "sha256": "871f3e2ff4144b5fd4803d01ac64f48bf18edd960edc90b3fc898f4fdb5306b8",
-      "sizeBytes": 14746,
-      "notes": "Shutterbeam watchapp release"
-    },
-    {
-      "id": "clairvoyance",
-      "name": "Clairvoyance",
-      "watchappUuid": "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-      "version": "2.4.0",
-      "platforms": [
-        "emery"
-      ],
-      "file": "clairvoyance.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.pbw",
-      "sha256": "7c25ed880fe8a1f3d11c614dfe934dd06e8bc919163c2183d9fc0d9da68c604e",
-      "sizeBytes": 45699,
-      "notes": "v2.4.0: Slimmer right-rail lumps, single-play inline day-divider trigger, and fly-in-from-right unfurling parchment scroll Quest Detail animation"
-    }
-  ]
+    "schemaVersion":  1,
+    "repo":  "gcfrxbots/rxdev-core",
+    "branch":  "dev",
+    "updatedAtUtc":  "2026-12-22T20:59:26Z",
+    "core":  {
+                 "versionCode":  39,
+                 "versionName":  "2.0.0-dev",
+                 "file":  "rxdev-core.apk",
+                 "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
+                 "sha256":  "8787826efb80ab5c444f75b306aad2763165d6d5e21667ac63107aa3327cbcd8",
+                 "sizeBytes":  13692650,
+                 "notes":  "v2.0.0-dev: Renamed to RxDev Core (Android \u0026 Pebble control center) with push-sync to standalone Clairvoyance and legacy repo auto-update fallback"
+             },
+    "companionApps":  [
+                          {
+                              "id":  "clairvoyance_android",
+                              "name":  "Clairvoyance",
+                              "packageName":  "com.rxdev.clairvoyance",
+                              "versionCode":  6,
+                              "versionName":  "2.1.1",
+                              "file":  "clairvoyance.apk",
+                              "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
+                              "sha256":  "a8397764592b3cd5da506dba8f39e0f084db08ca5342370da4f8a35891ff0c8e",
+                              "sizeBytes":  13170834,
+                              "notes":  "v2.1.1: Standalone build with zero RxDev Core references; accepts signature-protected pushed settings"
+                          }
+                      ],
+    "watchapps":  [
+                      {
+                          "id":  "keepebble",
+                          "name":  "Keepebble",
+                          "watchappUuid":  "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
+                          "version":  "1.0.0",
+                          "platforms":  [
+                                            "emery",
+                                            "basalt",
+                                            "chalk",
+                                            "diorite"
+                                        ],
+                          "file":  "keepebble.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/keepebble.pbw",
+                          "sha256":  "81e39d4beb6a805179b33cd0e5e561e38429a9f33f5c9e579149bd512831b28f",
+                          "sizeBytes":  142821,
+                          "notes":  "Keepebble watchapp release"
+                      },
+                      {
+                          "id":  "shutterbeam",
+                          "name":  "Shutterbeam",
+                          "watchappUuid":  "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
+                          "version":  "1.3.0",
+                          "platforms":  [
+                                            "emery"
+                                        ],
+                          "file":  "shutterbeam.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
+                          "sha256":  "871f3e2ff4144b5fd4803d01ac64f48bf18edd960edc90b3fc898f4fdb5306b8",
+                          "sizeBytes":  14746,
+                          "notes":  "Shutterbeam watchapp release"
+                      },
+                      {
+                          "id":  "clairvoyance",
+                          "name":  "Clairvoyance",
+                          "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
+                          "version":  "2.4.0",
+                          "platforms":  [
+                                            "emery"
+                                        ],
+                          "file":  "clairvoyance.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
+                          "sha256":  "7c25ed880fe8a1f3d11c614dfe934dd06e8bc919163c2183d9fc0d9da68c604e",
+                          "sizeBytes":  45699,
+                          "notes":  "v2.4.0: Slimmer right-rail lumps, single-play inline day-divider trigger, and fly-in-from-right unfurling parchment scroll Quest Detail animation"
+                      }
+                  ]
 }
