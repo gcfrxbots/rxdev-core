@@ -14,14 +14,14 @@
 #define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 75px = exact top 1/3 of 228px
 #define RAIL_W        8
 #define RAIL_X        (EMERY_W - RAIL_W)     // 192
-#define LUMP_R        10
-#define CARD_X        6
-#define CARD_W        (EMERY_W - 36)         // 164 (clean channel beside smooth lumps)
-#define ROW_H         66
-#define SHUTTER_H     44
+#define CARD_X        10
+#define CARD_W        (EMERY_W - 36)         // 164
+#define ROW_H         62
+#define DIV_H         26
+#define SHUTTER_H     74
 #define DETAIL_HDR_H  62
 #define DETAIL_MAX_SY 70
-#define ANIM_MS       28
+#define ANIM_MS       20                     // 50 Hz silky smooth animations
 
 typedef enum {
   ModeList = 0,
@@ -54,9 +54,9 @@ static int16_t s_detail_target_sy = 0;
 // Damped springy overshoot on icons ONLY (+2 -> -1 -> 0)
 static int8_t s_bounce_step = 0;
 
-// 3-Beat Section Divider when crossing major day boundaries
-static int16_t s_divider_tick = 0; // 0 = inactive, 1..16 (~450ms)
-static char s_divider_label[16] = "";
+// Small inline 3-beat day-divider animation (never interrupts full screen!)
+static int8_t s_inline_div_idx = -1;
+static int16_t s_inline_div_tick = 0; // 0 = settled, 1..16 = animating
 
 // Oracle & Voice preview state
 static uint8_t s_oracle_sel = 0;
@@ -102,14 +102,20 @@ static int16_t lerp16(int16_t a, int16_t b, int16_t pct) {
   return (int16_t)(a + ((int32_t)(b - a) * pct) / 100);
 }
 
+static int16_t smooth_step(int16_t diff) {
+  if (diff == 0) return 0;
+  int16_t step = (int16_t)((diff * 3) / 8);
+  if (step == 0) step = (diff > 0) ? 1 : -1;
+  return step;
+}
+
 static int8_t current_icon_bounce(void) {
-  // Tiny mechanical toy overshoot: +2 -> +2 -> +1 -> -1 -> 0
   static const int8_t k_curve[6] = { 0, 0, -1, 1, 2, 2 };
   if (s_bounce_step <= 0 || s_bounce_step > 5) return 0;
   return k_curve[s_bounce_step];
 }
 
-// Extract rough day bucket for 3-beat section divider detection
+// Extract day bucket; map "Tonight" -> "Today" so only true day changes trigger inline dividers
 static void extract_day_bucket(const char *due, char *out, size_t out_sz) {
   if (!out || out_sz == 0) return;
   out[0] = '\0';
@@ -124,9 +130,73 @@ static void extract_day_bucket(const char *due, char *out, size_t out_sz) {
     i++;
   }
   out[i] = '\0';
+  if (strcmp(out, "Tonight") == 0 || strcmp(out, "Afternoon") == 0 || strcmp(out, "Morning") == 0) {
+    strncpy(out, "Today", out_sz - 1);
+    out[out_sz - 1] = '\0';
+  }
 }
 
-// Clean single-hairline chamfered Oblivion card (ZERO yellow inner border!)
+static bool quest_has_divider_before(const ClairvoyanceState *st, uint8_t idx) {
+  if (!st || idx == 0 || idx >= st->quest_count) return false;
+  char d0[16], d1[16];
+  extract_day_bucket(st->quests[idx - 1].due, d0, sizeof(d0));
+  extract_day_bucket(st->quests[idx].due, d1, sizeof(d1));
+  return strcmp(d0, d1) != 0;
+}
+
+static int16_t quest_row_y(const ClairvoyanceState *st, uint8_t idx) {
+  int16_t y = (int16_t)(HEADER_TOTAL + 4);
+  for (uint8_t i = 0; i <= idx && i < st->quest_count; i++) {
+    if (quest_has_divider_before(st, i)) {
+      y = (int16_t)(y + DIV_H);
+    }
+    if (i < idx) {
+      y = (int16_t)(y + ROW_H);
+    }
+  }
+  return y;
+}
+
+static int16_t max_scroll_px(void) {
+  const ClairvoyanceState *st = poi_store_get();
+  int16_t total_h = (int16_t)(HEADER_TOTAL + 4);
+  for (uint8_t i = 0; i < st->quest_count; i++) {
+    if (quest_has_divider_before(st, i)) {
+      total_h = (int16_t)(total_h + DIV_H);
+    }
+    total_h = (int16_t)(total_h + ROW_H);
+  }
+  total_h = (int16_t)(total_h + 12);
+  int16_t m = (int16_t)(total_h - EMERY_H);
+  return (m > 0) ? m : 0;
+}
+
+static void update_scroll_target(void) {
+  if (s_shutter_open) {
+    s_target_scroll_y = 0;
+    return;
+  }
+  const ClairvoyanceState *st = poi_store_get();
+  if (s_sel_idx == 0 || st->quest_count == 0) {
+    s_target_scroll_y = 0;
+    return;
+  }
+  int16_t row_top = quest_row_y(st, (uint8_t)s_sel_idx);
+  if (quest_has_divider_before(st, (uint8_t)s_sel_idx)) {
+    row_top = (int16_t)(row_top - DIV_H);
+  }
+  int16_t row_bot = (int16_t)(quest_row_y(st, (uint8_t)s_sel_idx) + ROW_H);
+  if (row_top < s_target_scroll_y + 8) {
+    s_target_scroll_y = (int16_t)(row_top - 8);
+  } else if (row_bot > s_target_scroll_y + EMERY_H - 6) {
+    s_target_scroll_y = (int16_t)(row_bot - EMERY_H + 6);
+  }
+  int16_t ms = max_scroll_px();
+  if (s_target_scroll_y < 0) s_target_scroll_y = 0;
+  if (s_target_scroll_y > ms) s_target_scroll_y = ms;
+}
+
+// Smooth chamfered Oblivion button/frame (used for buttons, detail card, shutter pills, chest)
 static void draw_oblivion_rect(GContext *ctx, GRect r, int16_t bevel,
                                GColor fill, GColor outer) {
   if (r.size.w < 6 || r.size.h < 6) return;
@@ -214,11 +284,11 @@ static void draw_skyrim_marker(GContext *ctx, int16_t cx, int16_t cy, int16_t h,
   }
 }
 
-// Chunky minimalist Importance 1-5 Diamond Icons (uniform stroke line art)
 static void draw_importance_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t imp,
-                                 GColor col, int16_t scale_bonus) {
+                                 GColor col, int16_t scale_bonus, int16_t max_r) {
   uint8_t clamped = (imp >= 1 && imp <= 5) ? imp : 2;
   int16_t r = (int16_t)(4 + clamped + scale_bonus);
+  if (max_r > 0 && r > max_r) r = max_r;
   if (r < 3) r = 3;
   draw_diamond(ctx, cx, cy, (int16_t)((r * 8) / 10), r, GColorClear, col, (clamped >= 4) ? 2 : 1);
   if (clamped >= 2) {
@@ -240,6 +310,72 @@ static void draw_importance_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t 
   }
 }
 
+// Raised-cosine bell-curve wave lump seamlessly fused into the slim crimson right rail
+static void draw_smooth_rail_lump(GContext *ctx, int16_t cy, int16_t extra_pop) {
+  static const int8_t k_curve[19] = {
+    13, 13, 13, 12, 12, 11, 10, 9, 8, 7, 5, 4, 3, 2, 1, 1, 0, 0, 0
+  };
+  graphics_context_set_stroke_color(ctx, COL_CRIMSON);
+  graphics_context_set_stroke_width(ctx, 1);
+  for (int16_t dy = -18; dy <= 18; dy++) {
+    int16_t py = (int16_t)(cy + dy);
+    if (py < 0 || py >= EMERY_H) continue;
+    int16_t ady = (dy < 0) ? -dy : dy;
+    int16_t w = k_curve[ady];
+    if (w > 0 && extra_pop > 0) {
+      w = (int16_t)(w + (extra_pop * (18 - ady)) / 18);
+    }
+    if (w <= 0) continue;
+    graphics_draw_line(ctx, GPoint(RAIL_X - w, py), GPoint(EMERY_W - 1, py));
+  }
+}
+
+// Small inline 3-beat day-divider strip inside the scrolling list
+static void draw_inline_day_divider(GContext *ctx, int16_t y, const char *label, int16_t tick) {
+  int16_t cy = (int16_t)(y + DIV_H / 2);
+  int16_t cx = 16;
+
+  // tick == 0 means settled state (already finished animating)
+  if (tick > 0 && tick <= 5) {
+    // Beat 1: crimson dot seed
+    graphics_context_set_fill_color(ctx, COL_CRIMSON);
+    graphics_fill_circle(ctx, GPoint(cx, cy), (int16_t)(1 + tick));
+    return;
+  }
+
+  // Beat 2 (6..10): diamond outline morph + line wipe rightward
+  int16_t p2 = (tick == 0) ? 5 : (tick <= 10 ? (tick - 5) : 5);
+  int16_t ry = (int16_t)(2 + p2);
+  int16_t rx = (int16_t)((ry * 8) / 10);
+  draw_diamond(ctx, cx, cy, rx, ry, (tick == 0 || tick > 10) ? COL_CRIMSON : GColorClear, COL_CRIMSON, 1);
+
+  int16_t line_end = (int16_t)(cx + 8 + (p2 * (RAIL_X - 30 - cx)) / 5);
+  if (line_end > cx + 8) {
+    graphics_context_set_stroke_color(ctx, COL_BRONZE);
+    graphics_context_set_stroke_width(ctx, 1);
+    int16_t label_gap = (tick == 0 || tick > 10) ? (int16_t)(cx + 76) : (int16_t)(cx + 8);
+    if (label_gap < line_end) {
+      graphics_draw_line(ctx, GPoint(label_gap, cy), GPoint(line_end, cy));
+    }
+  }
+
+  // Beat 3 (11..16 or settled): slide day label cleanly in with tiny accent ticks
+  if (tick == 0 || tick > 10) {
+    int16_t p3 = (tick == 0) ? 6 : (tick - 10);
+    int16_t slide = (int16_t)((6 - p3) * 2);
+    graphics_context_set_text_color(ctx, COL_CRIMSON_LT);
+    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(cx + 10 + slide, cy - 9, 70, 16),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    if (tick > 10 && tick < 15) {
+      // Staggered micro-pop ticks flanking the diamond
+      graphics_context_set_stroke_color(ctx, COL_CRIMSON_LT);
+      graphics_draw_line(ctx, GPoint(cx, cy - 10), GPoint(cx, cy - 8));
+      graphics_draw_line(ctx, GPoint(cx, cy + 8), GPoint(cx, cy + 10));
+    }
+  }
+}
+
 // 3-Beat Hero Icon (anticipation dot -> vector morph + overshoot -> staggered micro-pops)
 static void draw_hero_icon_animated(GContext *ctx, int16_t cx, int16_t cy,
                                     const ClairvoyanceQuest *q, int16_t tick) {
@@ -247,43 +383,40 @@ static void draw_hero_icon_animated(GContext *ctx, int16_t cx, int16_t cy,
   uint8_t imp = q ? q->importance : 2;
 
   if (tick < 22) {
-    // Beat 1: playful geometric anticipation dot
     int16_t dot_r = (int16_t)(5 - (tick / 9));
     if (dot_r < 2) dot_r = 2;
-    graphics_context_set_fill_color(ctx, COL_PARCHMENT);
+    graphics_context_set_fill_color(ctx, COL_CARD_BG);
     graphics_fill_circle(ctx, GPoint(cx, cy), dot_r);
     return;
   }
 
-  // Beat 2: morph & scale up with +12% springy overshoot before settling
   int16_t bonus = 0;
   int16_t marker_h = 26;
   if (tick < 55) {
     int16_t p = (int16_t)(((tick - 22) * 100) / 33);
     bonus = (int16_t)((10 * p) / 100);
-    marker_h = (int16_t)(8 + (22 * p) / 100); // overshoots to 30
+    marker_h = (int16_t)(8 + (22 * p) / 100);
   } else if (tick < 75) {
     int16_t p = (int16_t)(((tick - 55) * 100) / 20);
     bonus = (int16_t)(10 - (2 * p) / 100);
-    marker_h = (int16_t)(30 - (4 * p) / 100); // settles to 26
+    marker_h = (int16_t)(30 - (4 * p) / 100);
   } else {
     bonus = 8;
     marker_h = 26;
   }
 
   if (is_act) {
-    draw_skyrim_marker(ctx, cx, cy, marker_h, COL_PARCHMENT, COL_OBSIDIAN);
+    draw_skyrim_marker(ctx, cx, cy, marker_h, COL_CARD_BG, COL_OBSIDIAN);
   } else {
-    draw_importance_icon(ctx, cx, cy, imp, COL_PARCHMENT, bonus);
+    draw_importance_icon(ctx, cx, cy, imp, COL_CARD_BG, bonus, 0);
   }
 
-  // Beat 3: staggered diagonal crisp white/crimson micro-pop sparkles (ZERO yellow!)
   if (tick >= 75) {
     int16_t sp = (int16_t)((tick - 75) / 6);
     if (sp > 4) sp = 4;
     int16_t d0 = 15;
     int16_t d1 = (int16_t)(d0 + sp + 1);
-    graphics_context_set_stroke_color(ctx, COL_PARCHMENT);
+    graphics_context_set_stroke_color(ctx, COL_CARD_BG);
     graphics_context_set_stroke_width(ctx, 2);
     graphics_draw_line(ctx, GPoint(cx - d0, cy - d0), GPoint(cx - d1, cy - d1));
     graphics_draw_line(ctx, GPoint(cx + d0, cy - d0), GPoint(cx + d1, cy - d1));
@@ -292,78 +425,11 @@ static void draw_hero_icon_animated(GContext *ctx, int16_t cx, int16_t cy,
   }
 }
 
-// 3-Beat Section Divider (~450ms): dot seed -> diamond outline morph -> side strokes + day title
-static void draw_section_divider(GContext *ctx) {
-  graphics_context_set_fill_color(ctx, COL_PARCHMENT);
-  graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
-
-  int16_t cx = EMERY_W / 2;
-  int16_t cy = EMERY_H / 2 - 8;
-
-  if (s_divider_tick <= 4) {
-    // Beat 1: centered crimson dot seed
-    graphics_context_set_fill_color(ctx, COL_CRIMSON);
-    graphics_fill_circle(ctx, GPoint(cx, cy), (int16_t)(2 + s_divider_tick * 2));
-  } else if (s_divider_tick <= 9) {
-    // Beat 2: vector diamond outline morph
-    int16_t p = (int16_t)(s_divider_tick - 4);
-    int16_t ry = (int16_t)(6 + p * 3);
-    int16_t rx = (int16_t)((ry * 8) / 10);
-    draw_diamond(ctx, cx, cy, rx, ry, GColorClear, COL_CRIMSON, 2);
-  } else {
-    // Beat 3: secondary strokes + day title reveal
-    int16_t p = (int16_t)(s_divider_tick - 9);
-    int16_t line_w = (int16_t)(p * 10);
-    if (line_w > 54) line_w = 54;
-    draw_diamond(ctx, cx, cy, 16, 20, COL_CRIMSON, COL_OBSIDIAN, 2);
-    draw_skyrim_marker(ctx, cx, cy, 18, COL_PARCHMENT, COL_OBSIDIAN);
-    graphics_context_set_stroke_color(ctx, COL_CRIMSON);
-    graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_line(ctx, GPoint(cx - 24, cy), GPoint(cx - 24 - line_w, cy));
-    graphics_draw_line(ctx, GPoint(cx + 24, cy), GPoint(cx + 24 + line_w, cy));
-    graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-    graphics_draw_text(ctx, s_divider_label, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(12, cy + 28, EMERY_W - 24, 30),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  }
-}
-
-static int16_t max_scroll_px(void) {
+static void maybe_trigger_inline_divider(int new_idx) {
   const ClairvoyanceState *st = poi_store_get();
-  int16_t total_h = (int16_t)(HEADER_TOTAL + st->quest_count * ROW_H + 14);
-  int16_t m = (int16_t)(total_h - EMERY_H);
-  return (m > 0) ? m : 0;
-}
-
-static void update_scroll_target(void) {
-  if (s_shutter_open) {
-    s_target_scroll_y = 0;
-    return;
-  }
-  int16_t row_top = (int16_t)(HEADER_TOTAL + s_sel_idx * ROW_H);
-  int16_t row_bot = (int16_t)(row_top + ROW_H);
-  if (s_sel_idx == 0) {
-    s_target_scroll_y = 0;
-  } else if (row_top < s_target_scroll_y + 10) {
-    s_target_scroll_y = (int16_t)(row_top - 10);
-  } else if (row_bot > s_target_scroll_y + EMERY_H - 8) {
-    s_target_scroll_y = (int16_t)(row_bot - EMERY_H + 8);
-  }
-  int16_t ms = max_scroll_px();
-  if (s_target_scroll_y < 0) s_target_scroll_y = 0;
-  if (s_target_scroll_y > ms) s_target_scroll_y = ms;
-}
-
-static void maybe_trigger_day_divider(int old_idx, int new_idx) {
-  const ClairvoyanceState *st = poi_store_get();
-  if (old_idx < 0 || old_idx >= st->quest_count || new_idx < 0 || new_idx >= st->quest_count) return;
-  char d0[16], d1[16];
-  extract_day_bucket(st->quests[old_idx].due, d0, sizeof(d0));
-  extract_day_bucket(st->quests[new_idx].due, d1, sizeof(d1));
-  if (strcmp(d0, d1) != 0) {
-    strncpy(s_divider_label, d1, sizeof(s_divider_label) - 1);
-    s_divider_label[sizeof(s_divider_label) - 1] = '\0';
-    s_divider_tick = 1;
+  if (new_idx > 0 && new_idx < st->quest_count && quest_has_divider_before(st, (uint8_t)new_idx)) {
+    s_inline_div_idx = (int8_t)new_idx;
+    s_inline_div_tick = 1;
   }
 }
 
@@ -372,32 +438,28 @@ static void anim_cb(void *ctx) {
   s_timer = NULL;
   bool keep = false;
 
-  // 3-beat section divider runs briefly (~450ms) on day changes
-  if (s_divider_tick > 0) {
-    s_divider_tick++;
-    if (s_divider_tick >= 16) {
-      s_divider_tick = 0;
+  // Small inline day-divider animation (never replaces the screen!)
+  if (s_inline_div_tick > 0) {
+    s_inline_div_tick++;
+    if (s_inline_div_tick >= 16) {
+      s_inline_div_tick = 0;
     } else {
       keep = true;
     }
   }
 
-  // Steep ease-out list scroll (pure Y slide, zero fades)
+  // Fluid 50 Hz proportional ease-out list scroll
   int16_t diff = (int16_t)(s_target_scroll_y - s_scroll_y);
   if (diff != 0) {
-    int16_t step = (int16_t)(diff / 2);
-    if (step == 0) step = (diff > 0) ? 1 : -1;
-    s_scroll_y = (int16_t)(s_scroll_y + step);
+    s_scroll_y = (int16_t)(s_scroll_y + smooth_step(diff));
     keep = true;
   }
 
-  // Smooth sliding top shutter
+  // Fluid sliding top shutter
   int16_t sh_target = s_shutter_open ? SHUTTER_H : 0;
   int16_t sh_diff = (int16_t)(sh_target - s_shutter_y);
   if (sh_diff != 0) {
-    int16_t step = (int16_t)(sh_diff / 2);
-    if (step == 0) step = (sh_diff > 0) ? 1 : -1;
-    s_shutter_y = (int16_t)(s_shutter_y + step);
+    s_shutter_y = (int16_t)(s_shutter_y + smooth_step(sh_diff));
     keep = true;
   }
 
@@ -405,11 +467,11 @@ static void anim_cb(void *ctx) {
   bool want_detail = (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) && !s_leaving_detail;
   int16_t morph_target = want_detail ? 100 : 0;
   if (s_morph_t < morph_target) {
-    s_morph_t = (int16_t)(s_morph_t + 14);
+    s_morph_t = (int16_t)(s_morph_t + 12);
     if (s_morph_t > morph_target) s_morph_t = morph_target;
     keep = true;
   } else if (s_morph_t > morph_target) {
-    s_morph_t = (int16_t)(s_morph_t - 16);
+    s_morph_t = (int16_t)(s_morph_t - 14);
     if (s_morph_t <= 0) {
       s_morph_t = 0;
       if (s_leaving_detail) {
@@ -425,7 +487,7 @@ static void anim_cb(void *ctx) {
 
   // 3-beat hero icon animation inside detail header
   if (want_detail && s_morph_t >= 40 && s_hero_tick < 100) {
-    s_hero_tick = (int16_t)(s_hero_tick + 10);
+    s_hero_tick = (int16_t)(s_hero_tick + 8);
     if (s_hero_tick > 100) s_hero_tick = 100;
     keep = true;
   }
@@ -433,9 +495,7 @@ static void anim_cb(void *ctx) {
   // Header push scroll in detail view
   int16_t dsy_diff = (int16_t)(s_detail_target_sy - s_detail_scroll_y);
   if (dsy_diff != 0) {
-    int16_t step = (int16_t)(dsy_diff / 2);
-    if (step == 0) step = (dsy_diff > 0) ? 1 : -1;
-    s_detail_scroll_y = (int16_t)(s_detail_scroll_y + step);
+    s_detail_scroll_y = (int16_t)(s_detail_scroll_y + smooth_step(dsy_diff));
     keep = true;
   }
 
@@ -448,7 +508,7 @@ static void anim_cb(void *ctx) {
   // 3-Tier Treasure Chest animation
   if (s_mode == ModeChestAnim) {
     s_chest_tick++;
-    if (s_chest_tick >= 44) {
+    if (s_chest_tick >= 52) {
       s_mode = ModeList;
       s_chest_tick = 0;
     } else {
@@ -468,7 +528,7 @@ static void kick_anim(void) {
   }
 }
 
-// Sleek 5px XP divider bar (exact match to reference layout, zero clutter)
+// Sleek 5px XP divider bar
 static void draw_xp_bar(GContext *ctx, int16_t y) {
   const ClairvoyanceState *st = poi_store_get();
   if (y + XP_BAR_H <= 0 || y >= EMERY_H) return;
@@ -485,10 +545,9 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   }
 }
 
-// 3-tier Treasure Chest XP Animation (ZERO yellow, ZERO green!)
+// 3-tier Treasure Chest XP Animation (warm #F7E5CA parchment, zero yellow/green)
 static void draw_chest_overlay(GContext *ctx) {
-  graphics_context_set_fill_color(ctx, COL_PARCHMENT);
-  graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
+  compass_ui_fill_parchment(ctx, GRect(0, 0, EMERY_W, EMERY_H));
 
   draw_oblivion_rect(ctx, GRect(8, 8, EMERY_W - 16, EMERY_H - 16), 6,
                      COL_CARD_BG, COL_BRONZE);
@@ -498,21 +557,19 @@ static void draw_chest_overlay(GContext *ctx) {
   int16_t cy = 108;
   int16_t bw = (int16_t)(46 + tier * 16);
   int16_t bh = (int16_t)(28 + tier * 5);
-  int16_t lid_open = (s_chest_tick > 8) ? (int16_t)((s_chest_tick - 8) * 2) : 0;
+  int16_t lid_open = (s_chest_tick > 10) ? (int16_t)((s_chest_tick - 10) * 2) : 0;
   if (lid_open > 26) lid_open = 26;
 
-  // Beat 1: playful geometric anticipation dot
-  if (s_chest_tick < 5) {
+  if (s_chest_tick < 6) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_circle(ctx, GPoint(cx, cy), (int16_t)(3 + s_chest_tick * 2));
     return;
   }
 
-  // Crimson & bronze rays + floating diamond sparkles (ZERO yellow, ZERO green!)
-  if (s_chest_tick > 12) {
+  if (s_chest_tick > 14) {
     graphics_context_set_stroke_color(ctx, tier == 3 ? COL_CRIMSON_LT : COL_BRONZE);
     graphics_context_set_stroke_width(ctx, 2);
-    int16_t ray = (int16_t)(10 + ((s_chest_tick - 12) % 8) * 2);
+    int16_t ray = (int16_t)(10 + ((s_chest_tick - 14) % 8) * 2);
     int16_t ly = (int16_t)(cy - bh / 2 - lid_open);
     graphics_draw_line(ctx, GPoint(cx, ly), GPoint(cx, ly - ray));
     graphics_draw_line(ctx, GPoint(cx - 20, ly), GPoint(cx - 20 - ray / 2, ly - ray));
@@ -526,11 +583,8 @@ static void draw_chest_overlay(GContext *ctx) {
     }
   }
 
-  // Chest base & clasp
   draw_oblivion_rect(ctx, GRect(cx - bw / 2, cy, bw, bh), 4, COL_CRIMSON, COL_OBSIDIAN);
   draw_oblivion_rect(ctx, GRect(cx - 6, cy - 3, 12, 11), 2, COL_BRONZE, COL_OBSIDIAN);
-
-  // Opening lid (pure Y slide, zero fades)
   draw_oblivion_rect(ctx, GRect(cx - bw / 2, cy - 16 - lid_open, bw, 16), 4, COL_OBSIDIAN, COL_CRIMSON);
 
   char xp_buf[24];
@@ -554,13 +608,20 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
   const ClairvoyanceState *st = poi_store_get();
   int16_t top_y = (int16_t)(s_shutter_y - s_scroll_y);
 
-  // 1) Compact classic Clairvoyance compass (top 70px, #F7E5CA, no framing bars)
+  // 1) Compact classic Clairvoyance compass (dithered #F7E5CA bg, no framing bars)
   compass_ui_draw_band(layer, ctx, top_y, COMPASS_H);
 
-  // 2) Sleek borderless crimson top pull-down bump (mirrors narrow right rail)
-  if (s_shutter_y < SHUTTER_H && top_y + 5 > 0) {
-    graphics_context_set_fill_color(ctx, COL_CRIMSON);
-    graphics_fill_rect(ctx, GRect(76, top_y, 48, 5), 3, GCornersBottom);
+  // 2) Animated pull-down shutter tab: melts smoothly into descending shutter!
+  int16_t half_sh = SHUTTER_H / 2;
+  if (s_shutter_y < half_sh && top_y + 5 > 0) {
+    int16_t frac = (int16_t)((s_shutter_y * 100) / half_sh);
+    int16_t tab_w = lerp16(48, EMERY_W, frac);
+    int16_t tab_h = lerp16(5, 0, frac);
+    if (tab_h > 0) {
+      int16_t tab_x = (int16_t)((EMERY_W - tab_w) / 2);
+      graphics_context_set_fill_color(ctx, COL_CRIMSON);
+      graphics_fill_rect(ctx, GRect(tab_x, top_y, tab_w, tab_h), 3, GCornersBottom);
+    }
   }
 
   // 3) Sleek 5px XP bar divider (total header = 75px = exact top 1/3!)
@@ -572,93 +633,122 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, COL_CRIMSON);
   graphics_fill_rect(ctx, GRect(RAIL_X, rail_top, RAIL_W, EMERY_H - rail_top), 0, GCornerNone);
 
-  // 5) Clean Pebble Timeline-inspired beveled quest cards + subtle smooth lumps
+  // 5) Borderless quests with thin 1px dividing lines + inline day dividers + smooth wave lumps
   if (st->quest_count == 0) {
-    int16_t ey = (int16_t)(top_y + HEADER_TOTAL + 14);
+    int16_t ey = (int16_t)(top_y + HEADER_TOTAL + 20);
     if (ey < EMERY_H) {
-      draw_oblivion_rect(ctx, GRect(CARD_X, ey, CARD_W, 74), 5,
-                         COL_CARD_BG, COL_SLATE_LT);
       graphics_context_set_text_color(ctx, COL_OBSIDIAN);
       graphics_draw_text(ctx, "Journal Empty", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(CARD_X + 6, ey + 15, CARD_W - 12, 24),
+                         GRect(CARD_X, ey, CARD_W, 24),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       graphics_context_set_text_color(ctx, COL_SLATE);
-      graphics_draw_text(ctx, "UP: Oracle or Voice", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(CARD_X + 6, ey + 42, CARD_W - 12, 18),
+      graphics_draw_text(ctx, "UP: Add quest", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                         GRect(CARD_X, ey + 26, CARD_W, 18),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     }
   } else {
     int8_t bounce = current_icon_bounce();
     for (uint8_t i = 0; i < st->quest_count; i++) {
-      int16_t ry = (int16_t)(top_y + HEADER_TOTAL + 8 + i * ROW_H);
-      if (ry + ROW_H < 0 || ry > EMERY_H) continue;
+      int16_t qy = (int16_t)(quest_row_y(st, i) - s_scroll_y + s_shutter_y);
+      bool has_div = quest_has_divider_before(st, i);
+
+      // Inline animated day divider right above the quest (e.g. "Tomorrow")
+      if (has_div) {
+        int16_t dy = (int16_t)(qy - DIV_H);
+        if (dy + DIV_H >= 0 && dy < EMERY_H) {
+          char bucket[16];
+          extract_day_bucket(st->quests[i].due, bucket, sizeof(bucket));
+          int16_t dtick = (s_inline_div_idx == (int8_t)i) ? s_inline_div_tick : 0;
+          draw_inline_day_divider(ctx, dy, bucket, dtick);
+        }
+      } else if (i > 0) {
+        // Very thin 1px dividing line between quests of the same day
+        int16_t ly = (int16_t)(qy - 1);
+        if (ly >= 0 && ly < EMERY_H) {
+          graphics_context_set_stroke_color(ctx, COL_SLATE_LT);
+          graphics_context_set_stroke_width(ctx, 1);
+          graphics_draw_line(ctx, GPoint(14, ly), GPoint(RAIL_X - 24, ly));
+        }
+      }
+
+      if (qy + ROW_H < 0 || qy > EMERY_H) continue;
+
       const ClairvoyanceQuest *q = &st->quests[i];
       bool sel = (!s_shutter_open && (int)i == s_sel_idx);
       bool is_act = (q->flags & QUEST_FLAG_ACTIVE) != 0;
 
-      // Single-hairline chamfered card (NO yellow inner border!)
-      GColor c_out = is_act ? COL_CRIMSON : (sel ? COL_OBSIDIAN : COL_SLATE_LT);
-      GRect card = GRect(CARD_X, ry, CARD_W, ROW_H - 8);
-      draw_oblivion_rect(ctx, card, 4, COL_CARD_BG, c_out);
+      // Slim left selection indicator pill (borderless!)
+      if (sel) {
+        graphics_context_set_fill_color(ctx, is_act ? COL_CRIMSON_LT : COL_CRIMSON);
+        graphics_fill_rect(ctx, GRect(2, qy + 14, 3, ROW_H - 28), 1, GCornersAll);
+      }
 
       graphics_context_set_text_color(ctx, is_act ? COL_CRIMSON_LT : COL_BRONZE);
       graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                         GRect(CARD_X + 8, ry + 4, CARD_W - 16, 15),
+                         GRect(CARD_X, qy + 4, CARD_W, 15),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
       graphics_context_set_text_color(ctx, COL_OBSIDIAN);
       graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(CARD_X + 8, ry + 18, CARD_W - 16, 22),
+                         GRect(CARD_X, qy + 19, CARD_W, 22),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
       graphics_context_set_text_color(ctx, COL_SLATE);
       graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(CARD_X + 8, ry + 39, CARD_W - 16, 15),
+                         GRect(CARD_X, qy + 41, CARD_W, 15),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-      // Subtle smooth BORDERLESS lump fused softly into the slim red rail (5% parallax)
+      // Organically blended bell-curve wave lump on the slim crimson rail (5% parallax!)
       int16_t parallax = (int16_t)(-((s_scroll_y - (int16_t)(i * 8)) / 22));
       if (parallax > 2) parallax = 2;
       if (parallax < -2) parallax = -2;
-      int16_t cy = (int16_t)(ry + (ROW_H - 8) / 2 + parallax);
-      int16_t pop = sel ? 2 : 0;
-      int16_t lump_r = (int16_t)(LUMP_R + pop);
+      int16_t cy = (int16_t)(qy + ROW_H / 2 + parallax);
+      int16_t pop = sel ? 3 : 0;
 
-      graphics_context_set_fill_color(ctx, COL_CRIMSON);
-      // Soft shoulder fillets make the lump flow organically out of the smooth red bar
-      graphics_fill_rect(ctx, GRect(RAIL_X - 2, cy - lump_r - 2, 4, (lump_r + 2) * 2), 2, GCornersLeft);
-      graphics_fill_circle(ctx, GPoint(RAIL_X + 1, cy), lump_r);
+      draw_smooth_rail_lump(ctx, cy, pop);
 
-      int16_t icx = (int16_t)(RAIL_X - 1 - (sel ? 1 : 0));
+      int16_t icx = (int16_t)(RAIL_X - 2 - (sel ? 1 : 0));
       int16_t ib = sel ? bounce : 0;
       if (is_act) {
-        draw_skyrim_marker(ctx, icx, cy, (int16_t)(12 + ib), COL_PARCHMENT, COL_OBSIDIAN);
+        draw_skyrim_marker(ctx, icx, cy, (int16_t)(12 + ib), COL_CARD_BG, COL_OBSIDIAN);
       } else {
-        draw_importance_icon(ctx, icx, cy, q->importance, COL_PARCHMENT, ib);
+        draw_importance_icon(ctx, icx, cy, q->importance, COL_CARD_BG, ib, 7);
       }
     }
   }
 
-  // 6) Scroll-up sliding RPG top shutter (Oracle | Voice, ZERO yellow/green!)
+  // 6) Vertical pull-down shutter ("Add quest" + thin "Oracle" / "Voice" options)
   if (s_shutter_y > 0) {
     int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(0, sy0, EMERY_W, SHUTTER_H), 0, GCornerNone);
 
-    GRect b0 = GRect(8, sy0 + 7, 88, 30);
-    GRect b1 = GRect(104, sy0 + 7, 88, 30);
-    draw_oblivion_rect(ctx, b0, 4,
-                       s_shutter_sel == 0 ? COL_OBSIDIAN : COL_CRIMSON,
-                       s_shutter_sel == 0 ? COL_PARCHMENT : COL_BRONZE);
-    draw_oblivion_rect(ctx, b1, 4,
-                       s_shutter_sel == 1 ? COL_OBSIDIAN : COL_CRIMSON,
-                       s_shutter_sel == 1 ? COL_PARCHMENT : COL_BRONZE);
-    graphics_context_set_text_color(ctx, COL_PARCHMENT);
+    graphics_context_set_text_color(ctx, COL_SLATE_LT);
+    graphics_draw_text(ctx, "Add quest", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(10, sy0 + 2, EMERY_W - 20, 16),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    GRect b0 = GRect(16, sy0 + 20, EMERY_W - 32, 23);
+    GRect b1 = GRect(16, sy0 + 46, EMERY_W - 32, 23);
+
+    if (s_shutter_sel == 0) {
+      draw_oblivion_rect(ctx, b0, 4, COL_OBSIDIAN, COL_CARD_BG);
+      draw_diamond(ctx, b0.origin.x + 12, b0.origin.y + 11, 3, 4, COL_CARD_BG, COL_CARD_BG, 1);
+    } else {
+      graphics_context_set_stroke_color(ctx, COL_BRONZE);
+      graphics_draw_line(ctx, GPoint(b0.origin.x + 8, b0.origin.y + 22), GPoint(b0.origin.x + b0.size.w - 8, b0.origin.y + 22));
+    }
+    if (s_shutter_sel == 1) {
+      draw_oblivion_rect(ctx, b1, 4, COL_OBSIDIAN, COL_CARD_BG);
+      draw_diamond(ctx, b1.origin.x + 12, b1.origin.y + 11, 3, 4, COL_CARD_BG, COL_CARD_BG, 1);
+    }
+
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
     graphics_draw_text(ctx, "Oracle", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(b0.origin.x, b0.origin.y + 3, b0.size.w, 24),
+                       GRect(b0.origin.x, b0.origin.y, b0.size.w, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_draw_text(ctx, "Voice", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(b1.origin.x, b1.origin.y + 3, b1.size.w, 24),
+                       GRect(b1.origin.x, b1.origin.y, b1.size.w, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
@@ -666,17 +756,14 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
 static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
   int16_t e = ease_out_pct(s_morph_t);
 
-  // Morph Persistent Accent Anchor: borderless side rail -> top header band
   int16_t hx = lerp16(RAIL_X, 0, e);
   int16_t hy = lerp16(HEADER_TOTAL, (int16_t)(-s_detail_scroll_y), e);
   int16_t hw = lerp16(RAIL_W, EMERY_W, e);
   int16_t hh = lerp16((int16_t)(EMERY_H - HEADER_TOTAL), DETAIL_HDR_H, e);
 
-  // Pure Y slide detail parchment card
   int16_t content_y = lerp16(EMERY_H, (int16_t)(DETAIL_HDR_H - s_detail_scroll_y), e);
   if (content_y < EMERY_H) {
-    graphics_context_set_fill_color(ctx, COL_PARCHMENT);
-    graphics_fill_rect(ctx, GRect(0, content_y, EMERY_W, EMERY_H - content_y), 0, GCornerNone);
+    compass_ui_fill_parchment(ctx, GRect(0, content_y, EMERY_W, EMERY_H - content_y));
   }
 
   const ClairvoyanceQuest *q = (s_sel_idx >= 0 && s_sel_idx < st->quest_count) ? &st->quests[s_sel_idx] : NULL;
@@ -704,7 +791,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
     if (s_mode == ModeConfirmOffLoc) {
       GRect box = GRect(10, content_y + 110, EMERY_W - 20, 66);
       draw_oblivion_rect(ctx, box, 5, COL_OBSIDIAN, COL_CRIMSON);
-      graphics_context_set_text_color(ctx, COL_PARCHMENT);
+      graphics_context_set_text_color(ctx, COL_CARD_BG);
       graphics_draw_text(ctx, "Not at location. Done?", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                          GRect(16, box.origin.y + 8, EMERY_W - 32, 26),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -716,7 +803,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
       GRect done_btn = GRect(104, content_y + 112, 88, 36);
       draw_oblivion_rect(ctx, act_btn, 5, COL_CRIMSON, COL_OBSIDIAN);
       draw_oblivion_rect(ctx, done_btn, 5, COL_OBSIDIAN, COL_BRONZE);
-      graphics_context_set_text_color(ctx, COL_PARCHMENT);
+      graphics_context_set_text_color(ctx, COL_CARD_BG);
       graphics_draw_text(ctx, "Track", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                          GRect(act_btn.origin.x, act_btn.origin.y + 6, act_btn.size.w, 24),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -726,7 +813,6 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
     }
   }
 
-  // Borderless crimson top header band (pushes offscreen on scroll)
   if (hy + hh > 0) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(hx, hy, hw, hh), 0, GCornerNone);
@@ -737,7 +823,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
       graphics_draw_text(ctx, "QUEST", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                          GRect(60, hy + 11, EMERY_W - 70, 16),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-      graphics_context_set_text_color(ctx, COL_PARCHMENT);
+      graphics_context_set_text_color(ctx, COL_CARD_BG);
       graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                          GRect(60, hy + 27, EMERY_W - 70, 24),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -753,18 +839,12 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     return;
   }
 
-  if (s_divider_tick > 0 && s_mode == ModeList) {
-    draw_section_divider(ctx);
-    return;
-  }
-
-  graphics_context_set_fill_color(ctx, COL_PARCHMENT);
-  graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
+  compass_ui_fill_parchment(ctx, GRect(0, 0, EMERY_W, EMERY_H));
 
   if (s_mode == ModeOracle) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 30), 0, GCornerNone);
-    graphics_context_set_text_color(ctx, COL_PARCHMENT);
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
     graphics_draw_text(ctx, "ORACLE QUESTS", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(10, 6, EMERY_W - 20, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -781,7 +861,7 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
         draw_oblivion_rect(ctx, GRect(8, ry, EMERY_W - 16, 54), 5,
                            sel ? COL_CRIMSON : COL_CARD_BG,
                            sel ? COL_OBSIDIAN : COL_SLATE_LT);
-        graphics_context_set_text_color(ctx, sel ? COL_PARCHMENT : COL_OBSIDIAN);
+        graphics_context_set_text_color(ctx, sel ? COL_CARD_BG : COL_OBSIDIAN);
         graphics_draw_text(ctx, st->oracle[i].title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                            GRect(16, ry + 5, EMERY_W - 32, 24),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -797,7 +877,7 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
   if (s_mode == ModeVoicePreview && st->has_voice_preview) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 34), 0, GCornerNone);
-    graphics_context_set_text_color(ctx, COL_PARCHMENT);
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
     graphics_draw_text(ctx, "ADD VOICE QUEST?", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(10, 8, EMERY_W - 20, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -817,7 +897,7 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
     draw_oblivion_rect(ctx, GRect(16, 176, EMERY_W - 32, 36), 5, COL_CRIMSON, COL_OBSIDIAN);
-    graphics_context_set_text_color(ctx, COL_PARCHMENT);
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
     graphics_draw_text(ctx, "SEL: Confirm Add", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                        GRect(16, 182, EMERY_W - 32, 24),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -901,10 +981,9 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
     s_shutter_open = true;
     s_shutter_sel = 0;
   } else {
-    int prev = s_sel_idx;
     s_sel_idx--;
     s_bounce_step = 5;
-    maybe_trigger_day_divider(prev, s_sel_idx);
+    maybe_trigger_inline_divider(s_sel_idx);
   }
   update_scroll_target();
   kick_anim();
@@ -932,10 +1011,14 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
       s_shutter_open = false;
     }
   } else if (s_sel_idx + 1 < st->quest_count) {
-    int prev = s_sel_idx;
     s_sel_idx++;
     s_bounce_step = 5;
-    maybe_trigger_day_divider(prev, s_sel_idx);
+    // Also trigger inline divider animation when scrolling near a new day boundary
+    if (quest_has_divider_before(st, (uint8_t)s_sel_idx)) {
+      maybe_trigger_inline_divider(s_sel_idx);
+    } else if (s_sel_idx + 1 < st->quest_count && quest_has_divider_before(st, (uint8_t)(s_sel_idx + 1))) {
+      maybe_trigger_inline_divider(s_sel_idx + 1);
+    }
   }
   update_scroll_target();
   kick_anim();
@@ -1095,8 +1178,9 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         complete_selected_quest(false);
       }
     } else if (s_mode == ModeList && s_shutter_open && ev->y <= s_shutter_y) {
+      int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
       s_shutter_open = false;
-      if (ev->x < EMERY_W / 2) {
+      if (ev->y < sy0 + 45) {
         s_mode = ModeOracle;
         comm_send_consult_oracle();
       } else {
@@ -1106,14 +1190,14 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
     } else if (s_mode == ModeList && was_compass && compass_ui_has_manual_offset()) {
       compass_ui_reset_manual_offset();
     } else if (s_mode == ModeList) {
-      int16_t rel_y = (int16_t)(ev->y + s_scroll_y - s_shutter_y - HEADER_TOTAL - 8);
-      if (rel_y >= 0) {
-        int idx = rel_y / ROW_H;
-        if (idx >= 0 && idx < poi_store_get()->quest_count) {
-          int prev = s_sel_idx;
-          s_sel_idx = idx;
-          maybe_trigger_day_divider(prev, s_sel_idx);
+      const ClairvoyanceState *st = poi_store_get();
+      int16_t abs_y = (int16_t)(ev->y + s_scroll_y - s_shutter_y);
+      for (uint8_t i = 0; i < st->quest_count; i++) {
+        int16_t qy = quest_row_y(st, i);
+        if (abs_y >= qy && abs_y < qy + ROW_H) {
+          s_sel_idx = (int)i;
           open_detail_for_selected();
+          break;
         }
       }
     }

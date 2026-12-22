@@ -27,3 +27,4 @@ bool compass_ui_cancel_dest_hold(void);
 void compass_ui_show_toast(const char *msg);
 void compass_ui_draw(Layer *layer, GContext *ctx);
 void compass_ui_draw_band(Layer *layer, GContext *ctx, int16_t top_y, int16_t band_h);
+void compass_ui_fill_parchment(GContext *ctx, GRect r);

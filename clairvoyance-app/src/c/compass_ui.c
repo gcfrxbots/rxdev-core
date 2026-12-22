@@ -569,6 +569,45 @@ static void draw_hold_progress_border(GContext *ctx, GColor color,
   }
 }
 
+void compass_ui_fill_parchment(GContext *ctx, GRect r) {
+  int16_t x0 = r.origin.x;
+  int16_t y0 = r.origin.y;
+  int16_t x1 = (int16_t)(x0 + r.size.w);
+  int16_t y1 = (int16_t)(y0 + r.size.h);
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > EMERY_W) x1 = EMERY_W;
+  if (y1 > EMERY_H) y1 = EMERY_H;
+  if (x0 >= x1 || y0 >= y1) return;
+
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) {
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_rect(ctx, GRect(x0, y0, x1 - x0, y1 - y0), 0, GCornerNone);
+    return;
+  }
+  uint8_t *fb_data = gbitmap_get_data(fb);
+  uint16_t stride = gbitmap_get_bytes_per_row(fb);
+  const uint8_t c_white = GColorWhite.argb;
+  const uint8_t c_pyel  = GColorPastelYellow.argb;
+  const uint8_t c_melon = GColorMelon.argb;
+
+  // Silky 2x2 ordered dither approximating #F7E5CA (avg RGB 255,234,212 = #FFEAD4)
+  for (int16_t y = y0; y < y1; y++) {
+    uint8_t *row = &fb_data[y * stride];
+    if ((y & 1) == 0) {
+      for (int16_t x = x0; x < x1; x++) {
+        row[x] = (x & 1) ? c_pyel : c_white;
+      }
+    } else {
+      for (int16_t x = x0; x < x1; x++) {
+        row[x] = (x & 1) ? c_white : c_melon;
+      }
+    }
+  }
+  graphics_release_frame_buffer(ctx, fb);
+}
+
 static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
                                      bool band_mode, int16_t top_y, int16_t band_h) {
   (void)layer;
@@ -581,15 +620,13 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   const int16_t rail_half_h = band_mode ? 10 : 28;
 
   // Classic Clairvoyance palette tuned to #F7E5CA (ZERO yellow, ZERO green!)
-  GColor bg = COL_PARCHMENT;
   GColor ink = COL_OBSIDIAN;
   GColor accent_north = COL_CRIMSON_LT;
   GColor accent_bronze = COL_BRONZE;
   GColor rail_dark = COL_SLATE;
   GColor rail_light = COL_SLATE_LT;
 
-  graphics_context_set_fill_color(ctx, bg);
-  graphics_fill_rect(ctx, GRect(0, clip_y0, EMERY_W, clip_y1 - clip_y0), 0, GCornerNone);
+  compass_ui_fill_parchment(ctx, GRect(0, clip_y0, EMERY_W, clip_y1 - clip_y0));
 
   // Subtle top & bottom ornate divider bars & framing hairlines (full-screen mode only)
   if (!band_mode) {
