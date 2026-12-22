@@ -124,8 +124,13 @@ class UpdateRepositoryClient(
 ) {
     suspend fun fetchManifest(url: String = manifestUrl()): Result<ReleaseManifest> = withContext(Dispatchers.IO) {
         runCatching {
+            val bustUrl = if (url.contains('?')) {
+                "$url&_t=${System.currentTimeMillis()}"
+            } else {
+                "$url?_t=${System.currentTimeMillis()}"
+            }
             val request = Request.Builder()
-                .url(url)
+                .url(bustUrl)
                 .header("Cache-Control", "no-cache")
                 .header("Accept", "application/json")
                 .get()

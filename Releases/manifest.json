@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
   "branch": "dev",
-  "updatedAtUtc": "2026-12-22T04:08:00Z",
+  "updatedAtUtc": "2026-12-22T04:12:00Z",
   "core": {
-    "versionCode": 35,
-    "versionName": "1.15.6",
+    "versionCode": 36,
+    "versionName": "1.15.7-dev",
     "file": "rxdev-pebble-core.apk",
-    "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-    "sha256": "1f96e54694e40561c265161ce6f67d5dba91c0841c163c7f2413046e9bcbfcaf",
+    "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/rxdev-pebble-core.apk",
+    "sha256": "b358890c7f82eb68cba1bbdd0789c5ca93c8fd37577569c59b01164f3577b4a9",
     "sizeBytes": 13676238,
-    "notes": "v1.15.6: Add Production (main) / Dev (dev) release channel selector with mismatch & downgrade support"
+    "notes": "v1.15.7-dev: Cache-bust GitHub raw manifest.json fetches so dev/prod switches see new releases immediately"
   },
   "watchapps": [
     {
