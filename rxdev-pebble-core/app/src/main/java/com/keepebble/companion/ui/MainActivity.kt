@@ -650,6 +650,9 @@ private fun RxDevPebbleCoreApp(
                 onCheckNow = {
                     scope.launch { updateManager.checkForUpdates(silent = false) }
                 },
+                onSelectBranch = { branch ->
+                    scope.launch { updateManager.setBranch(branch) }
+                },
                 onToggleAutoCheck = { enabled -> updateManager.setAutoCheckEnabled(enabled) },
                 onInstallCoreUpdate = {
                     scope.launch { updateManager.downloadAndInstallCoreUpdate(context) }
@@ -2716,6 +2719,7 @@ private fun SoftwareUpdatesScreen(
     state: UpdateUiState,
     onBack: () -> Unit,
     onCheckNow: () -> Unit,
+    onSelectBranch: (String) -> Unit,
     onToggleAutoCheck: (Boolean) -> Unit,
     onInstallCoreUpdate: () -> Unit,
     onOpenUnknownSourcesSettings: () -> Unit,
@@ -2790,6 +2794,44 @@ private fun SoftwareUpdatesScreen(
                                     else -> RxCharcoalElevated
                                 },
                             )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Text(
+                            text = "Release Channel",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = RxTextSecondary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val isProd = state.branch != "dev"
+                            Button(
+                                onClick = { if (!isProd) onSelectBranch("main") },
+                                enabled = !busy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isProd) RxRed else RxCharcoalElevated,
+                                    contentColor = Color.White,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Production (main)", maxLines = 1)
+                            }
+                            Button(
+                                onClick = { if (isProd) onSelectBranch("dev") },
+                                enabled = !busy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (!isProd) RxAmber else RxCharcoalElevated,
+                                    contentColor = if (!isProd) Color.Black else Color.White,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Dev (dev)", maxLines = 1)
+                            }
                         }
 
                         Spacer(Modifier.height(10.dp))
@@ -2950,7 +2992,13 @@ private fun SoftwareUpdatesScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(if (state.coreUpdateAvailable) "Download & Install Update" else "Reinstall Latest APK")
+                                Text(
+                                    when {
+                                        state.coreIsDowngrade -> "Downgrade to v${remoteCore.versionName} (${state.branch})"
+                                        state.coreUpdateAvailable -> "Download & Install Update"
+                                        else -> "Reinstall Latest APK"
+                                    },
+                                )
                             }
                         } else {
                             Spacer(Modifier.height(8.dp))

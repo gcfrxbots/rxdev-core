@@ -74,9 +74,19 @@ object UpdateVersionComparator {
         remote: CoreReleaseArtifact,
     ): Boolean {
         val remoteCode = remote.versionCode.toLong()
-        if (remoteCode > installedVersionCode) return true
-        if (remoteCode < installedVersionCode) return false
-        return compareSemVer(remote.versionName, installedVersionName) > 0
+        if (remoteCode != installedVersionCode) return true
+        return compareSemVer(remote.versionName, installedVersionName) != 0
+    }
+
+    fun isCoreDowngrade(
+        installedVersionCode: Long,
+        installedVersionName: String,
+        remote: CoreReleaseArtifact,
+    ): Boolean {
+        val remoteCode = remote.versionCode.toLong()
+        if (remoteCode < installedVersionCode) return true
+        if (remoteCode > installedVersionCode) return false
+        return compareSemVer(remote.versionName, installedVersionName) < 0
     }
 
     fun isWatchappUpdateAvailable(
@@ -85,7 +95,7 @@ object UpdateVersionComparator {
         remote: WatchappReleaseArtifact,
     ): Boolean {
         if (installedVersion == null && installedSha256 == null) return false
-        if (installedVersion != null && compareSemVer(remote.version, installedVersion) > 0) {
+        if (installedVersion != null && compareSemVer(remote.version, installedVersion) != 0) {
             return true
         }
         if (installedSha256 != null &&

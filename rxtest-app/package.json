@@ -1,0 +1,35 @@
+{
+  "name": "rxtest",
+  "author": "RxDev",
+  "version": "1.0.0",
+  "keywords": [
+    "timeline",
+    "pebbleos",
+    "rxtest"
+  ],
+  "private": false,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "RxTest",
+    "uuid": "c38e6254-bf71-4d0e-b092-5b2e7d1f6005",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": [],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}

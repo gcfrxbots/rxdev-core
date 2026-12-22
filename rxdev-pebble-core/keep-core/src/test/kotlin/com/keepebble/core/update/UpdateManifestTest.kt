@@ -35,7 +35,9 @@ class UpdateManifestTest {
         )
         assertTrue(UpdateVersionComparator.isCoreUpdateAvailable(1L, "1.0.0", baseRemote))
         assertFalse(UpdateVersionComparator.isCoreUpdateAvailable(2L, "1.1.0", baseRemote))
-        assertFalse(UpdateVersionComparator.isCoreUpdateAvailable(3L, "2.0.0", baseRemote))
+        assertTrue(UpdateVersionComparator.isCoreUpdateAvailable(3L, "2.0.0", baseRemote))
+        assertTrue(UpdateVersionComparator.isCoreDowngrade(3L, "2.0.0", baseRemote))
+        assertFalse(UpdateVersionComparator.isCoreDowngrade(2L, "1.1.0", baseRemote))
 
         val sameCodeNewerName = baseRemote.copy(versionCode = 1, versionName = "1.0.1")
         assertTrue(UpdateVersionComparator.isCoreUpdateAvailable(1L, "1.0.0", sameCodeNewerName))

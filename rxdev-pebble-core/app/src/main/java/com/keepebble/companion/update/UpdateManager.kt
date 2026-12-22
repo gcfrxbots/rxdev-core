@@ -1,10 +1,13 @@
 package com.keepebble.companion.update
 
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -54,6 +57,7 @@ data class UpdateUiState(
     val installedWatchapps: Map<String, InstalledWatchappRecord> = emptyMap(),
     val downloadProgress: DownloadProgressState? = null,
     val coreUpdateAvailable: Boolean = false,
+    val coreIsDowngrade: Boolean = false,
     val availableWatchappUpdateCount: Int = 0,
     val totalAvailableUpdates: Int = 0,
     val needsUnknownSourcesPermission: Boolean = false,
@@ -134,6 +138,19 @@ class UpdateManager(
         } else {
             UpdateCheckWorker.cancel(appContext)
         }
+    }
+
+    suspend fun setBranch(branch: String): Result<ReleaseManifest> {
+        val normalized = if (branch.trim().equals("dev", ignoreCase = true)) "dev" else "main"
+        prefs.edit().putString(KEY_BRANCH, normalized).apply()
+        _uiState.update {
+            it.copy(
+                branch = normalized,
+                lastError = null,
+                statusMessage = "Switched channel to ${if (normalized == "dev") "Dev (dev)" else "Production (main)"}",
+            )
+        }
+        return checkForUpdates(silent = false)
     }
 
     suspend fun checkIfStale(minIntervalMs: Long = DEFAULT_STALE_INTERVAL_MS) {
@@ -222,6 +239,13 @@ class UpdateManager(
         }
 
         val core = manifest.core
+        val stateSnapshot = _uiState.value
+        val isDowngrade = UpdateVersionComparator.isCoreDowngrade(
+            installedVersionCode = stateSnapshot.installedCoreVersionCode,
+            installedVersionName = stateSnapshot.installedCoreVersionName,
+            remote = core,
+        )
+        val effectiveUrl = resolveBranchUrl(core.downloadUrl, stateSnapshot.branch)
         val sanitizedName = sanitizeFilename(core.file, "rxdev-pebble-core.apk")
         val destFile = File(File(appContext.cacheDir, UPDATES_DIR_NAME), sanitizedName)
 
@@ -239,7 +263,7 @@ class UpdateManager(
         }
 
         val dlResult = client.downloadVerifiedFile(
-            downloadUrl = core.downloadUrl,
+            downloadUrl = effectiveUrl,
             expectedSha256 = core.sha256,
             destinationFile = destFile,
             expectedSizeBytes = core.sizeBytes,
@@ -265,6 +289,10 @@ class UpdateManager(
                 )
             }
             return Result.failure(err)
+        }
+
+        if (isDowngrade) {
+            return handleApkDowngrade(activityContext, destFile, core.versionName)
         }
 
         return try {
@@ -321,8 +349,9 @@ class UpdateManager(
             )
         }
 
+        val effectiveUrl = resolveBranchUrl(watchapp.downloadUrl, _uiState.value.branch)
         val dlResult = client.downloadVerifiedFile(
-            downloadUrl = watchapp.downloadUrl,
+            downloadUrl = effectiveUrl,
             expectedSha256 = watchapp.sha256,
             destinationFile = destFile,
             expectedSizeBytes = watchapp.sizeBytes,
@@ -452,6 +481,11 @@ class UpdateManager(
             installedVersionName = state.installedCoreVersionName,
             remote = manifest.core,
         )
+        val coreDowngrade = UpdateVersionComparator.isCoreDowngrade(
+            installedVersionCode = state.installedCoreVersionCode,
+            installedVersionName = state.installedCoreVersionName,
+            remote = manifest.core,
+        )
         val watchappUpdates = manifest.watchapps.count { remote ->
             val installed = state.installedWatchapps[remote.id]
             UpdateVersionComparator.isWatchappUpdateAvailable(
@@ -462,9 +496,83 @@ class UpdateManager(
         }
         return state.copy(
             coreUpdateAvailable = coreUpdate,
+            coreIsDowngrade = coreDowngrade,
             availableWatchappUpdateCount = watchappUpdates,
             totalAvailableUpdates = (if (coreUpdate) 1 else 0) + watchappUpdates,
         )
+    }
+
+    private fun resolveBranchUrl(url: String, branch: String): String {
+        val targetBranch = if (branch == "dev") "dev" else "main"
+        return url.replace(Regex("/(main|dev)/Releases/"), "/$targetBranch/Releases/")
+    }
+
+    private suspend fun handleApkDowngrade(
+        activityContext: Context,
+        verifiedApk: File,
+        targetVersionName: String,
+    ): Result<Unit> {
+        val savedName = "rxdev-pebble-core-v$targetVersionName.apk"
+        val savedToDownloads = withContext(Dispatchers.IO) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, savedName)
+                        put(MediaStore.Downloads.MIME_TYPE, APK_MIME_TYPE)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = appContext.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: error("Unable to create Downloads entry")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        verifiedApk.inputStream().use { inp -> inp.copyTo(out) }
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!dir.exists()) dir.mkdirs()
+                    verifiedApk.copyTo(File(dir, savedName), overwrite = true)
+                }
+            }.isSuccess
+        }
+
+        if (!savedToDownloads) {
+            _uiState.update {
+                it.copy(
+                    downloadProgress = null,
+                    lastError = "Unable to save v$targetVersionName APK to Downloads for downgrade.",
+                )
+            }
+            return Result.failure(IllegalStateException("Downgrade save failed"))
+        }
+
+        return try {
+            withContext(Dispatchers.Main) {
+                val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${appContext.packageName}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activityContext.startActivity(uninstallIntent)
+            }
+            _uiState.update {
+                it.copy(
+                    downloadProgress = null,
+                    statusMessage = "Saved $savedName to Downloads. Uninstall current version, then open $savedName in Downloads to finish downgrading.",
+                )
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            _uiState.update {
+                it.copy(
+                    downloadProgress = null,
+                    lastError = "Saved $savedName to Downloads, but could not launch uninstaller: ${t.message}",
+                )
+            }
+            Result.failure(t)
+        }
     }
 
     private fun readInstalledCoreVersion(): Pair<Long, String> {

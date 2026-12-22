@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
   "branch": "main",
-  "updatedAtUtc": "2026-12-21T04:10:00Z",
+  "updatedAtUtc": "2026-12-22T03:42:00Z",
   "core": {
-    "versionCode": 34,
-    "versionName": "1.15.5",
+    "versionCode": 35,
+    "versionName": "1.15.6",
     "file": "rxdev-pebble-core.apk",
     "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-    "sha256": "ae79fdd3ec90d5bcdb11c4316099517360f78b934b1a8949e6e3f8abb27e0304",
-    "sizeBytes": 13659854,
-    "notes": "v1.15.5: Clear All Quests reset, smart preferred-place location prompting with Gemini memory, guaranteed dates & chronological sorting, and cleaner collapsible Quest Log UI"
+    "sha256": "1f96e54694e40561c265161ce6f67d5dba91c0841c163c7f2413046e9bcbfcaf",
+    "sizeBytes": 13676238,
+    "notes": "v1.15.6: Add Production (main) / Dev (dev) release channel selector with mismatch & downgrade support"
   },
   "watchapps": [
     {
