@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repo": "gcfrxbots/rxdev-pebble-core",
   "branch": "dev",
-  "updatedAtUtc": "2026-12-22T19:46:11Z",
+  "updatedAtUtc": "2026-12-22T19:57:08Z",
   "core": {
     "versionCode": 37,
     "versionName": "1.16.0-dev",
@@ -62,15 +62,15 @@
       "id": "clairvoyance",
       "name": "Clairvoyance",
       "watchappUuid": "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "platforms": [
         "emery"
       ],
       "file": "clairvoyance.pbw",
       "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/dev/Releases/clairvoyance.pbw",
-      "sha256": "64ab08f27c09d8bfce44bf8ba617ee8e6b57812269d2e68098aa41ee7be5bfd1",
-      "sizeBytes": 34880,
-      "notes": "v2.0.0: Compass + XP bar + dual-column quest list, Oracle/Voice shutter, RxDev animations, 3-tier treasure chest XP animation, and official palette"
+      "sha256": "4ca51c78ad5ebf4b7fbb5064a22f5f1be3094f6c9bf6701b79227af429915aa5",
+      "sizeBytes": 44828,
+      "notes": "v2.1.0: Classic Clairvoyance compass renderer, ZERO green RPG palette, Oblivion beveled cards, quirky bumped right rail, and full RxDev animations"
     }
   ]
 }

@@ -69,11 +69,16 @@
 #define MAX_QUEST_LOC_BYTES   24
 #define MAX_ORACLE_ITEMS      10
 
-// Official RxDev Palette
-#define COL_SAGE      GColorFromRGB(0x76, 0x87, 0x7D)
-#define COL_PARCHMENT GColorFromRGB(0xF7, 0xE5, 0xCA)
-#define COL_CRIMSON   GColorFromRGB(0x71, 0x32, 0x32)
-#define COL_OBSIDIAN  GColorFromRGB(0x0C, 0x09, 0x10)
+// RxDev RPG Palette tuned for Pebble 64-color RGB222 (ZERO green!)
+#define COL_SLATE       GColorDarkGray                  // 0x555555 (replaces green-quantized sage)
+#define COL_SLATE_LIGHT GColorLightGray                 // 0xAAAAAA
+#define COL_PARCHMENT   GColorFromRGB(0xFF, 0xFF, 0xAA) // Warm Skyrim parchment (matches classic Clairvoyance)
+#define COL_CARD_BG     GColorWhite                     // High-contrast beveled card interior
+#define COL_CRIMSON     GColorFromRGB(0xAA, 0x00, 0x00) // Skyrim crimson accent
+#define COL_CRIMSON_DK  GColorFromRGB(0x55, 0x00, 0x00) // Deep burgundy shadow / active trim
+#define COL_BRONZE      GColorFromRGB(0xAA, 0x55, 0x00) // Antique Oblivion brass/bronze trim
+#define COL_GOLD        GColorFromRGB(0xFF, 0xAA, 0x00) // Gold chest sparkles & highlights
+#define COL_OBSIDIAN    GColorBlack                     // Crisp obsidian ink & outlines
 
 // Heading source modes
 #define HEADING_WATCH     0

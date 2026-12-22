@@ -410,7 +410,8 @@ static uint8_t atlas_sample_argb8(const uint8_t *src, uint16_t stride,
 
 static void blit_icon_scaled(uint8_t *fb_data, uint16_t fb_stride,
                              uint8_t icon_id, int16_t cx, int16_t cy,
-                             int16_t draw_size, uint8_t opacity_pct) {
+                             int16_t draw_size, uint8_t opacity_pct,
+                             int16_t clip_y0, int16_t clip_y1) {
   static const uint8_t k_bayer4[16] = {
      0,  8,  2, 10,
     12,  4, 14,  6,
@@ -437,7 +438,7 @@ static void blit_icon_scaled(uint8_t *fb_data, uint16_t fb_stride,
 
   for (int16_t dy = 0; dy < draw_size; dy++) {
     int16_t py = dst_y0 + dy;
-    if (py < 0 || py >= EMERY_H) continue;
+    if (py < clip_y0 || py >= clip_y1 || py < 0 || py >= EMERY_H) continue;
     int16_t sy = cell_y0 + (int16_t)((dy * ATLAS_CELL_SZ) / draw_size);
     uint8_t *dst_row = &fb_data[py * fb_stride];
     uint8_t b_row = (uint8_t)((py & 3) << 2);
@@ -466,7 +467,8 @@ static void blit_icon_scaled(uint8_t *fb_data, uint16_t fb_stride,
 
 static void blit_bitmap_scaled(uint8_t *fb_data, uint16_t fb_stride,
                                GBitmap *bmp, int16_t cx, int16_t cy,
-                               int16_t draw_size) {
+                               int16_t draw_size,
+                               int16_t clip_y0, int16_t clip_y1) {
   if (!bmp || draw_size <= 0) return;
 
   const uint8_t *src_data = gbitmap_get_data(bmp);
@@ -481,7 +483,7 @@ static void blit_bitmap_scaled(uint8_t *fb_data, uint16_t fb_stride,
 
   for (int16_t dy = 0; dy < draw_size; dy++) {
     int16_t py = dst_y0 + dy;
-    if (py < 0 || py >= EMERY_H) continue;
+    if (py < clip_y0 || py >= clip_y1 || py < 0 || py >= EMERY_H) continue;
     int16_t sy = (int16_t)((dy * sz.h) / draw_size);
     uint8_t *dst_row = &fb_data[py * fb_stride];
 
@@ -567,11 +569,18 @@ static void draw_hold_progress_border(GContext *ctx, GColor color,
   }
 }
 
-void compass_ui_draw(Layer *layer, GContext *ctx) {
+static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
+                                     bool band_mode, int16_t top_y, int16_t band_h) {
   (void)layer;
+  if (band_mode && (top_y + band_h <= 0 || top_y >= EMERY_H)) return;
   ClairvoyanceState *st = poi_store_get();
 
-  // Warm parchment background + high-contrast Pebble theme colors
+  const int16_t clip_y0 = band_mode ? ((top_y < 0) ? 0 : top_y) : 0;
+  const int16_t clip_y1 = band_mode ? (((top_y + band_h) > EMERY_H) ? EMERY_H : (top_y + band_h)) : EMERY_H;
+  const int16_t compass_y = band_mode ? (int16_t)(top_y + 56) : COMPASS_Y;
+  const int16_t rail_half_h = band_mode ? 24 : 28;
+
+  // Classic Clairvoyance warm parchment background + crisp Skyrim/RPG palette (ZERO green!)
   GColor bg = GColorFromRGB(0xFF, 0xFF, 0xAA);
   GColor ink = GColorBlack;
   GColor accent_north = GColorFromRGB(0xAA, 0x00, 0x00);
@@ -580,28 +589,38 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
   GColor rail_light = GColorFromRGB(0xAA, 0xAA, 0x55);
 
   graphics_context_set_fill_color(ctx, bg);
-  graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, EMERY_H), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, clip_y0, EMERY_W, clip_y1 - clip_y0), 0, GCornerNone);
 
-  // Subtle top & bottom ornate divider bars
-  draw_ornate_rule(ctx, 8, accent_bronze, rail_light);
-  draw_ornate_rule(ctx, EMERY_H - 10, accent_bronze, rail_light);
+  // Subtle top & bottom ornate divider bars (full-screen mode only; band mode uses XP divider below)
+  if (!band_mode) {
+    draw_ornate_rule(ctx, 8, accent_bronze, rail_light);
+    draw_ornate_rule(ctx, EMERY_H - 10, accent_bronze, rail_light);
+  }
 
   // Compass horizontal rail + framing hairlines + end diamond finials + center tick
-  graphics_context_set_stroke_color(ctx, rail_light);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(14, COMPASS_Y - 28), GPoint(EMERY_W - 14, COMPASS_Y - 28));
-  graphics_draw_line(ctx, GPoint(14, COMPASS_Y + 28), GPoint(EMERY_W - 14, COMPASS_Y + 28));
+  if (compass_y - rail_half_h >= clip_y0 && compass_y - rail_half_h < clip_y1) {
+    graphics_context_set_stroke_color(ctx, rail_light);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_line(ctx, GPoint(14, compass_y - rail_half_h), GPoint(EMERY_W - 14, compass_y - rail_half_h));
+  }
+  if (compass_y + rail_half_h >= clip_y0 && compass_y + rail_half_h < clip_y1) {
+    graphics_context_set_stroke_color(ctx, rail_light);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_line(ctx, GPoint(14, compass_y + rail_half_h), GPoint(EMERY_W - 14, compass_y + rail_half_h));
+  }
 
-  graphics_context_set_stroke_color(ctx, rail_dark);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, GPoint(10, COMPASS_Y), GPoint(EMERY_W - 10, COMPASS_Y));
+  if (compass_y >= clip_y0 && compass_y < clip_y1) {
+    graphics_context_set_stroke_color(ctx, rail_dark);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(10, compass_y), GPoint(EMERY_W - 10, compass_y));
 
-  graphics_context_set_fill_color(ctx, accent_bronze);
-  graphics_fill_rect(ctx, GRect(7, COMPASS_Y - 2, 4, 4), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(EMERY_W - 11, COMPASS_Y - 2, 4, 4), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(CENTER_X - 1, COMPASS_Y - 5, 3, 11), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, accent_bronze);
+    graphics_fill_rect(ctx, GRect(7, compass_y - 2, 4, 4), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(EMERY_W - 11, compass_y - 2, 4, 4), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(CENTER_X - 1, compass_y - 5, 3, 11), 0, GCornerNone);
+  }
 
-  // Draw compact cardinal & intercardinal markers across zoomed-in +/-35 deg span (3.0 px/deg)
+  // Draw compact cardinal & intercardinal markers across zoomed-in +/-34 deg span (3.0 px/deg)
   static const char *labels[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
   GFont major_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   GFont minor_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
@@ -614,15 +633,24 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
     bool is_north = (i == 0);
     bool is_major = ((i & 1) == 0);
 
-    graphics_context_set_stroke_color(ctx, is_north ? accent_north : (is_major ? ink : rail_light));
-    graphics_context_set_stroke_width(ctx, is_north ? 2 : 1);
-    graphics_draw_line(ctx, GPoint(mx, COMPASS_Y - (is_major ? 32 : 29)), GPoint(mx, COMPASS_Y - 3));
+    int16_t tick_top = (int16_t)(compass_y - (is_major ? (rail_half_h + 3) : rail_half_h));
+    int16_t tick_bot = (int16_t)(compass_y - 3);
+    if (tick_bot > clip_y0 && tick_top < clip_y1) {
+      int16_t ty0 = (tick_top < clip_y0) ? clip_y0 : tick_top;
+      int16_t ty1 = (tick_bot >= clip_y1) ? (clip_y1 - 1) : tick_bot;
+      graphics_context_set_stroke_color(ctx, is_north ? accent_north : (is_major ? ink : rail_light));
+      graphics_context_set_stroke_width(ctx, is_north ? 2 : 1);
+      graphics_draw_line(ctx, GPoint(mx, ty0), GPoint(mx, ty1));
+    }
 
-    GColor label_color = is_north ? accent_north : (is_major ? ink : rail_dark);
-    graphics_context_set_text_color(ctx, label_color);
-    graphics_draw_text(ctx, labels[i], is_major ? major_font : minor_font,
-                       GRect(mx - 18, COMPASS_Y - 50, 36, 16),
-                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    int16_t lbl_y = band_mode ? (int16_t)(compass_y - 45) : (int16_t)(COMPASS_Y - 50);
+    if (lbl_y >= clip_y0 && lbl_y + 14 <= clip_y1) {
+      GColor label_color = is_north ? accent_north : (is_major ? ink : rail_dark);
+      graphics_context_set_text_color(ctx, label_color);
+      graphics_draw_text(ctx, labels[i], is_major ? major_font : minor_font,
+                         GRect(mx - 18, lbl_y, 36, 16),
+                         GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    }
   }
 
   // 1) Evaluate ALL in-range POIs across the FULL 360-deg circle before FOV clipping.
@@ -771,7 +799,7 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
     s_placed[vis_count++] = (VisiblePoi){
       .idx = cand->idx,
       .x = px,
-      .y = (int16_t)(COMPASS_Y + anim_y_off),
+      .y = (int16_t)(compass_y + anim_y_off),
       .size = sz,
       .opacity_pct = op,
       .abs_delta = abs_d,
@@ -785,7 +813,7 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
   // Identify centered POI among placed icons (prefer unpinned Destination over overlapping POIs)
   int16_t focused_poi_idx = -1;
   int16_t focused_x = CENTER_X;
-  int16_t focused_y = COMPASS_Y;
+  int16_t focused_y = compass_y;
   int16_t focused_size = 40;
   int32_t best_abs_delta = FOCUS_THRESH_TENTH + 1;
   bool focused_is_dest = false;
@@ -849,21 +877,22 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
               : poi->icon_id;
         }
         blit_icon_scaled(fb_data, fb_stride, draw_icon, s_placed[i].x, s_placed[i].y,
-                         s_placed[i].size, s_placed[i].opacity_pct);
+                         s_placed[i].size, s_placed[i].opacity_pct, clip_y0, clip_y1);
       }
       for (uint8_t i = 0; i < vis_count; i++) {
         if (!s_placed[i].is_dest) continue;
         const ClairvoyancePoi *poi = &st->pois[s_placed[i].idx];
         if (poi->icon_id == ICON_QUEST_MARKER || !s_atlas) {
           blit_bitmap_scaled(fb_data, fb_stride, s_quest_bmp, s_placed[i].x, s_placed[i].y,
-                             s_placed[i].size);
+                             s_placed[i].size, clip_y0, clip_y1);
         } else {
           int16_t icon_sz = s_placed[i].is_pinned ? 32 : s_placed[i].size;
           int16_t small_sz = s_placed[i].is_pinned ? 26 : 32;
           blit_icon_scaled(fb_data, fb_stride, poi->icon_id, s_placed[i].x, s_placed[i].y,
-                           icon_sz, 100);
+                           icon_sz, 100, clip_y0, clip_y1);
           blit_bitmap_scaled(fb_data, fb_stride, s_quest_small_bmp,
-                             s_placed[i].x, s_placed[i].y - (icon_sz / 2) - 4, small_sz);
+                             s_placed[i].x, s_placed[i].y - (icon_sz / 2) - 4, small_sz,
+                             clip_y0, clip_y1);
         }
       }
       graphics_release_frame_buffer(ctx, fb);
@@ -881,29 +910,68 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
     int16_t half = (focused_size / 2) + 2;
     graphics_context_set_stroke_color(ctx, focused->is_destination ? accent_north : accent_bronze);
     graphics_context_set_stroke_width(ctx, 2);
-    if (!(focused->is_destination && focused->icon_id != ICON_QUEST_MARKER)) {
+    if (!(focused->is_destination && focused->icon_id != ICON_QUEST_MARKER) &&
+        focused_y - half >= clip_y0 && focused_y - half < clip_y1) {
       graphics_draw_line(ctx, GPoint(focused_x - 8, focused_y - half), GPoint(focused_x + 8, focused_y - half));
     }
-    graphics_draw_line(ctx, GPoint(focused_x - 8, focused_y + half), GPoint(focused_x + 8, focused_y + half));
+    if (focused_y + half >= clip_y0 && focused_y + half < clip_y1) {
+      graphics_draw_line(ctx, GPoint(focused_x - 8, focused_y + half), GPoint(focused_x + 8, focused_y + half));
+    }
 
     char dist_buf[20];
     format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
     graphics_context_set_text_color(ctx, ink);
-    graphics_draw_text(ctx, dist_buf, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(8, 20, EMERY_W - 16, 30),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    if (band_mode) {
+      int16_t dist_y = (int16_t)(top_y + 1);
+      if (dist_y >= clip_y0 && dist_y + 18 <= clip_y1) {
+        graphics_draw_text(ctx, dist_buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(8, dist_y, EMERY_W - 16, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      }
+      int16_t name_y = (int16_t)(top_y + 84);
+      if (name_y >= clip_y0 && name_y + 16 <= clip_y1) {
+        size_t nlen = strlen(focused->name);
+        GFont title_font = fonts_get_system_font(nlen <= 22 ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
+        graphics_draw_text(ctx, focused->name, title_font,
+                           GRect(6, name_y, EMERY_W - 12, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      }
+    } else {
+      graphics_draw_text(ctx, dist_buf, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                         GRect(8, 20, EMERY_W - 16, 30),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-    size_t nlen = strlen(focused->name);
-    GFont title_font = fonts_get_system_font(nlen <= 22 ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD);
-    graphics_draw_text(ctx, focused->name, title_font,
-                       GRect(8, 148, EMERY_W - 16, 56),
-                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+      size_t nlen = strlen(focused->name);
+      GFont title_font = fonts_get_system_font(nlen <= 22 ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD);
+      graphics_draw_text(ctx, focused->name, title_font,
+                         GRect(8, 148, EMERY_W - 16, 56),
+                         GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    }
   } else if (st->status_code != STATUS_READY && st->status_text[0] != '\0') {
     graphics_context_set_text_color(ctx, rail_dark);
-    graphics_draw_text(ctx, st->status_text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(8, 154, EMERY_W - 16, 48),
-                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    if (band_mode) {
+      int16_t status_y = (int16_t)(top_y + 85);
+      if (status_y >= clip_y0 && status_y + 16 <= clip_y1) {
+        graphics_draw_text(ctx, st->status_text, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(8, status_y, EMERY_W - 16, 20),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      }
+    } else {
+      graphics_draw_text(ctx, st->status_text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(8, 154, EMERY_W - 16, 48),
+                         GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    }
+  } else if (band_mode && s_manual_offset_tenth != 0) {
+    int16_t hint_y = (int16_t)(top_y + 86);
+    if (hint_y >= clip_y0 && hint_y + 16 <= clip_y1) {
+      graphics_context_set_text_color(ctx, accent_bronze);
+      graphics_draw_text(ctx, "Free look · Tap to center", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                         GRect(8, hint_y, EMERY_W - 16, 18),
+                         GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    }
   }
+
+  if (band_mode) return;
 
   // Bottom transient status / range / pause / hold hint (cleanly above bottom ornate rule at EMERY_H - 10)
   if (s_hold_active && s_hold_elapsed_ms >= 200) {
@@ -943,4 +1011,12 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
                        GRect(12, EMERY_H - 30, EMERY_W - 24, 16),
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   }
+}
+
+void compass_ui_draw(Layer *layer, GContext *ctx) {
+  compass_ui_draw_internal(layer, ctx, false, 0, EMERY_H);
+}
+
+void compass_ui_draw_band(Layer *layer, GContext *ctx, int16_t top_y, int16_t band_h) {
+  compass_ui_draw_internal(layer, ctx, true, top_y, band_h);
 }
