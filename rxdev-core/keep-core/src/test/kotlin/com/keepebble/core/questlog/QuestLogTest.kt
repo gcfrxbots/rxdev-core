@@ -162,4 +162,26 @@ class QuestLogTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `TodoIntegrationsClient throws GoogleTasksAuthException on 401 expired token`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(
+                MockResponse().setResponseCode(401).setBody(
+                    """{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}""",
+                ),
+            )
+            val client = TodoIntegrationsClient(
+                googleTasksBaseUrl = server.url("").toString().trimEnd('/'),
+            )
+            val res = client.fetchGoogleTasks("expired_token")
+            assertTrue(res.isFailure)
+            assertTrue(res.exceptionOrNull() is GoogleTasksAuthException)
+            assertTrue(res.exceptionOrNull()!!.message!!.contains("expired", ignoreCase = true))
+        } finally {
+            server.shutdown()
+        }
+    }
 }

@@ -6,6 +6,7 @@ import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import io.rebble.pebblekit2.client.DefaultPebbleSender
 import io.rebble.pebblekit2.common.model.PebbleDictionary
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
+import io.rebble.pebblekit2.common.model.TransmissionResult
 import io.rebble.pebblekit2.common.model.WatchIdentifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,8 +113,8 @@ class ClairvoyancePebbleBridge(
         }
     }
 
-    suspend fun sendWatchSettings(settings: CvSettings) {
-        send(
+    suspend fun sendWatchSettings(settings: CvSettings): Boolean {
+        return send(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_STATE),
                 ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()),
@@ -124,8 +125,8 @@ class ClairvoyancePebbleBridge(
         )
     }
 
-    suspend fun sendXpState(xp: ClairvoyanceProtocol.XpLevelProgress) {
-        send(
+    suspend fun sendXpState(xp: ClairvoyanceProtocol.XpLevelProgress): Boolean {
+        return send(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_XP_STATE),
                 ClairvoyanceProtocol.KEY_XP_TOTAL to PebbleDictionaryItem.UInt16(xp.xpInLevel.coerceIn(0, 65535).toUShort()),
@@ -146,24 +147,28 @@ class ClairvoyancePebbleBridge(
         )
     }
 
-    suspend fun sendQuestBatches(quests: List<ClairvoyanceProtocol.QuestSummary>) {
+    suspend fun sendQuestBatches(quests: List<ClairvoyanceProtocol.QuestSummary>): Boolean {
         val batches = ClairvoyanceProtocol.packQuestBatches(quests)
+        var anyOk = false
         batches.forEachIndexed { idx, bytes ->
-            send(
+            val ok = send(
                 mapOf(
                     ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_QUEST_BATCH),
                     ClairvoyanceProtocol.KEY_BATCH_APPEND to PebbleDictionaryItem.UInt8(if (idx == 0) 0u else 1u),
                     ClairvoyanceProtocol.KEY_QUEST_BATCH to PebbleDictionaryItem.Bytes(bytes),
                 ),
             )
+            if (ok) anyOk = true
             if (idx + 1 < batches.size) delay(35L)
         }
+        return anyOk
     }
 
-    suspend fun sendPoiBatches(pois: List<ClairvoyanceProtocol.NearbyPoi>, settings: CvSettings) {
+    suspend fun sendPoiBatches(pois: List<ClairvoyanceProtocol.NearbyPoi>, settings: CvSettings): Boolean {
         val chunks = ClairvoyanceProtocol.packPoiBatches(pois, maxBytesPerChunk = 800)
+        var anyOk = false
         chunks.forEachIndexed { idx, bytes ->
-            send(
+            val ok = send(
                 mapOf(
                     ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_POI_BATCH),
                     ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()),
@@ -174,8 +179,10 @@ class ClairvoyancePebbleBridge(
                     ClairvoyanceProtocol.KEY_POI_BATCH to PebbleDictionaryItem.Bytes(bytes),
                 ),
             )
+            if (ok) anyOk = true
             if (idx + 1 < chunks.size) delay(45L)
         }
+        return anyOk
     }
 
     suspend fun sendOracleItem(idx: Int, sug: CvOracleSuggestion) {
@@ -203,16 +210,47 @@ class ClairvoyancePebbleBridge(
         )
     }
 
-    private suspend fun send(dict: PebbleDictionary) {
-        sendMutex.withLock {
-            val s = sender ?: runCatching { DefaultPebbleSender(appContext) }.getOrNull()?.also { sender = it } ?: return
-            runCatching {
-                s.sendDataToPebble(ClairvoyanceProtocol.WATCHAPP_UUID, dict, activeWatch?.let { listOf(it) })
-            }.onFailure {
-                Log.w("ClairvoyanceBridge", "Send failed", it)
+    private suspend fun send(dict: PebbleDictionary): Boolean {
+        return sendMutex.withLock {
+            val s = sender ?: runCatching { DefaultPebbleSender(appContext) }.getOrNull()?.also { sender = it }
+                ?: run {
+                    Log.w(TAG, "Unable to create DefaultPebbleSender (is Pebble app installed?)")
+                    return@withLock false
+                }
+            val target = activeWatch
+            val primaryOk = runCatching {
+                val res = s.sendDataToPebble(ClairvoyanceProtocol.WATCHAPP_UUID, dict, target?.let { listOf(it) })
+                Log.d(TAG, "sendDataToPebble(target=$target) -> $res")
+                res != null && res.values.any { it is TransmissionResult.Success }
+            }.getOrElse { err ->
+                Log.w(TAG, "Send failed (target=$target)", err)
                 runCatching { sender?.close() }
                 sender = null
+                false
             }
+            if (primaryOk) return@withLock true
+            if (target != null) {
+                // Retry once without a specific watch ID in case the cached WatchIdentifier went stale
+                val retrySender = sender ?: runCatching { DefaultPebbleSender(appContext) }.getOrNull()?.also { sender = it }
+                    ?: return@withLock false
+                return@withLock runCatching {
+                    val res = retrySender.sendDataToPebble(ClairvoyanceProtocol.WATCHAPP_UUID, dict, null)
+                    Log.d(TAG, "sendDataToPebble(broadcast) -> $res")
+                    val ok = res != null && res.values.any { it is TransmissionResult.Success }
+                    if (ok) activeWatch = null
+                    ok
+                }.getOrElse { err ->
+                    Log.w(TAG, "Broadcast retry failed", err)
+                    runCatching { sender?.close() }
+                    sender = null
+                    false
+                }
+            }
+            false
         }
+    }
+
+    companion object {
+        private const val TAG = "ClairvoyanceBridge"
     }
 }

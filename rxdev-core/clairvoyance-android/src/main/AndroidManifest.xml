@@ -18,6 +18,14 @@
 
     <queries>
         <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.getpebble.android.basalt" />
+        <package android:name="com.getpebble.android" />
+        <package android:name="io.rebble.pebble" />
+        <package android:name="coredevices.coreapp" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/octet-stream" />
+        </intent>
     </queries>
 
     <application
@@ -44,8 +52,7 @@
             android:name=".ClairvoyancePebbleListenerService"
             android:exported="true">
             <intent-filter>
-                <action android:name="io.rebble.pebblekit2.DATA_FROM_WATCH" />
-                <action android:name="io.rebble.pebblekit2.WATCH_CONNECTION_CHANGED" />
+                <action android:name="io.rebble.pebblekit2.RECEIVE_DATA_FROM_WATCH" />
             </intent-filter>
         </service>
 

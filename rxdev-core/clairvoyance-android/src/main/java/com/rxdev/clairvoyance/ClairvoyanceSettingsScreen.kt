@@ -306,12 +306,7 @@ internal fun ClairvoyanceSettingsScreen(
                                         color = CvMutedInk,
                                     )
                                     OblivionButton(
-                                        onClick = {
-                                            scope.launch {
-                                                repo.pushWatchSettingsNow()
-                                                repo.refreshAll(pushToWatch = true)
-                                            }
-                                        },
+                                        onClick = { repo.syncWatchNow() },
                                         containerColor = CvCrimson,
                                         contentColor = CvParchmentLight,
                                         modifier = Modifier.fillMaxWidth(),
@@ -324,6 +319,14 @@ internal fun ClairvoyanceSettingsScreen(
                                             Spacer(Modifier.width(6.dp))
                                             Text("Sync Watch Now", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         }
+                                    }
+                                    state.watchSyncStatus?.let { syncMsg ->
+                                        Text(
+                                            text = syncMsg,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (syncMsg.startsWith("Synced")) CvSage else CvCrimson,
+                                            fontWeight = FontWeight.Bold,
+                                        )
                                     }
 
                                     HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))

@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T22:24:24Z",
+    "updatedAtUtc":  "2026-12-22T23:04:08Z",
     "core":  {
                  "versionCode":  42,
                  "versionName":  "2.0.3-dev",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  11,
-                              "versionName":  "2.5.0",
+                              "versionCode":  12,
+                              "versionName":  "2.5.1",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "1ab99e6b7c3e0c11c0d707371a771d53bfbc55b97d1e93d3e584b89a21b5f269",
-                              "sizeBytes":  13239210,
-                              "notes":  "Clairvoyance Android release"
+                              "sha256":  "ee9a7ac267028c8e24b9ae035b33c2b2742dbccfe1b857956c5f2568bd3e4cb3",
+                              "sizeBytes":  13239370,
+                              "notes":  "Fix PebbleKit2 listener action and Android package queries so watch sync works, force-push on Sync Watch Now with live status feedback, and handle expired Google Tasks 401 tokens cleanly"
                           }
                       ],
     "watchapps":  [
@@ -70,7 +70,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
                           "sha256":  "321bdd585d83a974489b1aaec3cd7a5d4785f542e690a704986791beeb5ea47c",
                           "sizeBytes":  47822,
-                          "notes":  "Remove startup animation; open directly to compass and quest log"
+                          "notes":  "Clairvoyance watchapp release"
                       }
                   ]
 }

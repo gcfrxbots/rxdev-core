@@ -15,6 +15,7 @@ import androidx.core.content.FileProvider
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
 import com.keepebble.core.questlog.GeminiLocationClient
+import com.keepebble.core.questlog.GoogleTasksAuthException
 import com.keepebble.core.questlog.GoogleTasksScopeException
 import com.keepebble.core.questlog.TodoIntegrationsClient
 import com.keepebble.core.update.UpdateRepositoryClient
@@ -73,6 +74,7 @@ data class CvUiState(
     val watchUpdateChecking: Boolean = false,
     val watchUpdateInstalling: Boolean = false,
     val watchUpdateStatus: String? = null,
+    val watchSyncStatus: String? = null,
 )
 
 class ClairvoyanceRepository(
@@ -397,7 +399,7 @@ class ClairvoyanceRepository(
         return ClairvoyanceProtocol.haversineMeters(uLat, uLon, loc.lat, loc.lon) <= 250.0
     }
 
-    suspend fun refreshAll(pushToWatch: Boolean = watchActive) {
+    suspend fun refreshAll(pushToWatch: Boolean = watchActive, forcePushToWatch: Boolean = false) {
         _uiState.update { it.copy(syncing = true, errorText = null) }
         val st = store.load()
         val nowMs = System.currentTimeMillis()
@@ -462,6 +464,16 @@ class ClairvoyanceRepository(
                             _uiState.update { it.copy(storedTokenKeys = store.getStoredTokenKeys()) }
                             errors.add(
                                 "Tasks: Token missing Google Tasks scope — cleared. Add a valid Tasks OAuth token in Settings → Keys.",
+                            )
+                        } else if (err is GoogleTasksAuthException ||
+                            msg.contains("invalid authentication credentials", ignoreCase = true) ||
+                            msg.contains("UNAUTHENTICATED", ignoreCase = true) ||
+                            msg.contains("HTTP 401", ignoreCase = true)
+                        ) {
+                            store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, null)
+                            _uiState.update { it.copy(storedTokenKeys = store.getStoredTokenKeys()) }
+                            errors.add(
+                                "Tasks: Google Tasks token expired or invalid — cleared. Paste a fresh OAuth token in Settings → Keys.",
                             )
                         } else {
                             errors.add("Tasks: $msg")
@@ -602,7 +614,7 @@ class ClairvoyanceRepository(
                 storedTokenKeys = store.getStoredTokenKeys(),
             )
         }
-        if (pushToWatch && watchActive) {
+        if (forcePushToWatch || (pushToWatch && watchActive)) {
             pushWatchSnapshot()
         }
     }
@@ -1380,8 +1392,18 @@ class ClairvoyanceRepository(
         return null
     }
 
-    suspend fun pushWatchSnapshot() {
-        val b = bridge ?: return
+    fun syncWatchNow() {
+        _uiState.update { it.copy(watchSyncStatus = "Syncing to Pebble...") }
+        scope.launch(Dispatchers.IO) {
+            refreshAll(pushToWatch = true, forcePushToWatch = true)
+        }
+    }
+
+    suspend fun pushWatchSnapshot(): Boolean {
+        val b = bridge ?: run {
+            _uiState.update { it.copy(watchSyncStatus = "Pebble bridge unavailable.") }
+            return false
+        }
         val st = _uiState.value
         val activeId = st.settings.activeQuestId
         val summaries = st.quests.take(ClairvoyanceProtocol.MAX_QUESTS_PROTOCOL).map { q ->
@@ -1398,13 +1420,24 @@ class ClairvoyanceRepository(
                 isOverdue = q.dueEpochMs < System.currentTimeMillis(),
             )
         }
-        b.sendWatchSettings(st.settings.copy(rangeMeters = st.rangeMeters))
+        val settingsOk = b.sendWatchSettings(st.settings.copy(rangeMeters = st.rangeMeters))
         delay(50L)
-        b.sendPoiBatches(st.pois, st.settings.copy(rangeMeters = st.rangeMeters))
+        val poisOk = b.sendPoiBatches(st.pois, st.settings.copy(rangeMeters = st.rangeMeters))
         delay(50L)
-        b.sendXpState(st.xpProgress)
+        val xpOk = b.sendXpState(st.xpProgress)
         delay(50L)
-        b.sendQuestBatches(summaries)
+        val questsOk = b.sendQuestBatches(summaries)
+        val anyOk = settingsOk || poisOk || xpOk || questsOk
+        _uiState.update {
+            it.copy(
+                watchSyncStatus = if (anyOk) {
+                    "Synced ${summaries.size} quest(s) & ${st.pois.size} POI(s) to Pebble."
+                } else {
+                    "Could not reach Pebble. Open Clairvoyance on watch and verify Pebble app connection."
+                },
+            )
+        }
+        return anyOk
     }
 
     companion object {

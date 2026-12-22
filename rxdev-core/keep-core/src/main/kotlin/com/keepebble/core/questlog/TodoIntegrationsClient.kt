@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit
 
 class GoogleTasksScopeException(message: String) : IOException(message)
 
+class GoogleTasksAuthException(message: String) : IOException(message)
+
 /**
  * HTTP client for Todoist REST v2, TickTick Open API v1, and Google Tasks API v1.
  * All calls use direct user API/OAuth tokens stored encrypted on the phone.
@@ -224,13 +226,22 @@ class TodoIntegrationsClient(
             val listIds = httpClient.newCall(listsReq).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
-                    if ((res.code == 403 || res.code == 401) &&
+                    if (res.code == 403 &&
                         (raw.contains("insufficient", ignoreCase = true) ||
                             raw.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true))
                     ) {
                         throw GoogleTasksScopeException(
                             "Google Tasks token is missing the Tasks scope (https://www.googleapis.com/auth/tasks). " +
-                                "Open Settings -> Keys to add a valid Google Tasks OAuth token.",
+                                "Open Settings → Keys to add a valid Google Tasks OAuth token.",
+                        )
+                    }
+                    if (res.code == 401 ||
+                        raw.contains("UNAUTHENTICATED", ignoreCase = true) ||
+                        raw.contains("invalid authentication credentials", ignoreCase = true)
+                    ) {
+                        throw GoogleTasksAuthException(
+                            "Google Tasks token expired or invalid (HTTP ${res.code}). " +
+                                "OAuth access tokens expire after 1 hour — paste a fresh token in Settings → Keys.",
                         )
                     }
                     throw IOException("Google Tasks HTTP ${res.code}: ${raw.take(160)}")
