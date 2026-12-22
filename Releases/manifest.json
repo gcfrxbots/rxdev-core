@@ -57,20 +57,6 @@
       "sha256": "7e426ae95b71f4d4cafa621477f4e4e1116ef95adcc4a938c9bec5430fb4cbc6",
       "sizeBytes": 37622,
       "notes": "Clairvoyance Skyrim compass release"
-    },
-    {
-      "id": "questlog",
-      "name": "Quest Log",
-      "watchappUuid": "b27d5143-ae60-4c9d-af81-4a1d6c0e5004",
-      "version": "1.9.0",
-      "platforms": [
-        "emery"
-      ],
-      "file": "questlog.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/questlog.pbw",
-      "sha256": "55201bea2fd1d87b9867ef308c7737e1a2620f51a63ae70f45a4c8ad8815ad1d",
-      "sizeBytes": 23993,
-      "notes": "v1.9.0: Top-left diamond icon, ovular pulldown tab with animated New Quests shutter, cleaner whitespace & wrapped titles, and hand-drawn line art animations"
     }
   ]
 }
