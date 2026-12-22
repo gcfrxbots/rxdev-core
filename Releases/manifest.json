@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T21:05:58Z",
+    "updatedAtUtc":  "2026-12-22T21:12:47Z",
     "core":  {
                  "versionCode":  39,
                  "versionName":  "2.0.0-dev",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  6,
-                              "versionName":  "2.1.1",
+                              "versionCode":  7,
+                              "versionName":  "2.1.2",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "a8397764592b3cd5da506dba8f39e0f084db08ca5342370da4f8a35891ff0c8e",
-                              "sizeBytes":  13170834,
-                              "notes":  "Clairvoyance Android release"
+                              "sha256":  "234dbb1d3eee99bb00915e79aaa69462ff4d53de62a1b09779c015ddd73c50b0",
+                              "sizeBytes":  13172946,
+                              "notes":  "v2.1.2: Updated Clairvoyance launcher icon to Level 5 quest emblem"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.5.0",
+                          "version":  "2.5.1",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "fa1a13594917899e3208b039c2c3df11617fea005a7bdc6d64e6d31c8de13112",
-                          "sizeBytes":  46269,
-                          "notes":  "v2.5.0: Top-to-bottom scroll startup animation, two-step UP/touch New Quest shutter with touch-to-close, rounder right-rail bumps, and 15% slower detail scroll unfurl"
+                          "sha256":  "c015e544a91d71de02a1c2e0cb82eef5e7c05a1b2411850b0bb2bf14923b837b",
+                          "sizeBytes":  46185,
+                          "notes":  "v2.5.1: Updated Clairvoyance watchapp icon to Level 5 quest emblem"
                       }
                   ]
 }
