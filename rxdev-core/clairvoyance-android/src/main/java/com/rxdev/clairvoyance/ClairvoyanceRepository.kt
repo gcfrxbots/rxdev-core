@@ -46,6 +46,15 @@ data class PendingPlacePrompt(
     val question: String,
 )
 
+enum class IntegrationTestStatus { IDLE, RUNNING, OK, WARN, FAIL }
+
+data class IntegrationTestResult(
+    val name: String,
+    val status: IntegrationTestStatus,
+    val detail: String,
+    val latencyMs: Long = 0L,
+)
+
 data class CvUiState(
     val settings: CvSettings = CvSettings(),
     val quests: List<CvQuest> = emptyList(),
@@ -75,6 +84,8 @@ data class CvUiState(
     val watchUpdateInstalling: Boolean = false,
     val watchUpdateStatus: String? = null,
     val watchSyncStatus: String? = null,
+    val testingIntegrations: Boolean = false,
+    val integrationTestResults: List<IntegrationTestResult> = emptyList(),
 )
 
 class ClairvoyanceRepository(
@@ -1396,6 +1407,210 @@ class ClairvoyanceRepository(
         _uiState.update { it.copy(watchSyncStatus = "Syncing to Pebble...") }
         scope.launch(Dispatchers.IO) {
             refreshAll(pushToWatch = true, forcePushToWatch = true)
+        }
+    }
+
+    fun runIntegrationTests() {
+        if (_uiState.value.testingIntegrations) return
+        val initial = listOf(
+            "Gemini AI",
+            "Google Tasks",
+            "Gmail (Oracle)",
+            "Todoist",
+            "TickTick",
+            "OpenStreetMap (POIs)",
+            "Android Calendar",
+            "SMS (Contacts)",
+            "Contacts",
+            "Pebble Watch",
+        ).map { IntegrationTestResult(it, IntegrationTestStatus.RUNNING, "Testing...") }
+        _uiState.update { it.copy(testingIntegrations = true, integrationTestResults = initial) }
+
+        scope.launch(Dispatchers.IO) {
+            val st = store.load()
+            val geminiKey = store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
+            val todoistTok = store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()
+            val tickTok = store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()
+            val gtasksTok = store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()
+            val gmailTok = store.getToken(ClairvoyanceStore.TOKEN_GMAIL).orEmpty().ifBlank { gtasksTok }
+            val loc = updateLastKnownLocation()
+            val lat = loc?.latitude ?: st.homeLocation?.lat ?: 37.7749
+            val lon = loc?.longitude ?: st.homeLocation?.lon ?: -122.4194
+
+            suspend fun timed(name: String, block: suspend () -> Pair<IntegrationTestStatus, String>): IntegrationTestResult {
+                val t0 = System.currentTimeMillis()
+                val (status, detail) = runCatching { block() }.getOrElse { err ->
+                    IntegrationTestStatus.FAIL to (err.message ?: err.javaClass.simpleName)
+                }
+                return IntegrationTestResult(name, status, detail, System.currentTimeMillis() - t0)
+            }
+
+            fun publish(result: IntegrationTestResult) {
+                _uiState.update { cur ->
+                    cur.copy(
+                        integrationTestResults = cur.integrationTestResults.map {
+                            if (it.name == result.name) result else it
+                        },
+                    )
+                }
+            }
+
+            coroutineScope {
+                launch {
+                    publish(
+                        timed("Gemini AI") {
+                            if (geminiKey.isBlank()) {
+                                IntegrationTestStatus.WARN to "Not set"
+                            } else {
+                                val res = geminiClient.testConnection(geminiKey)
+                                res.fold(
+                                    onSuccess = { IntegrationTestStatus.OK to it },
+                                    onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                )
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("Google Tasks") {
+                            if (gtasksTok.isBlank()) {
+                                IntegrationTestStatus.WARN to "Not set"
+                            } else {
+                                val res = todoClient.fetchGoogleTasks(gtasksTok)
+                                res.fold(
+                                    onSuccess = { IntegrationTestStatus.OK to "Returned ${it.size} active task(s)" },
+                                    onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                )
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("Gmail (Oracle)") {
+                            if (gmailTok.isBlank()) {
+                                IntegrationTestStatus.WARN to "Not set"
+                            } else {
+                                val res = geminiClient.testGmailConnection(gmailTok)
+                                res.fold(
+                                    onSuccess = { IntegrationTestStatus.OK to it },
+                                    onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                )
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("Todoist") {
+                            if (todoistTok.isBlank()) {
+                                IntegrationTestStatus.WARN to "Not set"
+                            } else {
+                                val res = todoClient.fetchTodoistTasks(todoistTok)
+                                res.fold(
+                                    onSuccess = { IntegrationTestStatus.OK to "Returned ${it.size} task(s)" },
+                                    onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                )
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("TickTick") {
+                            if (tickTok.isBlank()) {
+                                IntegrationTestStatus.WARN to "Not set"
+                            } else {
+                                val res = todoClient.fetchTickTickTasks(tickTok)
+                                res.fold(
+                                    onSuccess = { IntegrationTestStatus.OK to "Returned ${it.size} task(s)" },
+                                    onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                )
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("OpenStreetMap (POIs)") {
+                            val res = osmClient.searchNearbyOpenStreetMap(lat, lon, 1600, limit = 10)
+                            res.fold(
+                                onSuccess = { list ->
+                                    if (list.isNotEmpty()) {
+                                        IntegrationTestStatus.OK to "Returned ${list.size} POIs (e.g. ${list.first().name.take(24)})"
+                                    } else {
+                                        IntegrationTestStatus.WARN to "Responded OK, 0 POIs within 1 mi"
+                                    }
+                                },
+                                onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                            )
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("Android Calendar") {
+                            when {
+                                !st.calendarEnabled -> IntegrationTestStatus.WARN to "Toggle off in Sources"
+                                !ClairvoyanceDeviceReaders.hasCalendarPerm(appContext) -> IntegrationTestStatus.FAIL to "Missing READ_CALENDAR permission"
+                                else -> {
+                                    val events = ClairvoyanceDeviceReaders.readUpcomingCalendar(appContext)
+                                    IntegrationTestStatus.OK to "Read ${events.size} upcoming event(s)"
+                                }
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("SMS (Contacts)") {
+                            when {
+                                !st.smsContextEnabled -> IntegrationTestStatus.WARN to "Toggle off in Sources"
+                                !ClairvoyanceDeviceReaders.hasSmsPerm(appContext) -> IntegrationTestStatus.FAIL to "Missing READ_SMS permission"
+                                !ClairvoyanceDeviceReaders.hasContactsPerm(appContext) -> IntegrationTestStatus.FAIL to "Missing READ_CONTACTS permission"
+                                else -> {
+                                    val msgs = ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext)
+                                    IntegrationTestStatus.OK to "Read ${msgs.size} saved-contact SMS"
+                                }
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("Contacts") {
+                            when {
+                                !st.contactsContextEnabled -> IntegrationTestStatus.WARN to "Toggle off in Sources"
+                                !ClairvoyanceDeviceReaders.hasContactsPerm(appContext) -> IntegrationTestStatus.FAIL to "Missing READ_CONTACTS permission"
+                                else -> {
+                                    val addrs = ClairvoyanceDeviceReaders.readContactAddresses(appContext)
+                                    IntegrationTestStatus.OK to "Read ${addrs.size} address(es)"
+                                }
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
+                        timed("Pebble Watch") {
+                            val b = bridge
+                            if (b == null) {
+                                IntegrationTestStatus.FAIL to "Bridge unavailable"
+                            } else {
+                                val ok = b.sendWatchSettings(st.copy(rangeMeters = _uiState.value.rangeMeters))
+                                if (ok) {
+                                    IntegrationTestStatus.OK to "Watch app acknowledged ping"
+                                } else {
+                                    IntegrationTestStatus.WARN to "No reply (open Clairvoyance on watch)"
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+
+            _uiState.update { it.copy(testingIntegrations = false) }
         }
     }
 

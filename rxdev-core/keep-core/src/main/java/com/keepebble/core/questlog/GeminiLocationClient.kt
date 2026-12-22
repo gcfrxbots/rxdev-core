@@ -435,6 +435,87 @@ class GeminiLocationClient(
         return if (interactionsRes.isSuccess) Result.success(emptyList()) else Result.failure(primary.exceptionOrNull()!!)
     }
 
+    /**
+     * Performs a live round-trip Gemini request expecting a structured JSON reply
+     * (`{"status":"ok","reply":"PONG"}`) to verify both the API key and model response.
+     */
+    suspend fun testConnection(
+        apiKey: String,
+        model: String = "gemini-3.5-flash-lite",
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Gemini API key is empty"))
+        val prompt = """Reply with ONLY this exact JSON object and nothing else: {"status":"ok","reply":"PONG"}"""
+
+        val interRes = callInteractionsEndpoint(
+            url = interactionsUrl,
+            apiKey = key,
+            model = model,
+            prompt = prompt,
+        )
+        if (interRes.isSuccess) {
+            val txt = interRes.getOrDefault("")
+            if (txt.contains("PONG", ignoreCase = true) || txt.contains("\"ok\"", ignoreCase = true)) {
+                return@withContext Result.success("Replied OK via Interactions API ($model)")
+            }
+            return@withContext Result.failure(IllegalStateException("Unexpected reply from Interactions API: ${txt.take(120)}"))
+        }
+
+        val genRes = callGeminiEndpoint(
+            url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
+            prompt = prompt,
+        )
+        if (genRes.isSuccess) {
+            val txt = genRes.getOrDefault("")
+            if (txt.contains("PONG", ignoreCase = true) || txt.contains("\"ok\"", ignoreCase = true)) {
+                return@withContext Result.success("Replied OK via generateContent ($model)")
+            }
+            return@withContext Result.failure(IllegalStateException("Unexpected reply from Gemini: ${txt.take(120)}"))
+        }
+
+        Result.failure(genRes.exceptionOrNull() ?: interRes.exceptionOrNull() ?: IllegalStateException("Gemini test failed"))
+    }
+
+    /**
+     * Performs a live Gmail API call verifying token validity, scope, and JSON response shape.
+     */
+    suspend fun testGmailConnection(gmailBearerToken: String): Result<String> = withContext(Dispatchers.IO) {
+        val token = gmailBearerToken.trim()
+        if (token.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Gmail token is empty"))
+        val req = Request.Builder()
+            .url("$gmailBaseUrl/messages?maxResults=1")
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        try {
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext when {
+                        resp.code == 401 -> Result.failure(
+                            IllegalStateException("Token expired or invalid (HTTP 401). Paste a fresh OAuth token."),
+                        )
+                        resp.code == 403 && raw.contains("insufficient", ignoreCase = true) -> Result.failure(
+                            IllegalStateException("Missing gmail.readonly scope (HTTP 403)."),
+                        )
+                        else -> Result.failure(IllegalStateException("Gmail HTTP ${resp.code}: ${raw.take(120)}"))
+                    }
+                }
+                val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+                    ?: return@withContext Result.failure(IllegalStateException("Invalid JSON response from Gmail API"))
+                val est = obj["resultSizeEstimate"]?.jsonPrimitive?.contentOrNull
+                val hasMessages = obj.containsKey("messages") || est != null
+                if (!hasMessages) {
+                    return@withContext Result.failure(IllegalStateException("Unexpected Gmail JSON shape"))
+                }
+                Result.success("Connected (est. ${est ?: "0"} messages)")
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     private fun callInteractionsEndpoint(
         url: String,
         apiKey: String,

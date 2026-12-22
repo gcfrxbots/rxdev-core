@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -925,6 +926,118 @@ internal fun ClairvoyanceSettingsScreen(
                             }
                             keysSavedNote?.let { note ->
                                 Text(note, style = MaterialTheme.typography.bodySmall, color = CvSage, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Live Integration Diagnostics Card
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Integration Diagnostics", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            Text(
+                                text = "Makes real live requests to Gemini, Tasks, Gmail, Todoist, TickTick, OpenStreetMap, device sources, and your Pebble to confirm expected replies.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                            )
+                            OblivionButton(
+                                onClick = {
+                                    // Save whatever is currently entered before running live tests
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_GEMINI, geminiInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_TICKTICK, ticktickInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, gtasksInput)
+                                    repo.refreshStoredTokenKeys()
+                                    repo.runIntegrationTests()
+                                },
+                                containerColor = CvObsidian,
+                                contentColor = CvParchmentLight,
+                                enabled = !state.testingIntegrations,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    if (state.testingIntegrations) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = CvBrass,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Testing Integrations...", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    } else {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, tint = CvBrass, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Test Integrations", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+
+                            if (state.integrationTestResults.isNotEmpty()) {
+                                HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                                val badgeShape = remember { OblivionShape(4f) }
+                                state.integrationTestResults.forEach { res ->
+                                    val (badgeText, badgeBg, badgeFg) = when (res.status) {
+                                        IntegrationTestStatus.OK -> Triple("PASS", CvSage, Color.White)
+                                        IntegrationTestStatus.FAIL -> Triple("FAIL", CvCrimson, CvParchmentLight)
+                                        IntegrationTestStatus.WARN -> Triple("SKIP", CvBrassDark, CvParchmentLight)
+                                        IntegrationTestStatus.RUNNING -> Triple("...", CvParchment, CvObsidian)
+                                        IntegrationTestStatus.IDLE -> Triple("IDLE", CvParchment, CvMutedInk)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(CvParchment, OblivionShape(5f))
+                                            .border(0.8.dp, CvBrassDark.copy(alpha = 0.35f), OblivionShape(5f))
+                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeFg,
+                                            modifier = Modifier
+                                                .background(badgeBg, badgeShape)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = res.name,
+                                                    fontFamily = FontFamily.Serif,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = CvObsidian,
+                                                )
+                                                if (res.latencyMs > 0L) {
+                                                    Text(
+                                                        text = "${res.latencyMs}ms",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = CvMutedInk,
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = res.detail,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (res.status == IntegrationTestStatus.FAIL) CvCrimson else CvMutedInk,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
