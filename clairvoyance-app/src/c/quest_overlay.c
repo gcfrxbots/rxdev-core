@@ -9,9 +9,9 @@
 
 #define EMERY_W       200
 #define EMERY_H       228
-#define COMPASS_H     70
-#define XP_BAR_H      5
-#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 75px = exact top 1/3 of 228px
+#define COMPASS_H     44
+#define XP_BAR_H      17
+#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 61px ultra-compact top header
 #define RAIL_W        8
 #define RAIL_X        (EMERY_W - RAIL_W)     // 192
 #define CARD_X        10
@@ -498,8 +498,8 @@ static void anim_cb(void *ctx) {
     }
   }
 
-  // 3-beat hero icon animation inside detail header
-  if (want_detail && s_morph_t >= 40 && s_hero_tick < 100) {
+  // 3-beat hero icon animation inside detail header (fires as Swoosh lands)
+  if (want_detail && s_morph_t >= 45 && s_hero_tick < 100) {
     s_hero_tick = (int16_t)(s_hero_tick + 7);
     if (s_hero_tick > 100) s_hero_tick = 100;
     keep = true;
@@ -541,12 +541,12 @@ static void kick_anim(void) {
   }
 }
 
-// Sleek 5px XP divider bar
+// Thicker XP divider bar with lighter gray track and destination/status text inside
 static void draw_xp_bar(GContext *ctx, int16_t y) {
   const ClairvoyanceState *st = poi_store_get();
   if (y + XP_BAR_H <= 0 || y >= EMERY_H) return;
 
-  graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
+  graphics_context_set_fill_color(ctx, COL_SLATE);
   graphics_fill_rect(ctx, GRect(0, y, EMERY_W, XP_BAR_H), 0, GCornerNone);
 
   uint32_t next = st->xp_for_next > 0 ? st->xp_for_next : 500;
@@ -555,6 +555,19 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   if (fill_w > 0) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(0, y, fill_w, XP_BAR_H), 0, GCornerNone);
+  }
+
+  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(0, y + XP_BAR_H - 1), GPoint(EMERY_W - 1, y + XP_BAR_H - 1));
+
+  char label[40];
+  compass_ui_get_band_label(label, sizeof(label));
+  if (label[0] != '\0') {
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
+    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(6, y - 1, EMERY_W - 12, XP_BAR_H),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
 
@@ -626,10 +639,10 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
 
   // 2) Animated pull-down shutter tab: melts smoothly into descending shutter!
   int16_t half_sh = SHUTTER_H / 2;
-  if (s_shutter_y < half_sh && top_y + 5 > 0) {
+  if (s_shutter_y < half_sh && top_y + 4 > 0) {
     int16_t frac = (int16_t)((s_shutter_y * 100) / half_sh);
     int16_t tab_w = lerp16(48, EMERY_W, frac);
-    int16_t tab_h = lerp16(5, 0, frac);
+    int16_t tab_h = lerp16(4, 0, frac);
     if (tab_h > 0) {
       int16_t tab_x = (int16_t)((EMERY_W - tab_w) / 2);
       graphics_context_set_fill_color(ctx, COL_CRIMSON);
@@ -637,7 +650,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
     }
   }
 
-  // 3) Sleek 5px XP bar divider (total header = 75px = exact top 1/3!)
+  // 3) Thicker XP bar with destination/status label inside (total header = 61px)
   draw_xp_bar(ctx, (int16_t)(top_y + COMPASS_H));
 
   // 4) Single smooth, BORDERLESS #713232 right side rail
@@ -792,35 +805,45 @@ static void draw_scroll_roller(GContext *ctx, int16_t x, int16_t y, int16_t w) {
   draw_scroll_roller_h(ctx, x, y, w, 8);
 }
 
-static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
-  int16_t e = ease_out_pct(s_morph_t);
+// Pan the entire rendered Quest Log framebuffer cleanly off-screen to the left during Swoosh
+static void shift_framebuffer_left(GContext *ctx, int16_t shift_px) {
+  if (shift_px <= 0 || shift_px >= EMERY_W) return;
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return;
+  uint8_t *fb_data = gbitmap_get_data(fb);
+  uint16_t stride = gbitmap_get_bytes_per_row(fb);
+  int16_t copy_w = (int16_t)(EMERY_W - shift_px);
+  for (int16_t y = 0; y < EMERY_H; y++) {
+    uint8_t *row = &fb_data[y * stride];
+    memmove(&row[0], &row[shift_px], (size_t)copy_w);
+  }
+  graphics_release_frame_buffer(ctx, fb);
+}
 
-  // Two fluid overlapping phases:
-  // 1) Fly-in from right side (e = 0..45)
-  // 2) Scroll unfurl downward between top & bottom rollers (e = 45..100)
-  int16_t fly_p = (e <= 45) ? (int16_t)((e * 100) / 45) : 100;
-  int16_t unfurl_p = (e <= 45) ? 0 : (int16_t)(((e - 45) * 100) / 55);
-  int16_t fly_e = ease_out_pct(fly_p);
+static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
+  // Two crisp sequential phases (zero fades, hard-edged camera pan + scroll unfurl):
+  // 1) Horizontal Swoosh (s_morph_t = 0..45): Quest Log pans left, Quest Info enters from right
+  // 2) Scroll unfurl (s_morph_t = 45..100): rolled scroll unrolls downward
+  int16_t swoosh_p = (s_morph_t <= 45) ? (int16_t)((s_morph_t * 100) / 45) : 100;
+  int16_t unfurl_p = (s_morph_t <= 45) ? 0 : (int16_t)(((s_morph_t - 45) * 100) / 55);
+  int16_t swoosh_e = ease_out_pct(swoosh_p);
   int16_t unfurl_e = ease_out_pct(unfurl_p);
 
-  // Morph Persistent Accent Anchor: borderless right rail -> top header band
-  int16_t hx = lerp16(RAIL_X, 0, fly_e);
-  int16_t hy = lerp16(HEADER_TOTAL, (int16_t)(-s_detail_scroll_y), fly_e);
-  int16_t hw = lerp16(RAIL_W, EMERY_W, fly_e);
-  int16_t hh = lerp16((int16_t)(EMERY_H - HEADER_TOTAL), DETAIL_HDR_H, fly_e);
+  const int16_t page_x = lerp16(EMERY_W, 0, swoosh_e);
+  const int16_t hy = (int16_t)(-s_detail_scroll_y);
+  const int16_t hh = DETAIL_HDR_H;
 
-  // Warm parchment backdrop once the anchor covers the screen
-  int16_t bg_x = lerp16(EMERY_W, 0, fly_e);
-  if (bg_x < EMERY_W) {
-    compass_ui_fill_parchment(ctx, GRect(bg_x, 0, EMERY_W - bg_x, EMERY_H));
+  // Quest Info parchment backdrop positioned directly to the right of the Quest Log seam
+  if (page_x < EMERY_W) {
+    compass_ui_fill_parchment(ctx, GRect(page_x, 0, EMERY_W - page_x, EMERY_H));
   }
 
-  // Scroll geometry flying in from right, then unfurling vertically
+  // Scroll geometry pans in cleanly rolled up, then unfurls once Swoosh finishes
   const int16_t roller_w = EMERY_W - 12; // 188px
-  const int16_t scroll_x = lerp16(EMERY_W, 6, fly_e);
+  const int16_t scroll_x = (int16_t)(page_x + 6);
   const int16_t scroll_top_y = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 4);
   const int16_t scroll_full_h = 160;
-  const int16_t cur_h = lerp16(8, scroll_full_h, unfurl_e);
+  const int16_t cur_h = lerp16(12, scroll_full_h, unfurl_e);
   const int16_t sheet_x = (int16_t)(scroll_x + 6);
   const int16_t sheet_w = (int16_t)(roller_w - 12); // 176px
   const int16_t sheet_top = (int16_t)(scroll_top_y + 7);
@@ -914,21 +937,37 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
     draw_scroll_roller(ctx, scroll_x, (int16_t)(scroll_top_y + cur_h - 8), roller_w);
   }
 
-  // Crimson top header band flying in from right (pushes cleanly offscreen on scroll)
-  if (hy + hh > 0) {
+  // Crimson top header band panning in with the Quest Info page (pushes offscreen on scroll)
+  if (hy + hh > 0 && page_x < EMERY_W) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
-    graphics_fill_rect(ctx, GRect(hx, hy, hw, hh), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(page_x, hy, EMERY_W - page_x, hh), 0, GCornerNone);
 
-    if (q && fly_e >= 80) {
-      draw_hero_icon_animated(ctx, 32, (int16_t)(hy + hh / 2), q, s_hero_tick);
+    if (q && page_x < 40) {
+      draw_hero_icon_animated(ctx, (int16_t)(page_x + 32), (int16_t)(hy + hh / 2), q, s_hero_tick);
       graphics_context_set_text_color(ctx, COL_SLATE_LT);
       graphics_draw_text(ctx, "QUEST", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                         GRect(60, hy + 11, EMERY_W - 70, 16),
+                         GRect(page_x + 60, hy + 11, EMERY_W - 70, 16),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       graphics_context_set_text_color(ctx, COL_CARD_BG);
       graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(60, hy + 27, EMERY_W - 70, 24),
+                         GRect(page_x + 60, hy + 27, EMERY_W - 70, 24),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    }
+  }
+
+  // Crisp, playful horizontal Swoosh wind-streaks straddling the seam mid-pan
+  if (swoosh_e > 10 && swoosh_e < 92) {
+    static const int16_t k_sy[4] = { 32, 92, 148, 196 };
+    static const int16_t k_sl[4] = { 34, 44, 28, 38 };
+    for (int i = 0; i < 4; i++) {
+      int16_t len = k_sl[i];
+      int16_t sx = (int16_t)(page_x - len / 2 + ((i & 1) ? -6 : 6));
+      GColor col = (i & 1) ? COL_CARD_BG : COL_CRIMSON;
+      graphics_context_set_fill_color(ctx, col);
+      graphics_fill_rect(ctx, GRect(sx, k_sy[i], len, 2), 0, GCornerNone);
+      graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_line(ctx, GPoint(sx + 4, k_sy[i] + 2), GPoint(sx + len - 6, k_sy[i] + 2));
     }
   }
 }
@@ -1006,8 +1045,15 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     return;
   }
 
-  if (s_morph_t < 100) {
+  bool in_detail_anim = (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc || s_leaving_detail || s_morph_t > 0);
+  if (s_morph_t == 0) {
     draw_list_view(layer, ctx);
+  } else if (in_detail_anim && s_morph_t < 45) {
+    int16_t swoosh_p = (int16_t)((s_morph_t * 100) / 45);
+    int16_t swoosh_e = ease_out_pct(swoosh_p);
+    int16_t shift_px = lerp16(0, EMERY_W, swoosh_e);
+    draw_list_view(layer, ctx);
+    shift_framebuffer_left(ctx, shift_px);
   }
   if (s_startup_t < 100 && s_mode == ModeList && s_morph_t == 0) {
     int16_t raw = (s_startup_t < 0) ? 0 : s_startup_t;

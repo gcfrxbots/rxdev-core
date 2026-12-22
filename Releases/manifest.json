@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T21:15:07Z",
+    "updatedAtUtc":  "2026-12-22T21:20:16Z",
     "core":  {
                  "versionCode":  39,
                  "versionName":  "2.0.0-dev",
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.6.0",
+                          "version":  "2.7.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "76e0472d527343033bc5e4d961ec8fe4f9d91be5f4282d0fe74aca395a982438",
-                          "sizeBytes":  46949,
-                          "notes":  "v2.6.0: Smoother real-hardware startup scroll unroll animation (no OS slide conflict) and vertically stacked Set Active Quest / Complete Quest buttons"
+                          "sha256":  "1ca772b2fad7c143658110c6866260689024e0910dcd49c004ff58e4e7bad415",
+                          "sizeBytes":  47213,
+                          "notes":  "v2.7.0: Compact compass with destination inside thicker lighter-gray XP bar, richer parchment \u0026 matching crimson red, and horizontal Swoosh transition into scroll unfurl"
                       }
                   ]
 }
