@@ -21,7 +21,7 @@
 #define DIV_H         28
 #define SHUTTER_H     74
 #define DETAIL_HDR_H  62
-#define DETAIL_MAX_SY 70
+#define DETAIL_MAX_SY 96
 #define ANIM_MS       20                     // 50 Hz silky smooth animations
 
 typedef enum {
@@ -29,8 +29,10 @@ typedef enum {
   ModeDetail,
   ModeConfirmOffLoc,
   ModeOracle,
+  ModeOracleDetail,
   ModeVoicePreview,
   ModeChestAnim,
+  ModeActivateAnim,
   ModeConfirmDest,
 } OverlayMode;
 
@@ -63,9 +65,11 @@ static int16_t s_inline_div_tick = 0; // 0 = settled, 1..16 = animating
 
 // Oracle & Voice preview state
 static uint8_t s_oracle_sel = 0;
+static uint8_t s_oracle_btn_sel = 0; // 0 = Accept Quest, 1 = Dismiss
 static uint8_t s_oracle_anim_tick = 0;
 static uint16_t s_wait_ticks = 0;
 static uint8_t s_voice_btn_sel = 0;
+static uint8_t s_act_tick = 0; // 0..47 Set Active Quest choreography
 static bool s_top_bump_armed = false;
 static int16_t s_pending_dest_poi_idx = -1;
 #ifdef PBL_MICROPHONE
@@ -723,6 +727,36 @@ static void anim_cb(void *ctx) {
     }
   }
 
+  // 3-Beat Set Active Quest choreography:
+  // 0..16: Obelisk diamond morphs into Active Quest arrow
+  // 17..28: Detail scroll minimizes & list scrolls smoothly to top
+  // 29..46: Active Quest arrow flies to compass destination (or Active Quest rail icon)
+  if (s_mode == ModeActivateAnim) {
+    s_act_tick++;
+    if (s_act_tick >= 17) {
+      s_target_scroll_y = 0;
+      if (s_scroll_y > 0) {
+        s_scroll_y = (int16_t)(s_scroll_y + smooth_step((int16_t)(-s_scroll_y)));
+      }
+      s_morph_t = 0;
+      s_leaving_detail = false;
+    }
+    if (s_act_tick >= 47) {
+      s_mode = ModeList;
+      s_act_tick = 0;
+      s_scroll_y = 0;
+      s_target_scroll_y = 0;
+      s_sel_idx = 0;
+      if (poi_store_get()->quest_count > 1 && (poi_store_get()->quests[0].flags & QUEST_FLAG_ACTIVE)) {
+        s_inline_div_idx = 1;
+        s_inline_div_tick = 1;
+        keep = true;
+      }
+    } else {
+      keep = true;
+    }
+  }
+
   if (s_layer) layer_mark_dirty(s_layer);
   if (keep) {
     s_timer = app_timer_register(ANIM_MS, anim_cb, NULL);
@@ -1265,7 +1299,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
   const int16_t roller_w = EMERY_W - 12; // 188px
   const int16_t scroll_x = (int16_t)(page_x + 6);
   const int16_t scroll_top_y = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 4);
-  const int16_t scroll_full_h = 160;
+  const int16_t scroll_full_h = 194;
   const int16_t cur_h = lerp16(12, scroll_full_h, unfurl_e);
   const int16_t sheet_x = (int16_t)(scroll_x + 6);
   const int16_t sheet_w = (int16_t)(roller_w - 12); // 176px
@@ -1356,6 +1390,21 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
                            GRect(done_btn.origin.x + 14, done_btn.origin.y + 2, done_btn.size.w - 18, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
+      GRect abn_btn = GRect(sheet_x + 6, sheet_top + 147, sheet_w - 12, 27);
+      if (sheet_bot >= abn_btn.origin.y + abn_btn.size.h) {
+        bool sel2 = (s_detail_btn_sel == 2);
+        draw_oblivion_rect(ctx, abn_btn, 4,
+                           sel2 ? COL_CRIMSON : COL_CARD_BG,
+                           sel2 ? COL_OBSIDIAN : COL_CRIMSON);
+        if (sel2) {
+          draw_diamond(ctx, (int16_t)(abn_btn.origin.x + 10), (int16_t)(abn_btn.origin.y + 13),
+                       3, 4, COL_CARD_BG, COL_CARD_BG, 1);
+        }
+        graphics_context_set_text_color(ctx, sel2 ? COL_CARD_BG : COL_CRIMSON);
+        graphics_draw_text(ctx, "Abandon Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(abn_btn.origin.x + 14, abn_btn.origin.y + 2, abn_btn.size.w - 18, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      }
     }
   }
 
@@ -1415,7 +1464,127 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     return;
   }
 
+  if (s_mode == ModeActivateAnim) {
+    if (s_act_tick < 17) {
+      // Beat 1: Obelisk diamond morphs into Active Quest arrow on crisp parchment
+      compass_ui_fill_parchment(ctx, GRect(0, 0, EMERY_W, EMERY_H));
+      const int16_t cx = EMERY_W / 2;
+      const int16_t cy = EMERY_H / 2 - 8;
+      if (s_act_tick < 6) {
+        int16_t shrink = (int16_t)((s_act_tick * 100) / 6);
+        int16_t rx = lerp16(14, 3, shrink);
+        int16_t ry = lerp16(22, 4, shrink);
+        draw_diamond(ctx, cx, cy, rx, ry, COL_CRIMSON, COL_OBSIDIAN, 2);
+        if (s_act_tick < 4) {
+          draw_diamond(ctx, cx, cy, (int16_t)(rx / 2), (int16_t)(ry / 3), GColorWhite, COL_OBSIDIAN, 1);
+        }
+      } else {
+        int16_t p = (int16_t)(((s_act_tick - 6) * 100) / 10);
+        int16_t e = ease_out_pct(p);
+        int16_t h = lerp16(10, 44, e);
+        if (s_act_tick >= 12 && s_act_tick <= 14) h = 48; // spring overshoot
+        draw_skyrim_marker(ctx, cx, cy, h, GColorWhite, COL_CRIMSON);
+        // 4 micro-sparkles popping outward
+        int16_t sp = (int16_t)((s_act_tick - 6) * 3 + 12);
+        graphics_context_set_stroke_color(ctx, COL_CRIMSON);
+        graphics_context_set_stroke_width(ctx, 2);
+        graphics_draw_line(ctx, GPoint(cx - sp, cy - sp), GPoint(cx - sp - 5, cy - sp - 5));
+        graphics_draw_line(ctx, GPoint(cx + sp, cy - sp), GPoint(cx + sp + 5, cy - sp - 5));
+        graphics_draw_line(ctx, GPoint(cx - sp, cy + sp), GPoint(cx - sp - 5, cy + sp + 5));
+        graphics_draw_line(ctx, GPoint(cx + sp, cy + sp), GPoint(cx + sp + 5, cy + sp + 5));
+      }
+      graphics_context_set_text_color(ctx, COL_CRIMSON);
+      graphics_draw_text(ctx, "ACTIVE QUEST", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(12, cy + 36, EMERY_W - 24, 24),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    } else if (s_act_tick < 29) {
+      // Beat 2: Minimize window upward onto list scrolled to top
+      draw_list_view(layer, ctx);
+      int16_t p = (int16_t)(((s_act_tick - 17) * 100) / 12);
+      int16_t e = ease_out_pct(p);
+      int16_t box_w = lerp16(EMERY_W - 12, 24, e);
+      int16_t box_h = lerp16(EMERY_H - 12, 16, e);
+      int16_t box_x = (int16_t)((EMERY_W - box_w) / 2);
+      int16_t box_y = (int16_t)(lerp16(6, (EMERY_H / 2) - 8, e));
+      draw_oblivion_rect(ctx, GRect(box_x, box_y, box_w, box_h), 4, COL_CARD_BG, COL_CRIMSON);
+      if (box_w > 50) {
+        draw_skyrim_marker(ctx, EMERY_W / 2, (int16_t)(box_y + box_h / 2), 24, GColorWhite, COL_CRIMSON);
+      }
+    } else {
+      // Beat 3: Active Quest arrow flies to compass destination (or Active Quest rail icon)
+      draw_list_view(layer, ctx);
+      int16_t tx = (int16_t)(RAIL_X - 4);
+      int16_t ty = (int16_t)(HEADER_TOTAL + 34);
+      int16_t cx_dest = 0, cy_dest = 0;
+      if (compass_ui_get_dest_screen_pos(&cx_dest, &cy_dest)) {
+        tx = cx_dest;
+        ty = cy_dest;
+      }
+      int16_t p = (int16_t)(((s_act_tick - 29) * 100) / 17);
+      if (p > 100) p = 100;
+      int16_t e = ease_out_pct(p);
+      int16_t fx = lerp16(EMERY_W / 2, tx, e);
+      int16_t fy = lerp16(EMERY_H / 2, ty, e);
+      int16_t mh = lerp16(36, 18, e);
+      draw_skyrim_marker(ctx, fx, fy, mh, GColorWhite, COL_CRIMSON);
+      if (s_act_tick >= 42) {
+        int16_t r = (int16_t)(8 + (s_act_tick - 42) * 3);
+        draw_diamond(ctx, tx, ty, r, r, GColorClear, COL_CRIMSON, 1);
+      }
+    }
+    return;
+  }
+
   compass_ui_fill_parchment(ctx, GRect(0, 0, EMERY_W, EMERY_H));
+
+  if (s_mode == ModeOracleDetail && s_oracle_sel < st->oracle_count) {
+    const OracleSuggestion *o = &st->oracle[s_oracle_sel];
+    graphics_context_set_fill_color(ctx, COL_CRIMSON);
+    graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 30), 0, GCornerNone);
+    graphics_context_set_text_color(ctx, COL_CARD_BG);
+    graphics_draw_text(ctx, "OBELISK QUEST", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(10, 6, EMERY_W - 20, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    draw_oblivion_rect(ctx, GRect(10, 38, EMERY_W - 20, 110), 5, COL_CARD_BG, COL_BRONZE);
+    graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+    graphics_draw_text(ctx, o->title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(16, 42, EMERY_W - 32, 48),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, COL_CRIMSON_LT);
+    graphics_draw_text(ctx, o->due[0] ? o->due : "Soon", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(16, 90, EMERY_W - 32, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, COL_SLATE);
+    graphics_draw_text(ctx, o->loc[0] ? o->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(16, 112, EMERY_W - 32, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    char o_meta[32];
+    snprintf(o_meta, sizeof(o_meta), "+%u XP  ·  P%u",
+             (unsigned)(100 * o->importance * o->importance), (unsigned)o->importance);
+    graphics_draw_text(ctx, o_meta, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(16, 128, EMERY_W - 32, 16),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+    bool sel0 = (s_oracle_btn_sel == 0);
+    draw_oblivion_rect(ctx, GRect(10, 156, EMERY_W - 20, 30), 4,
+                       sel0 ? COL_CRIMSON : COL_CARD_BG,
+                       sel0 ? COL_OBSIDIAN : COL_CRIMSON);
+    graphics_context_set_text_color(ctx, sel0 ? COL_CARD_BG : COL_CRIMSON);
+    graphics_draw_text(ctx, "Accept Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(10, 159, EMERY_W - 20, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    bool sel1 = (s_oracle_btn_sel == 1);
+    draw_oblivion_rect(ctx, GRect(10, 190, EMERY_W - 20, 30), 4,
+                       sel1 ? COL_OBSIDIAN : COL_CARD_BG,
+                       sel1 ? COL_BRONZE : COL_OBSIDIAN);
+    graphics_context_set_text_color(ctx, sel1 ? COL_CARD_BG : COL_OBSIDIAN);
+    graphics_draw_text(ctx, "Dismiss", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(10, 193, EMERY_W - 20, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    return;
+  }
 
   if (s_mode == ModeOracle) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
@@ -1751,17 +1920,83 @@ static void deactivate_selected_quest(void) {
   close_detail_animated();
 }
 
+static void start_activate_selected_quest(void) {
+  uint8_t idx = (uint8_t)s_sel_idx;
+  comm_send_set_active_quest(idx);
+  poi_store_set_active_quest(idx);
+  s_sel_idx = 0;
+  s_target_scroll_y = 0;
+  s_leaving_detail = false;
+  s_morph_t = 0;
+  s_detail_scroll_y = 0;
+  s_detail_target_sy = 0;
+  s_act_tick = 0;
+  s_mode = ModeActivateAnim;
+  vibes_short_pulse();
+  kick_anim();
+}
+
+static void abandon_selected_quest(void) {
+  const ClairvoyanceState *st = poi_store_get();
+  if (s_sel_idx < 0 || s_sel_idx >= st->quest_count) return;
+  comm_send_abandon_quest((uint8_t)s_sel_idx);
+  poi_store_remove_quest((uint8_t)s_sel_idx);
+  if (st->quest_count == 0) {
+    s_sel_idx = 0;
+  } else if (s_sel_idx >= st->quest_count) {
+    s_sel_idx = st->quest_count - 1;
+  }
+  update_scroll_target();
+  vibes_short_pulse();
+  close_detail_animated();
+}
+
+static void oracle_decide_selected(bool accept) {
+  ClairvoyanceState *st = poi_store_get();
+  if (s_oracle_sel >= st->oracle_count) {
+    s_mode = ModeList;
+    if (s_layer) layer_mark_dirty(s_layer);
+    return;
+  }
+  uint8_t orig_idx = st->oracle[s_oracle_sel].index;
+  if (accept) {
+    comm_send_accept_oracle(orig_idx);
+  } else {
+    comm_send_dismiss_oracle(orig_idx);
+  }
+  poi_store_remove_oracle_item(s_oracle_sel);
+  vibes_short_pulse();
+  if (st->oracle_count == 0) {
+    s_oracle_sel = 0;
+    s_mode = ModeList;
+  } else {
+    if (s_oracle_sel >= st->oracle_count) s_oracle_sel = (uint8_t)(st->oracle_count - 1);
+    s_mode = ModeOracle;
+  }
+  if (s_layer) layer_mark_dirty(s_layer);
+}
+
 static void up_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
     if (s_mode == ModeDetail && s_detail_btn_sel > 0) {
-      s_detail_btn_sel = 0;
-      if (s_layer) layer_mark_dirty(s_layer);
+      s_detail_btn_sel--;
+      if (s_detail_btn_sel == 0) {
+        s_detail_target_sy = 0;
+      } else if (s_detail_btn_sel == 1 && s_detail_target_sy > 24) {
+        s_detail_target_sy = 16;
+      }
+      kick_anim();
       return;
     }
     s_detail_target_sy = (int16_t)(s_detail_target_sy - 32);
     if (s_detail_target_sy < 0) s_detail_target_sy = 0;
     kick_anim();
+    return;
+  }
+  if (s_mode == ModeOracleDetail) {
+    s_oracle_btn_sel = 0;
+    if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
   if (s_mode == ModeOracle) {
@@ -1779,9 +2014,13 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
     s_shutter_sel = 0;
   } else if (s_sel_idx > 0) {
     // One-scroll buffer: reaching the top quest stays silent; next UP vibrates; UP after that opens shade.
+    const ClairvoyanceState *st = poi_store_get();
     s_sel_idx--;
     s_bounce_step = 5;
-    maybe_trigger_inline_divider(s_sel_idx);
+    // Animate the time divider ONLY when actually crossing past it going UP (symmetric with DOWN)
+    if (quest_has_divider_before(st, (uint8_t)(s_sel_idx + 1))) {
+      maybe_trigger_inline_divider(s_sel_idx + 1);
+    }
     s_top_bump_armed = false;
   } else if (s_scroll_y > 2 || s_target_scroll_y > 0) {
     s_target_scroll_y = 0;
@@ -1802,14 +2041,22 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   const ClairvoyanceState *st = poi_store_get();
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
-    if (s_mode == ModeDetail && s_detail_btn_sel == 0) {
-      s_detail_btn_sel = 1;
-      if (s_layer) layer_mark_dirty(s_layer);
+    if (s_mode == ModeDetail && s_detail_btn_sel < 2) {
+      s_detail_btn_sel++;
+      if (s_detail_btn_sel == 2) {
+        s_detail_target_sy = 42;
+      }
+      kick_anim();
       return;
     }
     s_detail_target_sy = (int16_t)(s_detail_target_sy + 32);
     if (s_detail_target_sy > DETAIL_MAX_SY) s_detail_target_sy = DETAIL_MAX_SY;
     kick_anim();
+    return;
+  }
+  if (s_mode == ModeOracleDetail) {
+    s_oracle_btn_sel = 1;
+    if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
   if (s_mode == ModeOracle) {
@@ -1863,9 +2110,19 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
     complete_selected_quest(true);
     return;
   }
+  if (s_mode == ModeActivateAnim) {
+    s_mode = ModeList;
+    s_act_tick = 0;
+    s_scroll_y = 0;
+    s_target_scroll_y = 0;
+    if (s_layer) layer_mark_dirty(s_layer);
+    return;
+  }
   if (s_mode == ModeDetail) {
     bool is_act = selected_quest_is_active();
-    if (is_act) {
+    if (s_detail_btn_sel == 2) {
+      abandon_selected_quest();
+    } else if (is_act) {
       if (s_detail_btn_sel == 0) {
         complete_selected_quest(false);
       } else {
@@ -1873,22 +2130,21 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
       }
     } else {
       if (s_detail_btn_sel == 0) {
-        uint8_t idx = (uint8_t)s_sel_idx;
-        comm_send_set_active_quest(idx);
-        poi_store_set_active_quest(idx);
-        s_sel_idx = 0;
-        vibes_short_pulse();
-        close_detail_animated();
+        start_activate_selected_quest();
       } else {
         complete_selected_quest(false);
       }
     }
     return;
   }
+  if (s_mode == ModeOracleDetail) {
+    oracle_decide_selected(s_oracle_btn_sel == 0);
+    return;
+  }
   if (s_mode == ModeOracle) {
     if (s_oracle_sel < poi_store_get()->oracle_count) {
-      comm_send_accept_oracle(s_oracle_sel);
-      s_mode = ModeList;
+      s_oracle_btn_sel = 0;
+      s_mode = ModeOracleDetail;
       if (s_layer) layer_mark_dirty(s_layer);
     }
     return;
@@ -1931,12 +2187,7 @@ static void select_long_click(ClickRecognizerRef r, void *ctx) {
     if (selected_quest_is_active()) {
       complete_selected_quest(false);
     } else {
-      uint8_t idx = (uint8_t)s_sel_idx;
-      comm_send_set_active_quest(idx);
-      poi_store_set_active_quest(idx);
-      s_sel_idx = 0;
-      vibes_short_pulse();
-      close_detail_animated();
+      start_activate_selected_quest();
     }
   }
 }
@@ -1945,6 +2196,11 @@ static void back_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
     close_detail_animated();
+    return;
+  }
+  if (s_mode == ModeOracleDetail) {
+    s_mode = ModeOracle;
+    if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
   if (s_mode == ModeVoicePreview) {
@@ -2149,23 +2405,36 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         poi_store_clear_voice_preview();
         s_mode = ModeList;
       }
+    } else if (s_mode == ModeOracleDetail) {
+      if (ev->y >= 156 && ev->y <= 186) {
+        oracle_decide_selected(true);
+      } else if (ev->y >= 190 && ev->y <= 220) {
+        oracle_decide_selected(false);
+      }
+    } else if (s_mode == ModeOracle && poi_store_get()->oracle_count > 0) {
+      for (uint8_t i = 0; i < poi_store_get()->oracle_count && i < 3; i++) {
+        int16_t ry = (int16_t)(38 + i * 60);
+        if (ev->y >= ry && ev->y <= ry + 54) {
+          s_oracle_sel = i;
+          s_oracle_btn_sel = 0;
+          s_mode = ModeOracleDetail;
+          break;
+        }
+      }
     } else if (s_mode == ModeDetail) {
       int16_t sheet_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 11);
       int16_t btn1_top = (int16_t)(sheet_top + 85);
       int16_t btn1_bot = (int16_t)(btn1_top + 27);
       int16_t btn2_top = (int16_t)(sheet_top + 116);
       int16_t btn2_bot = (int16_t)(btn2_top + 27);
+      int16_t btn3_top = (int16_t)(sheet_top + 147);
+      int16_t btn3_bot = (int16_t)(btn3_top + 27);
       bool is_act = selected_quest_is_active();
       if (ev->y >= btn1_top && ev->y <= btn1_bot) {
         if (is_act) {
           complete_selected_quest(false);
         } else {
-          uint8_t idx = (uint8_t)s_sel_idx;
-          comm_send_set_active_quest(idx);
-          poi_store_set_active_quest(idx);
-          s_sel_idx = 0;
-          vibes_short_pulse();
-          close_detail_animated();
+          start_activate_selected_quest();
         }
       } else if (ev->y >= btn2_top && ev->y <= btn2_bot) {
         if (is_act) {
@@ -2173,6 +2442,8 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         } else {
           complete_selected_quest(false);
         }
+      } else if (ev->y >= btn3_top && ev->y <= btn3_bot) {
+        abandon_selected_quest();
       }
     } else if (s_mode == ModeList && s_shutter_open) {
       if (ev->y <= s_shutter_y) {

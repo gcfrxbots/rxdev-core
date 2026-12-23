@@ -296,6 +296,14 @@ void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *titl
   o->loc[MAX_QUEST_LOC_BYTES] = '\0';
 }
 
+void poi_store_remove_oracle_item(uint8_t list_idx) {
+  if (list_idx >= s_state.oracle_count) return;
+  for (uint8_t i = list_idx; i + 1 < s_state.oracle_count; i++) {
+    s_state.oracle[i] = s_state.oracle[i + 1];
+  }
+  s_state.oracle_count--;
+}
+
 void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc) {
   if (!title || !title[0]) return;
   s_state.has_voice_preview = true;

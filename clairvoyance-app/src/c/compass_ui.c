@@ -1193,6 +1193,17 @@ int16_t compass_ui_hit_test_poi(int16_t tap_x) {
   return best_idx;
 }
 
+bool compass_ui_get_dest_screen_pos(int16_t *out_x, int16_t *out_y) {
+  for (uint8_t i = 0; i < s_last_vis_count && i < MAX_POIS; i++) {
+    if (s_placed[i].is_dest) {
+      if (out_x) *out_x = s_placed[i].x;
+      if (out_y) *out_y = s_placed[i].y;
+      return true;
+    }
+  }
+  return false;
+}
+
 void compass_ui_get_band_label(char *buf, size_t buf_sz) {
   if (!buf || buf_sz == 0) return;
   buf[0] = '\0';

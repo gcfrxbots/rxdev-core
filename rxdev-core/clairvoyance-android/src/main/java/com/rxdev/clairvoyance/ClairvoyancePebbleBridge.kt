@@ -91,7 +91,15 @@ class ClairvoyancePebbleBridge(
             ClairvoyanceProtocol.MSG_W2P_CONSULT_ORACLE -> repo.consultOracle(pushToWatch = true)
             ClairvoyanceProtocol.MSG_W2P_ACCEPT_ORACLE -> {
                 val idx = data.getUInt(ClairvoyanceProtocol.KEY_QUEST_INDEX) ?: return
-                repo.uiState.value.oracleSuggestions.getOrNull(idx)?.let { repo.acceptOracleSuggestion(it, forcePushToWatch = true) }
+                repo.acceptOracleFromWatch(idx)
+            }
+            ClairvoyanceProtocol.MSG_W2P_DISMISS_ORACLE -> {
+                val idx = data.getUInt(ClairvoyanceProtocol.KEY_QUEST_INDEX) ?: return
+                repo.dismissOracleFromWatch(idx)
+            }
+            ClairvoyanceProtocol.MSG_W2P_ABANDON_QUEST -> {
+                val idx = data.getUInt(ClairvoyanceProtocol.KEY_QUEST_INDEX) ?: return
+                repo.abandonQuestFromWatch(idx)
             }
             ClairvoyanceProtocol.MSG_W2P_VOICE_QUEST -> {
                 val txt = data.getText(ClairvoyanceProtocol.KEY_TEXT).orEmpty()

@@ -130,6 +130,7 @@ data class CvSettings(
     val dismissedOracleKeys: Set<String> = emptySet(),
     val dismissedOracleHistory: List<DismissedOracleEntry> = emptyList(),
     val completedQuestHistory: List<DismissedOracleEntry> = emptyList(),
+    val pendingOracleSuggestions: List<CvOracleSuggestion> = emptyList(),
     val lastNotifiedQuestId: String? = null,
     val mapsNavActive: Boolean = false,
     val mapsNavName: String = "",

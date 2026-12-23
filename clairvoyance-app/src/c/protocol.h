@@ -44,6 +44,8 @@
 #define MSG_W2P_ACCEPT_ORACLE       14
 #define MSG_W2P_VOICE_QUEST         15
 #define MSG_W2P_CONFIRM_VOICE_QUEST 16
+#define MSG_W2P_DISMISS_ORACLE      17
+#define MSG_W2P_ABANDON_QUEST       18
 
 // Phone -> Watch opcodes
 #define MSG_P2W_POI_BATCH     10

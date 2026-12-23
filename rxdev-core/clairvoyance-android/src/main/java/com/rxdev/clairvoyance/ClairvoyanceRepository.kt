@@ -169,6 +169,7 @@ class ClairvoyanceRepository(
     private var lastOsmFetchRadiusM: Int = 0
     private var lastOsmFetchMs: Long = 0L
     private var rawExternalFingerprints: Map<String, String> = emptyMap()
+    private var lastWatchOracleBatch: List<CvOracleSuggestion> = emptyList()
 
     private val _uiState = MutableStateFlow(
         store.load().let { st ->
@@ -176,6 +177,7 @@ class ClairvoyanceRepository(
                 settings = st,
                 rangeMeters = st.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS),
                 xpProgress = ClairvoyanceProtocol.computeLevelProgress(st.totalXp),
+                oracleSuggestions = st.pendingOracleSuggestions,
                 storedTokenKeys = store.getStoredTokenKeys(),
             )
         },
@@ -1225,6 +1227,31 @@ class ClairvoyanceRepository(
         scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
     }
 
+    fun abandonQuestFromWatch(idx: Int) {
+        scope.launch(Dispatchers.IO) {
+            if (_uiState.value.quests.isEmpty()) {
+                refreshAll(pushToWatch = false)
+            }
+            val quest = _uiState.value.quests.getOrNull(idx) ?: return@launch
+            deleteQuest(quest)
+            refreshAll(pushToWatch = true, forcePushToWatch = true)
+        }
+    }
+
+    fun acceptOracleFromWatch(idx: Int) {
+        val sug = lastWatchOracleBatch.getOrNull(idx)
+            ?: _uiState.value.oracleSuggestions.getOrNull(idx)
+            ?: return
+        acceptOracleSuggestion(sug, forcePushToWatch = true)
+    }
+
+    fun dismissOracleFromWatch(idx: Int) {
+        val sug = lastWatchOracleBatch.getOrNull(idx)
+            ?: _uiState.value.oracleSuggestions.getOrNull(idx)
+            ?: return
+        dismissOracleSuggestion(sug)
+    }
+
     fun completeQuestFromWatch(idx: Int) {
         scope.launch(Dispatchers.IO) {
             if (_uiState.value.quests.isEmpty()) {
@@ -1404,6 +1431,7 @@ class ClairvoyanceRepository(
     }
 
     suspend fun pushOracleSuggestionsToWatch(items: List<CvOracleSuggestion>) {
+        lastWatchOracleBatch = items.take(5)
         val b = bridge ?: return
         if (items.isEmpty()) {
             b.sendOracleEmpty("No new quests found")
@@ -1598,6 +1626,9 @@ class ClairvoyanceRepository(
             rawRecs.isNotEmpty() -> "$scanSummary All ${rawRecs.size} found quest(s) were already accepted or dismissed."
             else -> "$scanSummary Gemini found no new actionable tasks in these messages."
         }
+        if (items.isNotEmpty()) {
+            store.update { cur -> cur.copy(pendingOracleSuggestions = items) }
+        }
         _uiState.update { it.copy(oracleSuggestions = items, oracleLoading = false, oracleStatusText = finalStatus) }
         if (pushToWatch) {
             pushOracleSuggestionsToWatch(items)
@@ -1635,6 +1666,7 @@ class ClairvoyanceRepository(
                 manualQuests = listOf(q) + cur.manualQuests,
                 dismissedOracleKeys = cur.dismissedOracleKeys + sug.key,
                 dismissedOracleHistory = nextHistory,
+                pendingOracleSuggestions = cur.pendingOracleSuggestions.filterNot { it.key == sug.key },
             )
         }
         _uiState.update {
@@ -1860,6 +1892,7 @@ class ClairvoyanceRepository(
             cur.copy(
                 dismissedOracleKeys = cur.dismissedOracleKeys + sug.key,
                 dismissedOracleHistory = nextHistory,
+                pendingOracleSuggestions = cur.pendingOracleSuggestions.filterNot { it.key == sug.key },
             )
         }
         _uiState.update {

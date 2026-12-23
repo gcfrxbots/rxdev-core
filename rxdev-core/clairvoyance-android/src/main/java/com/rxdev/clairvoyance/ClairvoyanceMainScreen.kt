@@ -141,7 +141,7 @@ internal data class TokenGuide(
 fun ClairvoyanceMainScreen(
     state: CvUiState,
     arrivalPromptQuestId: String?,
-    openObeliskOnLaunch: Boolean = false,
+    openObeliskEvent: Int = 0,
     repo: ClairvoyanceRepository,
     onRequestPermission: (String) -> Unit,
     onStartGoogleSignIn: (includeTasks: Boolean?, includeGmail: Boolean?) -> Unit = { _, _ -> },
@@ -151,7 +151,12 @@ fun ClairvoyanceMainScreen(
     var showNewQuestScroll by remember { mutableStateOf(false) }
     var showObeliskMenuScroll by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
-    var showOracleDialog by remember { mutableStateOf(openObeliskOnLaunch) }
+    var showOracleDialog by remember { mutableStateOf(openObeliskEvent > 0) }
+    LaunchedEffect(openObeliskEvent) {
+        if (openObeliskEvent > 0) {
+            showOracleDialog = true
+        }
+    }
     var showRefinementsDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeTokenGuide by remember { mutableStateOf<TokenGuide?>(null) }
@@ -1193,7 +1198,7 @@ private fun ActiveQuestScrollDialog(
             ) {
                 ScrollRollerBar()
 
-                val targetHeightDp = if (quest.notes.isNotBlank()) 336.dp else 292.dp
+                val targetHeightDp = if (quest.notes.isNotBlank()) 372.dp else 306.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.90f)
@@ -1209,7 +1214,7 @@ private fun ActiveQuestScrollDialog(
                             .background(CvParchmentLight)
                             .padding(horizontal = 18.dp, vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Row(
@@ -1232,7 +1237,10 @@ private fun ActiveQuestScrollDialog(
                         }
 
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -1243,8 +1251,6 @@ private fun ActiveQuestScrollDialog(
                                 fontSize = 17.sp,
                                 color = CvObsidian,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "${quest.dueLabel} · $locText",
@@ -1252,8 +1258,6 @@ private fun ActiveQuestScrollDialog(
                                 color = CvCrimson,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "+$xpReward XP · Priority ${quest.importance}",
@@ -1267,8 +1271,6 @@ private fun ActiveQuestScrollDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CvObsidian.copy(alpha = 0.85f),
                                     textAlign = TextAlign.Center,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 2.dp),
                                 )
                             }
@@ -1363,7 +1365,7 @@ private fun QuestInfoScrollDialog(
             ) {
                 ScrollRollerBar()
 
-                val targetHeightDp = if (quest.notes.isNotBlank()) 378.dp else 334.dp
+                val targetHeightDp = if (quest.notes.isNotBlank()) 436.dp else 356.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.90f)
@@ -1379,7 +1381,7 @@ private fun QuestInfoScrollDialog(
                             .background(CvParchmentLight)
                             .padding(horizontal = 18.dp, vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Row(
@@ -1402,7 +1404,10 @@ private fun QuestInfoScrollDialog(
                         }
 
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -1413,8 +1418,6 @@ private fun QuestInfoScrollDialog(
                                 fontSize = 17.sp,
                                 color = CvObsidian,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "${quest.dueLabel} · $locText",
@@ -1422,8 +1425,6 @@ private fun QuestInfoScrollDialog(
                                 color = CvCrimson,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "+$xpReward XP · Priority ${quest.importance}",
@@ -1437,8 +1438,6 @@ private fun QuestInfoScrollDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CvObsidian.copy(alpha = 0.85f),
                                     textAlign = TextAlign.Center,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 2.dp),
                                 )
                             }

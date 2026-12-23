@@ -86,7 +86,9 @@ static void dispatch_next(void) {
     dict_write_uint8(iter, KEY_HEADING_MODE, (uint8_t)head->arg);
   } else if (head->msg_type == MSG_W2P_SET_ACTIVE_QUEST ||
              head->msg_type == MSG_W2P_COMPLETE_QUEST ||
-             head->msg_type == MSG_W2P_ACCEPT_ORACLE) {
+             head->msg_type == MSG_W2P_ACCEPT_ORACLE ||
+             head->msg_type == MSG_W2P_DISMISS_ORACLE ||
+             head->msg_type == MSG_W2P_ABANDON_QUEST) {
     dict_write_uint8(iter, KEY_QUEST_INDEX, (uint8_t)head->arg);
   } else if (head->msg_type == MSG_W2P_VOICE_QUEST) {
     dict_write_cstring(iter, KEY_TEXT, s_voice_payload);
@@ -405,6 +407,14 @@ void comm_send_consult_oracle(void) {
 
 void comm_send_accept_oracle(uint8_t oracle_index) {
   enqueue_msg(MSG_W2P_ACCEPT_ORACLE, oracle_index, 3);
+}
+
+void comm_send_dismiss_oracle(uint8_t oracle_index) {
+  enqueue_msg(MSG_W2P_DISMISS_ORACLE, oracle_index, 3);
+}
+
+void comm_send_abandon_quest(uint8_t quest_index) {
+  enqueue_msg(MSG_W2P_ABANDON_QUEST, quest_index, 3);
 }
 
 void comm_send_voice_quest(const char *text) {

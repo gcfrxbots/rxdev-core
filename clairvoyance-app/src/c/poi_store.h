@@ -73,6 +73,7 @@ void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next)
 void poi_store_clear_oracle(void);
 void poi_store_set_oracle_empty(const char *msg);
 void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *title, const char *due, const char *loc);
+void poi_store_remove_oracle_item(uint8_t list_idx);
 void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc);
 void poi_store_set_voice_error(const char *msg);
 void poi_store_clear_voice_preview(void);

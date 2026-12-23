@@ -30,6 +30,7 @@ void compass_ui_trigger_pause(void);
 void compass_ui_extend_pause(uint16_t ms);
 bool compass_ui_is_paused(void);
 int16_t compass_ui_hit_test_poi(int16_t tap_x);
+bool compass_ui_get_dest_screen_pos(int16_t *out_x, int16_t *out_y);
 void compass_ui_draw(Layer *layer, GContext *ctx);
 void compass_ui_draw_band(Layer *layer, GContext *ctx, int16_t top_y, int16_t band_h);
 void compass_ui_draw_band_distance(GContext *ctx, int16_t top_y, int16_t band_h);

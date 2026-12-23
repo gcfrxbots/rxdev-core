@@ -2,6 +2,7 @@ package com.rxdev.clairvoyance
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
@@ -11,10 +12,13 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 
 class ClairvoyanceMainActivity : ComponentActivity() {
     private val app by lazy { application as ClairvoyanceApp }
+    private var openObeliskEvent by mutableIntStateOf(0)
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -44,7 +48,9 @@ class ClairvoyanceMainActivity : ComponentActivity() {
         permLauncher.launch(perms.toTypedArray())
 
         val arrivalQuestId = intent?.getStringExtra(ArrivalCheckWorker.EXTRA_COMPLETE_PROMPT_QUEST_ID)
-        val openObelisk = intent?.getBooleanExtra(AutoObeliskWorker.EXTRA_OPEN_OBELISK_SUGGESTIONS, false) == true
+        if (intent?.getBooleanExtra(AutoObeliskWorker.EXTRA_OPEN_OBELISK_SUGGESTIONS, false) == true) {
+            openObeliskEvent = 1
+        }
 
         setContent {
             ClairvoyanceTheme {
@@ -52,7 +58,7 @@ class ClairvoyanceMainActivity : ComponentActivity() {
                 ClairvoyanceMainScreen(
                     state = state,
                     arrivalPromptQuestId = arrivalQuestId,
-                    openObeliskOnLaunch = openObelisk,
+                    openObeliskEvent = openObeliskEvent,
                     repo = app.repository,
                     onRequestPermission = { p -> permLauncher.launch(arrayOf(p)) },
                     onStartGoogleSignIn = { includeTasks, includeGmail ->
@@ -66,6 +72,14 @@ class ClairvoyanceMainActivity : ComponentActivity() {
                     },
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(AutoObeliskWorker.EXTRA_OPEN_OBELISK_SUGGESTIONS, false)) {
+            openObeliskEvent++
         }
     }
 

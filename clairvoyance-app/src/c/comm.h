@@ -30,5 +30,7 @@ void comm_send_set_active_quest(uint8_t quest_index);
 void comm_send_complete_quest(uint8_t quest_index);
 void comm_send_consult_oracle(void);
 void comm_send_accept_oracle(uint8_t oracle_index);
+void comm_send_dismiss_oracle(uint8_t oracle_index);
+void comm_send_abandon_quest(uint8_t quest_index);
 void comm_send_voice_quest(const char *text);
 void comm_send_confirm_voice_quest(void);
