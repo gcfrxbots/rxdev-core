@@ -10,8 +10,8 @@
 #define COMPASS_Y          114
 #define ATLAS_CELL_SZ      32
 #define ANIM_STEP_MS       33
-#define FOV_HALF_DEG_TENTH 340  // +/- 34 deg visible span (3.0 px/deg)
-#define FOCUS_THRESH_TENTH 90   // +/- 9 deg (+/- 27 px) considered "centered"
+#define FOV_HALF_DEG_TENTH 450  // +/- 45 deg visible span (90 deg FOV, matching Android)
+#define FOCUS_THRESH_TENTH 90   // +/- 9 deg (+/- 20 px) considered "centered"
 #define EDGE_FADE_PX       32
 #define EDGE_MARGIN_X      4
 
@@ -300,8 +300,8 @@ void compass_ui_touch_pan_begin(void) {
 
 void compass_ui_touch_pan_by(int16_t dx_px) {
   if (dx_px == 0) return;
-  // 3.0 px/deg -> 10 tenth-deg per 3 px; negative dx (drag left) rotates heading clockwise (+)
-  int32_t delta_tenth = -((int32_t)dx_px * 10) / 3;
+  // 200px / 90 deg -> 9/2 tenth-deg per px; negative dx (drag left) rotates heading clockwise (+)
+  int32_t delta_tenth = -((int32_t)dx_px * 9) / 2;
   if (delta_tenth == 0) {
     delta_tenth = (dx_px < 0) ? 3 : -3;
   }
@@ -694,7 +694,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     int32_t delta = shortest_arc_tenth(marker_tenth, s_display_heading_tenth);
     if (delta < -FOV_HALF_DEG_TENTH || delta > FOV_HALF_DEG_TENTH) continue;
 
-    int16_t mx = (int16_t)(CENTER_X + (delta * 3) / 10);
+    int16_t mx = (int16_t)(CENTER_X + (delta * 20) / 90);
     bool is_north = (i == 0);
     bool is_major = ((i & 1) == 0);
 
@@ -810,7 +810,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       for (uint8_t p = 0; p < admit_count; p++) {
         int32_t sep_tenth = shortest_arc_tenth(cand->bearing_tenth, s_admitted[p].bearing_tenth);
         if (sep_tenth < 0) sep_tenth = -sep_tenth;
-        int16_t sep_px = (int16_t)((sep_tenth * 3) / 10);
+        int16_t sep_px = (int16_t)((sep_tenth * 20) / 90);
         int16_t min_sep = (int16_t)(((cand->base_size + s_admitted[p].base_size) * 85) / 200);
         if (sep_px < min_sep) {
           collides = true;
@@ -849,7 +849,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
         int16_t anim_dx = (s_zoom_anim_step > 0)
             ? (int16_t)((delta * (int32_t)(-s_zoom_dir) * (int32_t)s_zoom_anim_step) / 480)
             : 0;
-        px = (int16_t)(CENTER_X + (delta * 3) / 10 + anim_dx);
+        px = (int16_t)(CENTER_X + (delta * 20) / 90 + anim_dx);
         if (px < 18) px = 18;
         if (px > EMERY_W - 18) px = EMERY_W - 18;
       }
@@ -858,7 +858,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       int16_t anim_dx = (s_zoom_anim_step > 0)
           ? (int16_t)((delta * (int32_t)(-s_zoom_dir) * (int32_t)s_zoom_anim_step) / 480)
           : 0;
-      px = (int16_t)(CENTER_X + (delta * 3) / 10 + anim_dx);
+      px = (int16_t)(CENTER_X + (delta * 20) / 90 + anim_dx);
 
       int16_t left_d = px - EDGE_MARGIN_X;
       int16_t right_d = (EMERY_W - EDGE_MARGIN_X) - px;

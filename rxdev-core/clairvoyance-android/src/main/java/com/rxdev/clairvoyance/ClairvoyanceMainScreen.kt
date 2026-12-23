@@ -522,8 +522,20 @@ fun ClairvoyanceMainScreen(
                             Text("Reading emails, texts & omens...")
                         }
                     } else if (state.oracleSuggestions.isEmpty()) {
-                        Text("No visions found. Check your Gemini key and enabled sources in Settings.")
+                        Text(
+                            text = state.oracleStatusText
+                                ?: state.errorText
+                                ?: "No visions found. Check your Gemini key and enabled sources in Settings.",
+                            color = CvParchmentLight,
+                        )
                     } else {
+                        state.oracleStatusText?.let { summary ->
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CvParchment.copy(alpha = 0.85f),
+                            )
+                        }
                         state.oracleSuggestions.forEach { sug ->
                             Surface(
                                 color = CvObsidian.copy(alpha = 0.4f),
@@ -1011,7 +1023,7 @@ private fun ClairvoyanceCompassHeader(
     rangeMeters: Int,
     onSelectPoi: (ClairvoyanceProtocol.NearbyPoi) -> Unit,
 ) {
-    val fovDeg = 92f
+    val fovDeg = 90f
     val density = LocalDensity.current
     val targetHeadingState = rememberUpdatedState(headingDeg)
 
@@ -1192,8 +1204,42 @@ private fun ClairvoyanceCompassHeader(
                     }
                 }
 
+                // Heading-independent full-360 anti-overlap matching Pebble compass_ui.c (<=15% overlap)
+                // Priority order: Destination -> Parking -> Home -> Priority Rank -> Closest Distance
+                val orderedCandidates = pois.sortedWith(
+                    compareByDescending<ClairvoyanceProtocol.NearbyPoi> { it.isDestination || it.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER }
+                        .thenByDescending { it.isParking }
+                        .thenByDescending { it.isHome }
+                        .thenBy { it.priorityRank }
+                        .thenBy { it.distanceMeters },
+                )
+                val admitted = ArrayList<ClairvoyanceProtocol.NearbyPoi>(orderedCandidates.size)
+                val admittedAngWidth = ArrayList<Float>(orderedCandidates.size)
+                for (cand in orderedCandidates) {
+                    val isSpecial = cand.isDestination || cand.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER || cand.isParking || cand.isHome
+                    val closeness = (1f - (cand.distanceMeters.toFloat() / rangeF)).coerceIn(0f, 1f)
+                    // Match Pebble band_mode angular icon footprint (16..28px on 200px / 90deg = ~7.2..12.6 deg)
+                    val angFootprint = 7.2f + closeness * 5.4f
+                    var collides = false
+                    if (!isSpecial) {
+                        for (i in admitted.indices) {
+                            var sep = abs(cand.bearingDeg - admitted[i].bearingDeg).toFloat()
+                            if (sep > 180f) sep = 360f - sep
+                            val minSep = (angFootprint + admittedAngWidth[i]) * 0.425f // <= 15% overlap
+                            if (sep < minSep) {
+                                collides = true
+                                break
+                            }
+                        }
+                    }
+                    if (!collides) {
+                        admitted.add(cand)
+                        admittedAngWidth.add(angFootprint)
+                    }
+                }
+
                 // Render farthest-to-nearest so closer POIs, Home, parking car, & destination marker sit cleanly on top
-                val drawList = pois.sortedWith(
+                val drawList = admitted.sortedWith(
                     compareBy<ClairvoyanceProtocol.NearbyPoi> { it.isDestination || it.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER }
                         .thenBy { it.isParking }
                         .thenBy { it.isHome }

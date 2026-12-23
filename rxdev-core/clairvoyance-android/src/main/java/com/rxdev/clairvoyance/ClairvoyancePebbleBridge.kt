@@ -168,19 +168,22 @@ class ClairvoyancePebbleBridge(
         val chunks = ClairvoyanceProtocol.packPoiBatches(pois, maxBytesPerChunk = 800)
         var anyOk = false
         chunks.forEachIndexed { idx, bytes ->
-            val ok = send(
-                mapOf(
-                    ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_POI_BATCH),
-                    ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()),
-                    ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
-                    ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(8, 64).toUByte()),
-                    ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
-                    ClairvoyanceProtocol.KEY_BATCH_APPEND to PebbleDictionaryItem.UInt8(if (idx == 0) 0u else 1u),
-                    ClairvoyanceProtocol.KEY_POI_BATCH to PebbleDictionaryItem.Bytes(bytes),
-                ),
+            val payload = mapOf(
+                ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_POI_BATCH),
+                ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()),
+                ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
+                ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(8, 64).toUByte()),
+                ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
+                ClairvoyanceProtocol.KEY_BATCH_APPEND to PebbleDictionaryItem.UInt8(if (idx == 0) 0u else 1u),
+                ClairvoyanceProtocol.KEY_POI_BATCH to PebbleDictionaryItem.Bytes(bytes),
             )
+            var ok = send(payload)
+            if (!ok) {
+                delay(90L)
+                ok = send(payload)
+            }
             if (ok) anyOk = true
-            if (idx + 1 < chunks.size) delay(45L)
+            if (idx + 1 < chunks.size) delay(75L)
         }
         return anyOk
     }

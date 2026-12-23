@@ -213,4 +213,62 @@ class GeminiLocationClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun parseRecommendedQuests_handlesProseFencesWrapperAndAltKeys() {
+        val raw = """
+            Here are your quests:
+            ```json
+            {
+              "quests": [
+                {
+                  "name": "Pick up dry cleaning",
+                  "notes": "Text from Alex",
+                  "importance": 3,
+                  "due": "Tomorrow 5 PM",
+                  "dueIso": "2026-12-23T17:00",
+                  "kind": "PLACE",
+                  "location": "Main St Cleaners",
+                  "queries": ["Main St Cleaners"]
+                }
+              ]
+            }
+            ```
+            Hope that helps!
+        """.trimIndent()
+        val parsed = client.parseRecommendedQuests(raw)
+        assertEquals(1, parsed.size)
+        assertEquals("Pick up dry cleaning", parsed[0].title)
+        assertEquals("Text from Alex", parsed[0].reason)
+        assertEquals("Main St Cleaners", parsed[0].locationLabel)
+        assertEquals(3, parsed[0].importance)
+    }
+
+    @Test
+    fun fetchRecentGmailSnippetsResult_fallsBackWhenPrimaryEmpty() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val testClient = GeminiLocationClient(
+                gmailBaseUrl = server.url("/gmail/v1/users/me").toString(),
+            )
+            // 1st query (category:primary) returns empty
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"resultSizeEstimate":0}"""))
+            // 2nd fallback query (in:inbox -promotions -social) returns 1 message
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"messages":[{"id":"m99"}]}"""))
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"snippet":"Your dentist appointment is tomorrow at 2pm","payload":{"headers":[{"name":"From","value":"Oakwood Dental <info@oakwood.example>"},{"name":"Subject","value":"Appointment Reminder"}]}}""",
+                ),
+            )
+            val res = testClient.fetchRecentGmailSnippetsResult("tok_ok")
+            assertTrue(res.isSuccess)
+            val list = res.getOrThrow()
+            assertEquals(1, list.size)
+            assertTrue(list[0].contains("Oakwood Dental"))
+            assertTrue(list[0].contains("Appointment Reminder"))
+        } finally {
+            server.shutdown()
+        }
+    }
 }

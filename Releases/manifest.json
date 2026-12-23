@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T01:36:43Z",
+    "updatedAtUtc":  "2026-12-23T02:46:58Z",
     "core":  {
                  "versionCode":  43,
                  "versionName":  "2.0.3",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  18,
-                              "versionName":  "2.7.1",
+                              "versionCode":  19,
+                              "versionName":  "2.7.2",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "1b71507310ed59fb3cd39b92173aeea6ffc6a104fd7c5b1c92026d63b298ad77",
+                              "sha256":  "e05a88f7eb0bf8619fbdb4b6500b11ae96ba3e0f522d70219b0458917e9ff244",
                               "sizeBytes":  14006726,
-                              "notes":  "Fix Gemini Interactions API steps[] parser + generateContent fallback, and add 1-tap Enable API links for Google Tasks \u0026 Gmail 403 SERVICE_DISABLED"
+                              "notes":  "Match Pebble compass 90deg FOV \u0026 anti-overlap, improve multi-chunk POI sync, and fix Oracle SMS/Gmail scanning, JSON parsing \u0026 scan diagnostics"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.2",
+                          "version":  "2.10.3",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "2adf1979c808292fc5e1fb2e06d2d7beecbb41aaaa3c39f2d0688b12bc5faca1",
-                          "sizeBytes":  49206,
-                          "notes":  "Refine RPG EXP bar: thinner beveled dark-gold frame, diamond end-finials, quarter notches, softer warm-grey track, and level-brightened translucent crimson fill"
+                          "sha256":  "87ce7f8935163d4afc616fb82b4a6ff615924ac2c19a4bc5859cda223b46593f",
+                          "sizeBytes":  50350,
+                          "notes":  "Match Android compass 90deg FOV, add 2px red top bar, stop \u0026 vibrate before opening New Quest shade (plus swipe down from top), and animate Consulting Oracle crystal"
                       }
                   ]
 }

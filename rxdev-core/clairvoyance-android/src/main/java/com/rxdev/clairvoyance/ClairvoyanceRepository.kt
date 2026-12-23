@@ -77,6 +77,7 @@ data class CvUiState(
     val leveledUpTo: Int? = null,
     val syncing: Boolean = false,
     val oracleLoading: Boolean = false,
+    val oracleStatusText: String? = null,
     val resolvingPlace: Boolean = false,
     val statusText: String = "Ready",
     val errorText: String? = null,
@@ -1095,11 +1096,12 @@ class ClairvoyanceRepository(
     }
 
     fun consultOracle(pushToWatch: Boolean = false) {
-        _uiState.update { it.copy(oracleLoading = true, errorText = null) }
+        _uiState.update { it.copy(oracleLoading = true, oracleStatusText = null, errorText = null) }
         scope.launch(Dispatchers.IO) {
             val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI)
             if (key.isNullOrBlank()) {
-                _uiState.update { it.copy(oracleLoading = false, errorText = "Add your Gemini API key in Privacy & Integrations.") }
+                val msg = "Add your Gemini API key in Settings → Keys."
+                _uiState.update { it.copy(oracleLoading = false, oracleStatusText = msg, errorText = msg) }
                 return@launch
             }
             val st = store.load()
@@ -1115,13 +1117,33 @@ class ClairvoyanceRepository(
             } else null
             val gmail = gmailRes?.getOrNull().orEmpty()
             val gmailErr = gmailRes?.exceptionOrNull()
-            val calTitles = _uiState.value.quests.filter { it.source == "calendar" }.map { "${it.title} (${it.dueLabel})" }
+            val calTitles = if (st.calendarEnabled) {
+                val existingCal = _uiState.value.quests.filter { it.source == "calendar" }.map { "${it.title} (${it.dueLabel})" }
+                if (existingCal.isNotEmpty()) {
+                    existingCal
+                } else {
+                    ClairvoyanceDeviceReaders.readUpcomingCalendar(appContext, excludedCalendarIds = st.excludedCalendarIds)
+                        .map { "${it.title} (${it.dueLabel})" }
+                }
+            } else emptyList()
             val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
             val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
             val learned = st.preferredCategoryPlaces.values.map { it.label }
 
-            if (sms.isEmpty() && gmail.isEmpty() && calTitles.isEmpty() && gmailErr != null) {
-                _uiState.update { it.copy(oracleLoading = false, errorText = gmailErr.message) }
+            val scanSummary = "Scanned ${sms.size} SMS, ${gmail.size} email(s), ${calTitles.size} calendar event(s)."
+            if (sms.isEmpty() && gmail.isEmpty() && calTitles.isEmpty()) {
+                val reason = when {
+                    gmailErr != null -> gmailErr.message ?: "Gmail error"
+                    !st.smsContextEnabled && !st.gmailContextEnabled && !st.calendarEnabled ->
+                        "All Oracle sources are turned off. Enable SMS, Gmail, or Calendar in Settings → Sources."
+                    st.smsContextEnabled && !ClairvoyanceDeviceReaders.hasSmsPerm(appContext) ->
+                        "SMS Context is on, but READ_SMS permission is not granted."
+                    st.gmailContextEnabled && !st.googleSignedIn ->
+                        "Gmail Oracle is on, but Google Account is not signed in (Settings → Keys)."
+                    else ->
+                        "$scanSummary No recent texts, emails, or events found to analyze."
+                }
+                _uiState.update { it.copy(oracleLoading = false, oracleStatusText = reason, errorText = reason) }
                 return@launch
             }
 
@@ -1138,11 +1160,13 @@ class ClairvoyanceRepository(
                 learnedPlaceLabels = learned,
             )
             if (res.isFailure) {
-                _uiState.update { it.copy(oracleLoading = false, errorText = res.exceptionOrNull()?.message) }
+                val errMsg = res.exceptionOrNull()?.message ?: "Gemini Oracle request failed"
+                _uiState.update { it.copy(oracleLoading = false, oracleStatusText = "$scanSummary $errMsg", errorText = errMsg) }
                 return@launch
             }
             val now = System.currentTimeMillis()
-            val items = res.getOrDefault(emptyList()).take(10).mapNotNull { rec ->
+            val rawRecs = res.getOrDefault(emptyList()).take(10)
+            val items = rawRecs.mapNotNull { rec ->
                 val k = rec.title.lowercase().trim()
                 if (k in st.dismissedOracleKeys) return@mapNotNull null
                 val catKey = rec.locationCategory.trim().lowercase()
@@ -1167,7 +1191,12 @@ class ClairvoyanceRepository(
                     locationPromptQuestion = rec.locationPromptQuestion,
                 )
             }
-            _uiState.update { it.copy(oracleSuggestions = items, oracleLoading = false) }
+            val finalStatus = when {
+                items.isNotEmpty() -> scanSummary
+                rawRecs.isNotEmpty() -> "$scanSummary All ${rawRecs.size} found quest(s) were already accepted or dismissed."
+                else -> "$scanSummary Gemini found no new actionable tasks in these messages."
+            }
+            _uiState.update { it.copy(oracleSuggestions = items, oracleLoading = false, oracleStatusText = finalStatus) }
             if (pushToWatch && watchActive) {
                 items.take(5).forEachIndexed { i, s -> bridge?.sendOracleItem(i, s) }
             }

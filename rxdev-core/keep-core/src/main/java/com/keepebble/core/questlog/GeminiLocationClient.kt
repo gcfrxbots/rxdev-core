@@ -28,8 +28,8 @@ import java.util.concurrent.TimeUnit
  */
 class GeminiLocationClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .build(),
     private val interactionsUrl: String = "https://generativelanguage.googleapis.com/v1beta/interactions",
     private val geminiBaseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
@@ -152,42 +152,60 @@ class GeminiLocationClient(
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         val token = gmailBearerToken.trim()
         if (token.isEmpty()) return@withContext Result.success(emptyList())
-        val encodedQuery = URLEncoder.encode("in:inbox category:primary -category:promotions -category:social", "UTF-8")
-        val listReq = Request.Builder()
-            .url("$gmailBaseUrl/messages?q=$encodedQuery&maxResults=$maxMessages")
-            .header("Authorization", "Bearer $token")
-            .build()
-        val ids = mutableListOf<String>()
-        try {
-            http.newCall(listReq).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext when {
-                        resp.code == 401 -> Result.failure(
-                            IllegalStateException("Gmail HTTP 401: Token expired"),
-                        )
-                        resp.code == 403 -> {
-                            parseGoogleServiceDisabledError(raw, "Gmail API", "gmail.googleapis.com")
-                                ?.let { return@withContext Result.failure(it) }
-                            if (raw.contains("insufficient", ignoreCase = true)) {
-                                Result.failure(IllegalStateException("Missing gmail.readonly scope (HTTP 403)."))
-                            } else {
-                                Result.failure(IllegalStateException("Gmail HTTP 403: ${raw.take(120)}"))
+
+        fun listIdsForQuery(query: String): Result<List<String>> {
+            val encodedQuery = URLEncoder.encode(query, "UTF-8")
+            val listReq = Request.Builder()
+                .url("$gmailBaseUrl/messages?q=$encodedQuery&maxResults=$maxMessages")
+                .header("Authorization", "Bearer $token")
+                .build()
+            return try {
+                http.newCall(listReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return when {
+                            resp.code == 401 -> Result.failure(
+                                IllegalStateException("Gmail HTTP 401: Token expired"),
+                            )
+                            resp.code == 403 -> {
+                                parseGoogleServiceDisabledError(raw, "Gmail API", "gmail.googleapis.com")
+                                    ?.let { return Result.failure(it) }
+                                if (raw.contains("insufficient", ignoreCase = true)) {
+                                    Result.failure(IllegalStateException("Missing gmail.readonly scope (HTTP 403)."))
+                                } else {
+                                    Result.failure(IllegalStateException("Gmail HTTP 403: ${raw.take(120)}"))
+                                }
                             }
+                            else -> Result.failure(IllegalStateException("Gmail HTTP ${resp.code}"))
                         }
-                        else -> Result.failure(IllegalStateException("Gmail HTTP ${resp.code}"))
                     }
+                    val arr = json.parseToJsonElement(raw).jsonObject["messages"]?.jsonArray
+                        ?: return Result.success(emptyList())
+                    val found = mutableListOf<String>()
+                    for (el in arr) {
+                        val id = el.jsonObject["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (id.isNotBlank()) found.add(id)
+                    }
+                    Result.success(found)
                 }
-                val arr = json.parseToJsonElement(raw).jsonObject["messages"]?.jsonArray
-                    ?: return@withContext Result.success(emptyList())
-                for (el in arr) {
-                    val id = el.jsonObject["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    if (id.isNotBlank()) ids.add(id)
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+
+        val primaryRes = listIdsForQuery("in:inbox category:primary -category:promotions -category:social")
+        if (primaryRes.isFailure) return@withContext Result.failure(primaryRes.exceptionOrNull()!!)
+        val ids = primaryRes.getOrDefault(emptyList()).toMutableList()
+        if (ids.size < 5) {
+            val fallbackRes = listIdsForQuery("in:inbox -category:promotions -category:social")
+            if (fallbackRes.isSuccess) {
+                for (id in fallbackRes.getOrDefault(emptyList())) {
+                    if (id !in ids) ids.add(id)
+                    if (ids.size >= maxMessages) break
                 }
             }
-        } catch (t: Throwable) {
-            return@withContext Result.failure(t)
         }
+        if (ids.isEmpty()) return@withContext Result.success(emptyList())
         val snippets = mutableListOf<String>()
         for (id in ids.take(maxMessages)) {
             try {
@@ -273,8 +291,9 @@ class GeminiLocationClient(
         val prompt = """
             You are a proactive personal quest recommender for a smartwatch task list app.
             Current local date/time: $nowStr.
-            Analyze the user's recent personal text messages (from saved contacts), high-priority primary emails, calendar events, and contacts to suggest up to 10 NEW actionable tasks/errands they haven't added yet.
-            STRICTLY IGNORE spam, marketing, newsletters, shipping/bank alerts, OTP codes, and automated notifications.
+            Analyze the user's recent personal text messages, recent emails, calendar events, and contacts to suggest up to 10 NEW actionable tasks, errands, appointments, replies, bills, or follow-ups they haven't added yet.
+            Look carefully for real-world actions implied by messages or emails (e.g. requests from family/friends, errands to run, appointments to prepare for, packages/pickups, bills due, RSVPs, calls/replies needed).
+            STRICTLY IGNORE spam, marketing, newsletters, OTP codes, and generic promotional blasts.
 
             IMPORTANCE RULES:
             - Assign "importance" from 1 to 5 (1 = tiny simple chore, 2 = routine errand, 3 = normal priority, 4 = important deadline/appointment, 5 = crucial/urgent).
@@ -444,11 +463,13 @@ class GeminiLocationClient(
             model = "gemini-3.5-flash-lite",
             prompt = prompt,
         )
+        var interactionsTxt = ""
         if (interactionsRes.isSuccess) {
-            val txt = interactionsRes.getOrDefault("").trim()
-            if (txt.isNotEmpty()) {
-                val parsed = parser(txt)
+            interactionsTxt = interactionsRes.getOrDefault("").trim()
+            if (interactionsTxt.isNotEmpty()) {
+                val parsed = parser(interactionsTxt)
                 if (parsed.isNotEmpty()) return Result.success(parsed)
+                if (interactionsTxt == "[]") return Result.success(emptyList())
             }
         }
 
@@ -458,9 +479,25 @@ class GeminiLocationClient(
             prompt = prompt,
         )
         if (primary.isSuccess) {
-            return Result.success(parser(primary.getOrDefault("")))
+            val primaryTxt = primary.getOrDefault("").trim()
+            val parsed = parser(primaryTxt)
+            if (parsed.isNotEmpty() || primaryTxt == "[]") {
+                return Result.success(parsed)
+            }
+            return Result.failure(
+                IllegalStateException("Gemini returned unparseable quest JSON: ${primaryTxt.ifEmpty { "(empty)" }.take(120)}"),
+            )
         }
-        return if (interactionsRes.isSuccess) Result.success(emptyList()) else Result.failure(primary.exceptionOrNull()!!)
+        if (interactionsRes.isSuccess) {
+            return if (interactionsTxt.isEmpty() || interactionsTxt == "[]") {
+                Result.success(emptyList())
+            } else {
+                Result.failure(
+                    IllegalStateException("Could not parse Gemini reply: ${interactionsTxt.take(120)}"),
+                )
+            }
+        }
+        return Result.failure(primary.exceptionOrNull() ?: interactionsRes.exceptionOrNull()!!)
     }
 
     /**
@@ -916,15 +953,21 @@ class GeminiLocationClient(
     }
 
     internal fun parseRecommendedQuests(jsonText: String): List<RecommendedQuest> {
-        var cleaned = jsonText
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+        var cleaned = jsonText.trim()
+        val fenceMatch = Regex("""```(?:json)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE).find(cleaned)
+        if (fenceMatch != null) {
+            cleaned = fenceMatch.groupValues[1].trim()
+        }
         val firstBracket = cleaned.indexOf('[')
         val lastBracket = cleaned.lastIndexOf(']')
-        if (firstBracket >= 0 && lastBracket > firstBracket && !cleaned.startsWith("{")) {
-            cleaned = cleaned.substring(firstBracket, lastBracket + 1)
+        val firstBrace = cleaned.indexOf('{')
+        val lastBrace = cleaned.lastIndexOf('}')
+        cleaned = when {
+            firstBracket >= 0 && lastBracket > firstBracket && (firstBrace < 0 || firstBracket < firstBrace) ->
+                cleaned.substring(firstBracket, lastBracket + 1)
+            firstBrace >= 0 && lastBrace > firstBrace ->
+                cleaned.substring(firstBrace, lastBrace + 1)
+            else -> cleaned
         }
         val rootEl = runCatching { json.parseToJsonElement(cleaned) }.getOrNull() ?: return emptyList()
         val arr = when (rootEl) {
@@ -936,9 +979,11 @@ class GeminiLocationClient(
         val out = mutableListOf<RecommendedQuest>()
         for (el in arr) {
             val obj = runCatching { el.jsonObject }.getOrNull() ?: continue
-            val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val title = (obj["title"] ?: obj["name"] ?: obj["task"])
+                ?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (title.isEmpty()) continue
-            val reason = obj["reason"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val reason = (obj["reason"] ?: obj["notes"] ?: obj["source"])
+                ?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val due = obj["due"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { "Tomorrow" }
             val dueIso = obj["dueIso"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val dueEpochMs = parseDueIso(dueIso)
@@ -947,7 +992,8 @@ class GeminiLocationClient(
                 "PLACE" -> InferredKind.PLACE
                 else -> InferredKind.UNKNOWN
             }
-            val locLabel = obj["locationLabel"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val locLabel = (obj["locationLabel"] ?: obj["location"] ?: obj["label"])
+                ?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val locationCategory = obj["locationCategory"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val needsPrompt = obj["needsLocationPrompt"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase() == "true"
             val locationPromptQuestion = obj["locationPromptQuestion"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()

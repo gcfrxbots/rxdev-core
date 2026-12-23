@@ -62,6 +62,8 @@ static int16_t s_inline_div_tick = 0; // 0 = settled, 1..16 = animating
 
 // Oracle & Voice preview state
 static uint8_t s_oracle_sel = 0;
+static uint8_t s_oracle_anim_tick = 0;
+static bool s_top_bump_armed = false;
 static int16_t s_pending_dest_poi_idx = -1;
 #ifdef PBL_MICROPHONE
 static DictationSession *s_dictation = NULL;
@@ -514,6 +516,12 @@ static void anim_cb(void *ctx) {
     keep = true;
   }
 
+  // Cute RxDev-style "Consulting Oracle" mystic crystal animation
+  if (s_mode == ModeOracle && poi_store_get()->oracle_count == 0) {
+    s_oracle_anim_tick = (uint8_t)((s_oracle_anim_tick + 1) % 60);
+    keep = true;
+  }
+
   // 3-Tier Treasure Chest animation
   if (s_mode == ModeChestAnim) {
     s_chest_tick++;
@@ -785,16 +793,20 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
   // 1) Compact classic Clairvoyance compass (darker warm parchment, no framing bars)
   compass_ui_draw_band(layer, ctx, top_y, COMPASS_H);
 
-  // 2) Animated pull-down shutter tab: melts smoothly into descending shutter!
+  // 2) Full-width 2px crimson top bar + animated pull-down shutter tab
+  if (top_y + 2 > 0 && top_y < EMERY_H) {
+    graphics_context_set_fill_color(ctx, COL_CRIMSON);
+    graphics_fill_rect(ctx, GRect(0, top_y, EMERY_W, 2), 0, GCornerNone);
+  }
   int16_t half_sh = SHUTTER_H / 2;
-  if (s_shutter_y < half_sh && top_y + 4 > 0) {
+  if (s_shutter_y < half_sh && top_y + 6 > 0) {
     int16_t frac = (int16_t)((s_shutter_y * 100) / half_sh);
     int16_t tab_w = lerp16(48, EMERY_W, frac);
     int16_t tab_h = lerp16(4, 0, frac);
     if (tab_h > 0) {
       int16_t tab_x = (int16_t)((EMERY_W - tab_w) / 2);
       graphics_context_set_fill_color(ctx, COL_CRIMSON);
-      graphics_fill_rect(ctx, GRect(tab_x, top_y, tab_w, tab_h), 3, GCornersBottom);
+      graphics_fill_rect(ctx, GRect(tab_x, top_y + 2, tab_w, tab_h), 3, GCornersBottom);
     }
   }
 
@@ -1145,10 +1157,71 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
                        GRect(10, 6, EMERY_W - 20, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     if (st->oracle_count == 0) {
-      draw_oblivion_rect(ctx, GRect(16, 82, EMERY_W - 32, 54), 5, COL_CARD_BG, COL_SLATE_LT);
+      // Cute hand-drawn Mystic Oracle Crystal animation (zero fades, zero yellow/green)
+      draw_oblivion_rect(ctx, GRect(16, 44, EMERY_W - 32, 166), 6, COL_CARD_BG, COL_BRONZE);
+
+      const int16_t cx = EMERY_W / 2;
+      int32_t ang_bob = (TRIG_MAX_ANGLE * s_oracle_anim_tick) / 60;
+      int16_t bob = (int16_t)((sin_lookup(ang_bob) * 4) / TRIG_MAX_RATIO);
+      int16_t cy = (int16_t)(104 + bob);
+
+      // Expanding crisp geometric pulse ring behind crystal
+      int16_t pulse_p = (int16_t)(s_oracle_anim_tick % 30);
+      int16_t prx = (int16_t)(16 + (pulse_p * 18) / 30);
+      int16_t pry = (int16_t)(22 + (pulse_p * 14) / 30);
+      draw_diamond(ctx, cx, 104, prx, pry, GColorClear,
+                   (pulse_p < 18) ? COL_BRONZE : COL_SLATE_LT, 1);
+
+      // 4 orbiting rune-dots on a slanted ellipse around the crystal
+      for (int i = 0; i < 4; i++) {
+        int32_t a = (TRIG_MAX_ANGLE * ((s_oracle_anim_tick + i * 15) % 60)) / 60;
+        int16_t rx = (int16_t)(cx + (cos_lookup(a) * 38) / TRIG_MAX_RATIO);
+        int16_t ry = (int16_t)(104 + (sin_lookup(a) * 16) / TRIG_MAX_RATIO);
+        bool front = (sin_lookup(a) >= 0);
+        graphics_context_set_fill_color(ctx, (i & 1) ? COL_BRONZE : COL_CRIMSON);
+        graphics_fill_circle(ctx, GPoint(rx, ry), front ? 3 : 2);
+      }
+
+      // Bobbing crimson Oracle crystal with blinking inner eye-diamond
+      draw_diamond(ctx, cx, cy, 13, 21, COL_CRIMSON, COL_OBSIDIAN, 2);
+      int16_t eye_step = (int16_t)((s_oracle_anim_tick / 5) % 6);
+      int16_t eye_ry = (eye_step == 5) ? 2 : 7;
+      draw_diamond(ctx, cx, cy, 6, eye_ry, COL_CARD_BG, COL_OBSIDIAN, 1);
+      if (eye_ry > 2) {
+        graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
+        graphics_fill_circle(ctx, GPoint(cx, cy), 2);
+      }
+
+      // Staggered micro-pop corner sparkles (RxDev crisp line art)
+      uint8_t sp = (uint8_t)(s_oracle_anim_tick % 16);
+      graphics_context_set_stroke_color(ctx, (sp < 8) ? COL_CRIMSON : COL_BRONZE);
+      graphics_context_set_stroke_width(ctx, 1);
+      if (sp < 10) {
+        int16_t r0 = (int16_t)(2 + (sp / 3));
+        graphics_draw_line(ctx, GPoint(cx - 28 - r0, cy - 22), GPoint(cx - 28 + r0, cy - 22));
+        graphics_draw_line(ctx, GPoint(cx - 28, cy - 22 - r0), GPoint(cx - 28, cy - 22 + r0));
+      }
+      if (sp >= 6) {
+        int16_t r1 = (int16_t)(2 + ((sp - 6) / 3));
+        graphics_draw_line(ctx, GPoint(cx + 28 - r1, cy - 18), GPoint(cx + 28 + r1, cy - 18));
+        graphics_draw_line(ctx, GPoint(cx + 28, cy - 18 - r1), GPoint(cx + 28, cy - 18 + r1));
+      }
+
+      static const char *k_dots[4] = {
+        "Consulting Oracle",
+        "Consulting Oracle.",
+        "Consulting Oracle..",
+        "Consulting Oracle..."
+      };
       graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-      graphics_draw_text(ctx, "Consulting Oracle...", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(20, 96, EMERY_W - 40, 26),
+      graphics_draw_text(ctx, k_dots[(s_oracle_anim_tick / 10) & 3],
+                         fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(20, 152, EMERY_W - 40, 24),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      graphics_context_set_text_color(ctx, COL_SLATE);
+      graphics_draw_text(ctx, "Reading omens...",
+                         fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                         GRect(20, 176, EMERY_W - 40, 18),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     } else {
       for (uint8_t i = 0; i < st->oracle_count && i < 3; i++) {
@@ -1322,11 +1395,21 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
     s_sel_idx--;
     s_bounce_step = 5;
     maybe_trigger_inline_divider(s_sel_idx);
+    if (s_sel_idx == 0) {
+      s_top_bump_armed = true;
+      vibes_short_pulse();
+    }
   } else if (s_scroll_y > 2 || s_target_scroll_y > 0) {
     s_target_scroll_y = 0;
+    s_top_bump_armed = true;
+    vibes_short_pulse();
+  } else if (!s_top_bump_armed) {
+    s_top_bump_armed = true;
+    vibes_short_pulse();
   } else if (click_number_of_clicks_counted(r) <= 1) {
     s_shutter_open = true;
     s_shutter_sel = 0;
+    s_top_bump_armed = false;
   }
   update_scroll_target();
   kick_anim();
@@ -1359,6 +1442,7 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
       s_shutter_open = false;
     }
   } else if (s_sel_idx + 1 < st->quest_count) {
+    s_top_bump_armed = false;
     s_sel_idx++;
     s_bounce_step = 5;
     // Play inline day-divider animation ONCE when actually crossing onto the next day's quest
@@ -1418,7 +1502,9 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
   }
   if (s_shutter_open) {
     s_shutter_open = false;
+    s_top_bump_armed = false;
     if (s_shutter_sel == 0) {
+      s_oracle_anim_tick = 0;
       s_mode = ModeOracle;
       comm_send_consult_oracle();
     } else {
@@ -1507,6 +1593,12 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
             kick_anim();
           }
         }
+      } else if (s_touch_start_y <= 36 && dy > 16 && ady > adx) {
+        s_touch_in_compass = false;
+        s_shutter_open = true;
+        s_shutter_sel = 0;
+        s_top_bump_armed = false;
+        kick_anim();
       } else if (s_touch_in_compass && adx >= ady) {
         int16_t step_x = (int16_t)(ev->x - s_touch_prev_x);
         s_touch_prev_x = ev->x;
@@ -1517,11 +1609,14 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
           if (s_touch_started_at_home && next < -16) {
             s_shutter_open = true;
             s_shutter_sel = 0;
+            s_top_bump_armed = false;
             kick_anim();
           } else {
             s_sel_idx = 0;
           }
           next = 0;
+        } else if (next > 2) {
+          s_top_bump_armed = false;
         }
         int16_t ms = max_scroll_px();
         if (next > ms) next = ms;
@@ -1586,6 +1681,7 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
         s_shutter_open = false;
         if (ev->y < sy0 + 45) {
+          s_oracle_anim_tick = 0;
           s_mode = ModeOracle;
           comm_send_consult_oracle();
         } else {
@@ -1677,8 +1773,9 @@ void quest_overlay_show_chest(uint16_t xp_gain, uint8_t new_level, bool leveled_
 
 void quest_overlay_show_oracle(void) {
   s_oracle_sel = 0;
+  s_oracle_anim_tick = 0;
   s_mode = ModeOracle;
-  if (s_layer) layer_mark_dirty(s_layer);
+  kick_anim();
 }
 
 void quest_overlay_show_voice_preview(void) {

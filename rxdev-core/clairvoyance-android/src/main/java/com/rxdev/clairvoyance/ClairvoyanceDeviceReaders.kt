@@ -132,12 +132,14 @@ object ClairvoyanceDeviceReaders {
         return out
     }
 
-    fun readRecentSavedContactSms(context: Context, daysBack: Int = 7, maxMessages: Int = 20): List<String> {
+    fun readRecentSavedContactSms(context: Context, daysBack: Int = 14, maxMessages: Int = 30): List<String> {
         if (!hasSmsPerm(context)) return emptyList()
         val cutoff = System.currentTimeMillis() - daysBack * 24L * 60L * 60L * 1000L
         val fmt = SimpleDateFormat("MMM d", Locale.US)
-        val spamHints = Regex("(unsubscribe|promo|otp|verification code|your code is|bank alert|shipped|delivery update)", RegexOption.IGNORE_CASE)
-        val out = mutableListOf<String>()
+        val spamHints = Regex("(unsubscribe|promo|otp|verification code|your code is|bank alert|shipped|delivery update|reply stop)", RegexOption.IGNORE_CASE)
+        val hasContacts = hasContactsPerm(context)
+        val contactMatched = mutableListOf<String>()
+        val personalFallback = mutableListOf<String>()
         runCatching {
             context.contentResolver.query(
                 Telephony.Sms.Inbox.CONTENT_URI,
@@ -146,17 +148,29 @@ object ClairvoyanceDeviceReaders {
                 arrayOf(cutoff.toString()),
                 "${Telephony.Sms.DATE} DESC",
             )?.use { c ->
-                while (c.moveToNext() && out.size < maxMessages) {
+                var scanned = 0
+                while (c.moveToNext() && contactMatched.size < maxMessages && scanned < 250) {
+                    scanned++
                     val addr = c.getString(0)?.trim().orEmpty()
                     val body = c.getString(1)?.trim().orEmpty()
                     val dateMs = c.getLong(2)
                     if (body.length < 4 || spamHints.containsMatchIn(body)) continue
-                    val contactName = lookupContactName(context, addr) ?: continue
-                    out.add("[${fmt.format(Date(dateMs))}] $contactName: ${body.take(180)}")
+                    val contactName = if (hasContacts) lookupContactName(context, addr) else null
+                    if (contactName != null) {
+                        contactMatched.add("[${fmt.format(Date(dateMs))}] $contactName: ${body.take(180)}")
+                    } else if (personalFallback.size < maxMessages && isPersonalPhoneNumber(addr)) {
+                        personalFallback.add("[${fmt.format(Date(dateMs))}] $addr: ${body.take(180)}")
+                    }
                 }
             }
         }
-        return out
+        return if (contactMatched.isNotEmpty()) contactMatched else personalFallback
+    }
+
+    private fun isPersonalPhoneNumber(addr: String): Boolean {
+        if (addr.any { it.isLetter() }) return false
+        val digits = addr.filter { it.isDigit() }
+        return digits.length in 10..15
     }
 
     private fun lookupContactName(context: Context, phone: String): String? {
