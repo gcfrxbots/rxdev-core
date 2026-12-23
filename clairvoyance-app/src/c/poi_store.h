@@ -34,6 +34,7 @@ typedef struct {
 typedef struct {
   ClairvoyancePoi pois[MAX_POIS];
   uint8_t poi_count;
+  uint32_t poi_gen;
   ClairvoyanceQuest quests[MAX_QUESTS];
   uint8_t quest_count;
   uint32_t quest_gen;
@@ -62,6 +63,7 @@ void poi_store_unpack_batch(const uint8_t *data, uint16_t len);
 void poi_store_append_batch(const uint8_t *data, uint16_t len);
 void poi_store_unpack_quests(const uint8_t *data, uint16_t len, bool append);
 void poi_store_remove_quest(uint8_t idx);
+void poi_store_clear_active_quest(void);
 void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next);
 void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *title, const char *due, const char *loc);
 void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc);

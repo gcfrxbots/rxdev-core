@@ -1051,7 +1051,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
         }
 
         graphics_context_set_text_color(ctx, COL_SLATE_LT);
-        graphics_draw_text(ctx, q->due[0] ? q->due : "Active Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18),
+        graphics_draw_text(ctx, "Active Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18),
                            GRect(CARD_X + 2, qy + 2, CARD_W - 6, 19),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
@@ -1241,6 +1241,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
 
   // Clean zero-fade clip reveal: draw each element only once the unfurling roller clears it!
   const ClairvoyanceQuest *q = (s_sel_idx >= 0 && s_sel_idx < st->quest_count) ? &st->quests[s_sel_idx] : NULL;
+  bool is_act = (q != NULL) && ((q->flags & QUEST_FLAG_ACTIVE) != 0);
   if (q && unfurl_e > 15 && sheet_x < EMERY_W) {
     int16_t title_y = (int16_t)(sheet_top + 4);
     if (sheet_bot >= title_y + 24) {
@@ -1258,9 +1259,10 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
     }
     int16_t rew_y = (int16_t)(sheet_top + 66);
     if (sheet_bot >= rew_y + 14) {
+      uint16_t xp_rew = (q->flags & QUEST_FLAG_TEMP) ? 25 : (uint16_t)(100 * q->importance * q->importance);
       char reward[36];
       snprintf(reward, sizeof(reward), "+%u XP  ·  Priority %u",
-               (unsigned)(100 * q->importance * q->importance), (unsigned)q->importance);
+               (unsigned)xp_rew, (unsigned)q->importance);
       graphics_context_set_text_color(ctx, COL_SLATE);
       graphics_draw_text(ctx, reward, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                          GRect(sheet_x + 8, rew_y, sheet_w - 16, 16),
@@ -1277,6 +1279,8 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
     } else {
+      const char *btn0_label = is_act ? "Complete Quest" : "Set Active Quest";
+      const char *btn1_label = is_act ? "Set Inactive" : "Complete Quest";
       GRect act_btn = GRect(sheet_x + 6, sheet_top + 85, sheet_w - 12, 27);
       if (sheet_bot >= act_btn.origin.y + act_btn.size.h) {
         bool sel0 = (s_detail_btn_sel == 0);
@@ -1288,7 +1292,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
                        3, 4, COL_CARD_BG, COL_CARD_BG, 1);
         }
         graphics_context_set_text_color(ctx, sel0 ? COL_CARD_BG : COL_CRIMSON);
-        graphics_draw_text(ctx, "Set Active Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+        graphics_draw_text(ctx, btn0_label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                            GRect(act_btn.origin.x + 14, act_btn.origin.y + 2, act_btn.size.w - 18, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
@@ -1303,7 +1307,7 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
                        3, 4, COL_CARD_BG, COL_CARD_BG, 1);
         }
         graphics_context_set_text_color(ctx, sel1 ? COL_CARD_BG : COL_OBSIDIAN);
-        graphics_draw_text(ctx, "Complete Quest", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+        graphics_draw_text(ctx, btn1_label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                            GRect(done_btn.origin.x + 14, done_btn.origin.y + 2, done_btn.size.w - 18, 22),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
@@ -1323,14 +1327,21 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
 
     if (q && page_x < 40) {
       draw_hero_icon_animated(ctx, (int16_t)(page_x + 32), (int16_t)(hy + hh / 2), q, s_hero_tick);
-      graphics_context_set_text_color(ctx, COL_SLATE_LT);
-      graphics_draw_text(ctx, "QUEST", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                         GRect(page_x + 60, hy + 11, EMERY_W - 70, 16),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-      graphics_context_set_text_color(ctx, COL_CARD_BG);
-      graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(page_x + 60, hy + 27, EMERY_W - 70, 24),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      if (is_act) {
+        graphics_context_set_text_color(ctx, COL_CARD_BG);
+        graphics_draw_text(ctx, "Active Quest", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                           GRect(page_x + 60, hy + 14, EMERY_W - 70, 30),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      } else {
+        graphics_context_set_text_color(ctx, COL_SLATE_LT);
+        graphics_draw_text(ctx, "QUEST", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(page_x + 60, hy + 11, EMERY_W - 70, 16),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+        graphics_context_set_text_color(ctx, COL_CARD_BG);
+        graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(page_x + 60, hy + 27, EMERY_W - 70, 24),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      }
     }
   }
 
@@ -1562,7 +1573,7 @@ static void complete_selected_quest(bool skip_check) {
     kick_anim();
     return;
   }
-  uint16_t gain = (uint16_t)(100 * q->importance * q->importance);
+  uint16_t gain = (q->flags & QUEST_FLAG_TEMP) ? 25 : (uint16_t)(100 * q->importance * q->importance);
   uint8_t cur_lvl = st->xp_level;
   comm_send_complete_quest((uint8_t)s_sel_idx);
   poi_store_remove_quest((uint8_t)s_sel_idx);
@@ -1592,6 +1603,19 @@ static void open_detail_for_selected(void) {
 static void close_detail_animated(void) {
   s_leaving_detail = true;
   kick_anim();
+}
+
+static bool selected_quest_is_active(void) {
+  const ClairvoyanceState *st = poi_store_get();
+  if (s_sel_idx < 0 || s_sel_idx >= st->quest_count) return false;
+  return (st->quests[s_sel_idx].flags & QUEST_FLAG_ACTIVE) != 0;
+}
+
+static void deactivate_selected_quest(void) {
+  comm_send_set_active_quest(0xFF);
+  poi_store_clear_active_quest();
+  vibes_short_pulse();
+  close_detail_animated();
 }
 
 static void up_click(ClickRecognizerRef r, void *ctx) {
@@ -1697,12 +1721,21 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
     return;
   }
   if (s_mode == ModeDetail) {
-    if (s_detail_btn_sel == 0) {
-      comm_send_set_active_quest((uint8_t)s_sel_idx);
-      vibes_short_pulse();
-      close_detail_animated();
+    bool is_act = selected_quest_is_active();
+    if (is_act) {
+      if (s_detail_btn_sel == 0) {
+        complete_selected_quest(false);
+      } else {
+        deactivate_selected_quest();
+      }
     } else {
-      complete_selected_quest(false);
+      if (s_detail_btn_sel == 0) {
+        comm_send_set_active_quest((uint8_t)s_sel_idx);
+        vibes_short_pulse();
+        close_detail_animated();
+      } else {
+        complete_selected_quest(false);
+      }
     }
     return;
   }
@@ -1742,9 +1775,13 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
 static void select_long_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   if (s_mode == ModeDetail) {
-    comm_send_set_active_quest((uint8_t)s_sel_idx);
-    vibes_short_pulse();
-    close_detail_animated();
+    if (selected_quest_is_active()) {
+      complete_selected_quest(false);
+    } else {
+      comm_send_set_active_quest((uint8_t)s_sel_idx);
+      vibes_short_pulse();
+      close_detail_animated();
+    }
   }
 }
 
@@ -1931,18 +1968,36 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
       }
       s_pending_dest_poi_idx = -1;
       s_mode = ModeList;
+    } else if (s_mode == ModeConfirmOffLoc) {
+      int16_t sheet_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 11);
+      int16_t box_top = (int16_t)(sheet_top + 96);
+      int16_t box_bot = (int16_t)(box_top + 38);
+      if (ev->y >= box_top && ev->y <= box_bot) {
+        complete_selected_quest(true);
+      } else {
+        s_mode = ModeDetail;
+      }
     } else if (s_mode == ModeDetail) {
       int16_t sheet_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 11);
       int16_t btn1_top = (int16_t)(sheet_top + 85);
       int16_t btn1_bot = (int16_t)(btn1_top + 27);
       int16_t btn2_top = (int16_t)(sheet_top + 116);
       int16_t btn2_bot = (int16_t)(btn2_top + 27);
+      bool is_act = selected_quest_is_active();
       if (ev->y >= btn1_top && ev->y <= btn1_bot) {
-        comm_send_set_active_quest((uint8_t)s_sel_idx);
-        vibes_short_pulse();
-        close_detail_animated();
+        if (is_act) {
+          complete_selected_quest(false);
+        } else {
+          comm_send_set_active_quest((uint8_t)s_sel_idx);
+          vibes_short_pulse();
+          close_detail_animated();
+        }
       } else if (ev->y >= btn2_top && ev->y <= btn2_bot) {
-        complete_selected_quest(false);
+        if (is_act) {
+          deactivate_selected_quest();
+        } else {
+          complete_selected_quest(false);
+        }
       }
     } else if (s_mode == ModeList && s_shutter_open) {
       if (ev->y <= s_shutter_y) {

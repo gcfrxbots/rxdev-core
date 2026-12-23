@@ -83,7 +83,11 @@ class ClairvoyancePebbleBridge(
             ClairvoyanceProtocol.MSG_W2P_CLEAR_DEST -> repo.clearTempDestination()
             ClairvoyanceProtocol.MSG_W2P_SET_ACTIVE_QUEST -> {
                 val idx = readIdx(data) ?: return
-                repo.uiState.value.quests.getOrNull(idx)?.let { repo.setActiveQuest(it.id) }
+                if (idx == 0xFF) {
+                    repo.clearActiveQuest()
+                } else {
+                    repo.uiState.value.quests.getOrNull(idx)?.let { repo.setActiveQuest(it.id) }
+                }
             }
             ClairvoyanceProtocol.MSG_W2P_COMPLETE_QUEST -> {
                 val idx = readIdx(data) ?: return

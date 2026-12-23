@@ -85,6 +85,12 @@ static CirclePoi s_circle[MAX_POIS];
 static CirclePoi s_admitted[MAX_POIS];
 static VisiblePoi s_placed[MAX_POIS];
 
+// Cached full-360 admitted POI set (recomputed only when POI batch/range/mode changes)
+static uint8_t s_admit_count = 0;
+static uint32_t s_admit_poi_gen = 0;
+static uint16_t s_admit_range_m = 0;
+static bool s_admit_band_mode = false;
+
 static int32_t wrap_tenth(int32_t deg_tenth) {
   int32_t m = deg_tenth % 3600;
   return (m < 0) ? (m + 3600) : m;
@@ -739,107 +745,116 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   }
 
   // 1) Evaluate ALL in-range POIs across the FULL 360-deg circle before FOV clipping.
-  // Keeping anti-overlap heading-independent guarantees icons never morph as you turn!
-  uint8_t circle_count = 0;
-
+  // Cached by (poi_gen, effective_range, band_mode) so 30Hz compass frames skip O(N^2) sort & anti-overlap.
   uint16_t effective_range = (s_display_range_m >= 50) ? s_display_range_m : 500;
-  for (uint8_t i = 0; i < st->poi_count && i < MAX_POIS; i++) {
-    const ClairvoyancePoi *poi = &st->pois[i];
-    int16_t base_sz;
-    uint8_t base_op;
+  if (st->poi_gen != s_admit_poi_gen ||
+      effective_range != s_admit_range_m ||
+      band_mode != s_admit_band_mode) {
+    uint8_t circle_count = 0;
+    for (uint8_t i = 0; i < st->poi_count && i < MAX_POIS; i++) {
+      const ClairvoyancePoi *poi = &st->pois[i];
+      int16_t base_sz;
+      uint8_t base_op;
 
-    if (poi->is_destination) {
-      int32_t capped = (poi->dist_m < effective_range) ? poi->dist_m : effective_range;
-      int32_t close_pct = 100 - (capped * 100) / effective_range;
-      base_sz = (int16_t)(28 + (close_pct * 24) / 100);
-      base_op = 100;
-    } else if (poi->is_parking || poi->is_home) {
-      int32_t capped = (poi->dist_m < effective_range) ? poi->dist_m : effective_range;
-      int32_t close_pct = 100 - (capped * 100) / effective_range;
-      base_sz = (int16_t)(30 + (close_pct * 18) / 100);
-      base_op = 100;
-    } else {
-      if (poi->dist_m <= effective_range) {
-        int32_t closeness_pct = 100 - ((int32_t)poi->dist_m * 100) / effective_range;
-        base_sz = (int16_t)(26 + (closeness_pct * 26) / 100);
-        base_op = (uint8_t)(65 + (closeness_pct * 35) / 100);
+      if (poi->is_destination) {
+        int32_t capped = (poi->dist_m < effective_range) ? poi->dist_m : effective_range;
+        int32_t close_pct = 100 - (capped * 100) / effective_range;
+        base_sz = (int16_t)(28 + (close_pct * 24) / 100);
+        base_op = 100;
+      } else if (poi->is_parking || poi->is_home) {
+        int32_t capped = (poi->dist_m < effective_range) ? poi->dist_m : effective_range;
+        int32_t close_pct = 100 - (capped * 100) / effective_range;
+        base_sz = (int16_t)(30 + (close_pct * 18) / 100);
+        base_op = 100;
       } else {
-        int32_t fade_span = effective_range / 4;
-        if (fade_span < 50) fade_span = 50;
-        int32_t over = (int32_t)poi->dist_m - effective_range;
-        if (over >= fade_span) continue;
-        base_sz = (int16_t)(26 - (over * 16) / fade_span);
-        base_op = (uint8_t)(65 - (over * 50) / fade_span);
-        if (base_sz < 10 || base_op < 15) continue;
+        if (poi->dist_m <= effective_range) {
+          int32_t closeness_pct = 100 - ((int32_t)poi->dist_m * 100) / effective_range;
+          base_sz = (int16_t)(26 + (closeness_pct * 26) / 100);
+          base_op = (uint8_t)(65 + (closeness_pct * 35) / 100);
+        } else {
+          int32_t fade_span = effective_range / 4;
+          if (fade_span < 50) fade_span = 50;
+          int32_t over = (int32_t)poi->dist_m - effective_range;
+          if (over >= fade_span) continue;
+          base_sz = (int16_t)(26 - (over * 16) / fade_span);
+          base_op = (uint8_t)(65 - (over * 50) / fade_span);
+          if (base_sz < 10 || base_op < 15) continue;
+        }
       }
+
+      if (band_mode) {
+        base_sz = (int16_t)((base_sz * 5) / 6);
+        if (base_sz < 20) base_sz = 20;
+        if (base_sz > 32) base_sz = 32;
+      }
+
+      s_circle[circle_count++] = (CirclePoi){
+        .idx = i,
+        .base_size = base_sz,
+        .opacity_pct = base_op,
+        .bearing_tenth = (int32_t)poi->bearing_deg * 10,
+        .rank = poi->priority_rank,
+        .icon_id = poi->icon_id,
+        .is_dest = poi->is_destination,
+        .is_parking = poi->is_parking,
+        .is_home = poi->is_home,
+      };
     }
 
-    if (band_mode) {
-      base_sz = (int16_t)((base_sz * 5) / 6);
-      if (base_sz < 20) base_sz = 20;
-      if (base_sz > 32) base_sz = 32;
-    }
-
-    s_circle[circle_count++] = (CirclePoi){
-      .idx = i,
-      .base_size = base_sz,
-      .opacity_pct = base_op,
-      .bearing_tenth = (int32_t)poi->bearing_deg * 10,
-      .rank = poi->priority_rank,
-      .icon_id = poi->icon_id,
-      .is_dest = poi->is_destination,
-      .is_parking = poi->is_parking,
-      .is_home = poi->is_home,
-    };
-  }
-
-  // Deterministic full-360 sort: Destination -> Parking -> Home -> Priority Rank -> Closest Distance
-  for (uint8_t i = 0; i + 1 < circle_count; i++) {
-    for (uint8_t j = i + 1; j < circle_count; j++) {
-      const CirclePoi *a = &s_circle[i];
-      const CirclePoi *b = &s_circle[j];
-      bool swap = false;
-      if (a->is_dest != b->is_dest) {
-        swap = b->is_dest;
-      } else if (a->is_parking != b->is_parking) {
-        swap = b->is_parking;
-      } else if (a->is_home != b->is_home) {
-        swap = b->is_home;
-      } else if (a->rank != b->rank) {
-        swap = (b->rank < a->rank);
-      } else if (st->pois[a->idx].dist_m != st->pois[b->idx].dist_m) {
-        swap = (st->pois[b->idx].dist_m < st->pois[a->idx].dist_m);
-      }
-      if (swap) {
-        CirclePoi tmp = s_circle[i];
-        s_circle[i] = s_circle[j];
-        s_circle[j] = tmp;
-      }
-    }
-  }
-
-  // Full-360 circular anti-overlap (<= 15% overlap; Destination, Parking & Home never evicted,
-  // and normal POIs collide against them so nothing pops in beside/under a pinned marker)
-  uint8_t admit_count = 0;
-  for (uint8_t i = 0; i < circle_count; i++) {
-    const CirclePoi *cand = &s_circle[i];
-    bool collides = false;
-    if (!cand->is_dest && !cand->is_parking && !cand->is_home) {
-      for (uint8_t p = 0; p < admit_count; p++) {
-        int32_t sep_tenth = shortest_arc_tenth(cand->bearing_tenth, s_admitted[p].bearing_tenth);
-        if (sep_tenth < 0) sep_tenth = -sep_tenth;
-        int16_t sep_px = (int16_t)((sep_tenth * 20) / 90);
-        int16_t min_sep = (int16_t)(((cand->base_size + s_admitted[p].base_size) * 85) / 200);
-        if (sep_px < min_sep) {
-          collides = true;
-          break;
+    // Deterministic full-360 sort: Destination -> Parking -> Home -> Priority Rank -> Closest Distance
+    for (uint8_t i = 0; i + 1 < circle_count; i++) {
+      for (uint8_t j = i + 1; j < circle_count; j++) {
+        const CirclePoi *a = &s_circle[i];
+        const CirclePoi *b = &s_circle[j];
+        bool swap = false;
+        if (a->is_dest != b->is_dest) {
+          swap = b->is_dest;
+        } else if (a->is_parking != b->is_parking) {
+          swap = b->is_parking;
+        } else if (a->is_home != b->is_home) {
+          swap = b->is_home;
+        } else if (a->rank != b->rank) {
+          swap = (b->rank < a->rank);
+        } else if (st->pois[a->idx].dist_m != st->pois[b->idx].dist_m) {
+          swap = (st->pois[b->idx].dist_m < st->pois[a->idx].dist_m);
+        }
+        if (swap) {
+          CirclePoi tmp = s_circle[i];
+          s_circle[i] = s_circle[j];
+          s_circle[j] = tmp;
         }
       }
     }
-    if (!collides) {
-      s_admitted[admit_count++] = *cand;
+
+    // Full-360 circular anti-overlap (<= 15% overlap; Destination, Parking & Home never evicted,
+    // and normal POIs collide against them so nothing pops in beside/under a pinned marker)
+    uint8_t new_admit_count = 0;
+    for (uint8_t i = 0; i < circle_count; i++) {
+      const CirclePoi *cand = &s_circle[i];
+      bool collides = false;
+      if (!cand->is_dest && !cand->is_parking && !cand->is_home) {
+        for (uint8_t p = 0; p < new_admit_count; p++) {
+          int32_t sep_tenth = shortest_arc_tenth(cand->bearing_tenth, s_admitted[p].bearing_tenth);
+          if (sep_tenth < 0) sep_tenth = -sep_tenth;
+          int16_t sep_px = (int16_t)((sep_tenth * 20) / 90);
+          int16_t min_sep = (int16_t)(((cand->base_size + s_admitted[p].base_size) * 85) / 200);
+          if (sep_px < min_sep) {
+            collides = true;
+            break;
+          }
+        }
+      }
+      if (!collides) {
+        s_admitted[new_admit_count++] = *cand;
+      }
     }
+
+    s_admit_count = new_admit_count;
+    s_admit_poi_gen = st->poi_gen;
+    s_admit_range_m = effective_range;
+    s_admit_band_mode = band_mode;
   }
+  uint8_t admit_count = s_admit_count;
 
   // 2) Project admitted POIs onto the visible FOV with smooth edge enter/exit scale & opacity
   uint8_t vis_count = 0;

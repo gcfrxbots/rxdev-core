@@ -1060,6 +1060,19 @@ class ClairvoyanceRepository(
         }
     }
 
+    fun clearActiveQuest() {
+        val next = store.update { it.copy(activeQuestId = null, lastNotifiedQuestId = null) }
+        _uiState.update {
+            it.copy(
+                settings = next,
+                quests = sortQuests(it.quests, null, next.sortMode),
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            refreshAll(pushToWatch = true, forcePushToWatch = true)
+        }
+    }
+
     fun addManualQuest(title: String, notes: String = "", importance: Int = 2, dueEpochMs: Long = System.currentTimeMillis() + 86_400_000L, location: CvPlace? = null) {
         val clean = title.trim()
         if (clean.isEmpty()) return
@@ -2369,16 +2382,20 @@ class ClairvoyanceRepository(
             _uiState.update { it.copy(watchSyncStatus = "Pebble bridge unavailable.") }
             return false
         }
+        if (_uiState.value.userLat == null || _uiState.value.userLon == null) {
+            updateLastKnownLocation()
+        }
         val st = _uiState.value
         val activeId = st.settings.activeQuestId
         val summaries = st.quests.take(ClairvoyanceProtocol.MAX_QUESTS_PROTOCOL).map { q ->
+            val isActive = q.id == activeId
             ClairvoyanceProtocol.QuestSummary(
                 id = q.id,
                 title = q.title,
-                dueLabel = q.dueLabel,
+                dueLabel = if (isActive) "Active Quest" else q.dueLabel,
                 locationLabel = q.location?.label ?: "Home",
                 importance = q.importance,
-                isActive = q.id == activeId,
+                isActive = isActive,
                 hasLocation = q.location != null,
                 atLocation = isUserAtQuest(q),
                 isHome = q.location?.isHome == true,

@@ -64,6 +64,7 @@ void poi_store_init(void) {
 
   // Restore last-synced quests immediately on launch (never show fake placeholder quests).
   load_cached_quests();
+  s_state.poi_gen = 1;
   s_state.quest_gen = 1;
 }
 
@@ -125,11 +126,13 @@ void poi_store_unpack_batch(const uint8_t *data, uint16_t len) {
   if (!data || len < 1) return;
   s_state.poi_count = 0;
   unpack_records_into(data, len, 0);
+  s_state.poi_gen++;
 }
 
 void poi_store_append_batch(const uint8_t *data, uint16_t len) {
   if (!data || len < 1) return;
   unpack_records_into(data, len, s_state.poi_count);
+  s_state.poi_gen++;
 }
 
 void poi_store_set_max_pois(uint8_t max_pois) {
@@ -159,6 +162,7 @@ void poi_store_set_state(int16_t declination_deg, uint16_t range_m,
   s_state.range_m = (range_m >= 50) ? range_m : 500;
   s_state.speed_tier = speed_tier;
   poi_store_set_heading_mode(heading_mode);
+  s_state.poi_gen++;
 }
 
 void poi_store_set_phone_heading(uint16_t heading_deg) {
@@ -224,6 +228,20 @@ void poi_store_remove_quest(uint8_t idx) {
   s_state.quest_count--;
   s_state.quest_gen++;
   persist_cached_quests();
+}
+
+void poi_store_clear_active_quest(void) {
+  bool changed = false;
+  for (uint8_t i = 0; i < s_state.quest_count; i++) {
+    if (s_state.quests[i].flags & QUEST_FLAG_ACTIVE) {
+      s_state.quests[i].flags &= (uint8_t)~QUEST_FLAG_ACTIVE;
+      changed = true;
+    }
+  }
+  if (changed) {
+    s_state.quest_gen++;
+    persist_cached_quests();
+  }
 }
 
 void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next) {
