@@ -372,4 +372,42 @@ class GeminiLocationClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun parseQuestRefinements_parsesPartialUpdatesAndSkipsNoOps() {
+        val raw = """
+            ```json
+            [
+              {
+                "id": "cal_123",
+                "suggestedTitle": "Doctor Appointment w/ Dr. Patel",
+                "suggestedImportance": 4,
+                "suggestedDue": "Dec 28 2:30 PM",
+                "suggestedDueIso": "2026-12-28T14:30",
+                "suggestedKind": "PLACE",
+                "suggestedLocationLabel": "Oakwood Medical Center",
+                "queries": ["123 Oak St, Richmond VA"],
+                "reason": "Email from Oakwood Medical confirmed Dec 28 at 2:30 PM"
+              },
+              {
+                "id": "cal_noop",
+                "suggestedTitle": null,
+                "suggestedImportance": null,
+                "reason": "Already accurate"
+              }
+            ]
+            ```
+        """.trimIndent()
+        val parsed = client.parseQuestRefinements(raw)
+        assertEquals(1, parsed.size)
+        val r = parsed[0]
+        assertEquals("cal_123", r.id)
+        assertEquals("Doctor Appointment w/ Dr. Patel", r.suggestedTitle)
+        assertEquals(4, r.suggestedImportance)
+        assertEquals("Dec 28 2:30 PM", r.suggestedDueLabel)
+        assertEquals(GeminiLocationClient.InferredKind.PLACE, r.suggestedKind)
+        assertEquals("Oakwood Medical Center", r.suggestedLocationLabel)
+        assertEquals(listOf("123 Oak St, Richmond VA"), r.suggestedQueries)
+        assertTrue(r.suggestedDueEpochMs != null && r.suggestedDueEpochMs > 0L)
+    }
 }

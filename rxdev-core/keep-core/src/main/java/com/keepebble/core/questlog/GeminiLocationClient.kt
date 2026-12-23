@@ -74,6 +74,20 @@ class GeminiLocationClient(
         val importance: Int = 2,
     )
 
+    data class QuestRefinement(
+        val id: String,
+        val currentTitle: String = "",
+        val suggestedTitle: String? = null,
+        val suggestedImportance: Int? = null,
+        val suggestedDueLabel: String? = null,
+        val suggestedDueEpochMs: Long? = null,
+        val suggestedKind: InferredKind? = null,
+        val suggestedLocationLabel: String? = null,
+        val suggestedQueries: List<String> = emptyList(),
+        val suggestedLocationCategory: String = "",
+        val reason: String = "",
+    )
+
     data class ResolvedUserPlace(
         val label: String,
         val queries: List<String>,
@@ -292,9 +306,11 @@ class GeminiLocationClient(
         val prompt = """
             You are a proactive personal quest recommender for a smartwatch task list app.
             Current local date/time: $nowStr.
-            Analyze the user's recent personal text messages, recent emails, calendar events, and contacts to suggest up to 10 NEW actionable tasks, errands, appointments, replies, bills, or follow-ups they haven't added yet.
-            Look carefully for real-world actions implied by messages or emails (e.g. requests from family/friends, errands to run, appointments to prepare for, packages/pickups, bills due, RSVPs, calls/replies needed).
-            STRICTLY IGNORE spam, marketing, newsletters, OTP codes, and generic promotional blasts.
+            Analyze the user's recent personal text messages, recent emails, calendar events, and contacts to suggest up to 8 of the MOST OBVIOUS, concrete, actionable NEW tasks, errands, appointments, replies, bills, or follow-ups they haven't added yet.
+
+            PRIORITIZATION & FILTERING (CRITICAL):
+            - Rank the most OBVIOUS, pressing, directly actionable requests FIRST (e.g. "Can you go buy cheese?" -> high priority; "Dentist appointment Dec 28 at 2pm" -> high priority; "Pay electric bill due Friday" -> high priority).
+            - STRICTLY IGNORE spam, marketing, newsletters, OTP codes, generic promotional blasts, AND passive low-urgency informational alerts like "Package delivered", "Your order shipped", receipts, or FYI updates that do not require clear user action.
 
             IMPORTANCE RULES:
             - Assign "importance" from 1 to 5 (1 = tiny simple chore, 2 = routine errand, 3 = normal priority, 4 = important deadline/appointment, 5 = crucial/urgent).
@@ -319,7 +335,7 @@ class GeminiLocationClient(
             Upcoming Calendar: ${JSONArrayString(calendarTitles.take(20))}
             Contacts with addresses: ${JSONArrayString(contactAddresses.take(20))}
 
-            Return ONLY a JSON array of up to 10 objects:
+            Return ONLY a JSON array of up to 8 objects, ordered from MOST obvious/pressing to least:
             [
               {
                 "title": "<short actionable task, e.g. 'Buy cheese'>",
@@ -338,6 +354,73 @@ class GeminiLocationClient(
         """.trimIndent()
 
         callGeminiWithParser(key, prompt) { parseRecommendedQuests(it) }
+    }
+
+    suspend fun reassessExistingQuests(
+        apiKey: String,
+        quests: List<QuestInput>,
+        smsSnippets: List<String>,
+        gmailSnippets: List<String>,
+        contactAddresses: List<String>,
+        homeLabel: String?,
+        nearLat: Double?,
+        nearLon: Double?,
+        learnedPlaceLabels: List<String>,
+    ): Result<List<QuestRefinement>> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Missing Gemini API key"))
+        if (quests.isEmpty()) return@withContext Result.success(emptyList())
+
+        val questsJson = buildJsonArray {
+            for (q in quests.take(40)) {
+                add(
+                    buildJsonObject {
+                        put("id", q.id)
+                        put("title", q.title)
+                        if (q.description.isNotBlank()) put("notes", q.description.take(200))
+                        if (q.dueLabel.isNotBlank()) put("due", q.dueLabel)
+                        if (q.existingLocationHint.isNotBlank()) put("location", q.existingLocationHint)
+                    },
+                )
+            }
+        }
+        val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date())
+        val prompt = """
+            You are an RPG quest journal assistant reviewing EXISTING quests to make them clearer, more accurate, and better located.
+            Current local date/time: $nowStr.
+            Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
+            Home label: ${homeLabel ?: "Home"}
+            Known user places: ${learnedPlaceLabels.distinct().take(15).joinToString(", ")}
+            Recent text messages (past 2-3 weeks): ${JSONArrayString(smsSnippets.take(200))}
+            Recent Gmail emails: ${JSONArrayString(gmailSnippets.take(20))}
+            Contacts with addresses: ${JSONArrayString(contactAddresses.take(20))}
+
+            Existing quests to review:
+            $questsJson
+
+            For each quest where you found a MEANINGFUL improvement (e.g. a specific date/time or business/address from texts/emails, a clearer concise title, a more accurate importance 1-5, or fixing a missing/wrong location), propose a refinement.
+            SKIP quests that are already clear, accurate, and properly located — do NOT invent pointless edits.
+            Use null or omit any field that should NOT change.
+
+            Return ONLY a JSON array of refinement objects:
+            [
+              {
+                "id": "<exact quest id from input>",
+                "suggestedTitle": "<cleaner title or null>",
+                "suggestedImportance": 1..5 or null,
+                "suggestedDue": "<human date label e.g. 'Dec 28 2:00 PM' or null>",
+                "suggestedDueIso": "<ISO local datetime yyyy-MM-ddTHH:mm or null>",
+                "suggestedKind": "HOME" | "PLACE" | null,
+                "suggestedLocationLabel": "<specific business/place name or 'Home' or null>",
+                "suggestedLocationCategory": "<short category or ''>",
+                "queries": ["<exact address or local OSM search query>"],
+                "reason": "<brief explanation citing the text/email/context if found>"
+              }
+            ]
+        """.trimIndent()
+
+        callGeminiWithParser(key, prompt) { parseQuestRefinements(it) }
     }
 
     suspend fun parseVoiceQuest(
@@ -1017,6 +1100,80 @@ class GeminiLocationClient(
                     needsLocationPrompt = needsPrompt,
                     locationPromptQuestion = locationPromptQuestion,
                     importance = importance,
+                ),
+            )
+        }
+        return out
+    }
+
+    internal fun parseQuestRefinements(jsonText: String): List<QuestRefinement> {
+        var cleaned = jsonText.trim()
+        val fenceMatch = Regex("""```(?:json)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE).find(cleaned)
+        if (fenceMatch != null) {
+            cleaned = fenceMatch.groupValues[1].trim()
+        }
+        val firstBracket = cleaned.indexOf('[')
+        val lastBracket = cleaned.lastIndexOf(']')
+        val firstBrace = cleaned.indexOf('{')
+        val lastBrace = cleaned.lastIndexOf('}')
+        cleaned = when {
+            firstBracket >= 0 && lastBracket > firstBracket && (firstBrace < 0 || firstBracket < firstBrace) ->
+                cleaned.substring(firstBracket, lastBracket + 1)
+            firstBrace >= 0 && lastBrace > firstBrace ->
+                cleaned.substring(firstBrace, lastBrace + 1)
+            else -> cleaned
+        }
+        val rootEl = runCatching { json.parseToJsonElement(cleaned) }.getOrNull() ?: return emptyList()
+        val arr = when (rootEl) {
+            is JsonArray -> rootEl
+            else -> runCatching {
+                rootEl.jsonObject.values.firstOrNull { it is JsonArray }?.jsonArray
+            }.getOrNull()
+        } ?: return emptyList()
+        val out = mutableListOf<QuestRefinement>()
+        for (el in arr) {
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: continue
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (id.isEmpty()) continue
+            val title = obj["suggestedTitle"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val imp = obj["suggestedImportance"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { !it.equals("null", ignoreCase = true) }
+                ?.toIntOrNull()?.coerceIn(1, 5)
+            val due = obj["suggestedDue"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val dueIso = obj["suggestedDueIso"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }.orEmpty()
+            val dueMs = parseDueIso(dueIso)
+            val kind = when (obj["suggestedKind"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()) {
+                "HOME" -> InferredKind.HOME
+                "PLACE" -> InferredKind.PLACE
+                else -> null
+            }
+            val locLabel = obj["suggestedLocationLabel"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val locCat = obj["suggestedLocationCategory"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { !it.equals("null", ignoreCase = true) }.orEmpty()
+            val reason = obj["reason"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val queries = obj["queries"]?.let { qEl ->
+                runCatching { qEl.jsonArray }.getOrNull()
+            }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: emptyList()
+            if (title == null && imp == null && due == null && dueMs == null && kind == null && locLabel == null && queries.isEmpty()) {
+                continue
+            }
+            out.add(
+                QuestRefinement(
+                    id = id,
+                    suggestedTitle = title,
+                    suggestedImportance = imp,
+                    suggestedDueLabel = due,
+                    suggestedDueEpochMs = dueMs,
+                    suggestedKind = kind,
+                    suggestedLocationLabel = locLabel,
+                    suggestedQueries = queries,
+                    suggestedLocationCategory = locCat,
+                    reason = reason,
                 ),
             )
         }

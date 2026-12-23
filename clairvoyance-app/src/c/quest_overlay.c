@@ -9,15 +9,15 @@
 
 #define EMERY_W       200
 #define EMERY_H       228
-#define COMPASS_H     53
-#define XP_BAR_H      14
-#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 67px compact top header
+#define COMPASS_H     58
+#define XP_BAR_H      12
+#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 70px compact top header
 #define RAIL_W        6
 #define RAIL_X        (EMERY_W - RAIL_W)     // 194
 #define CARD_X        10
 #define CARD_W        (EMERY_W - 34)         // 166
-#define ROW_H         66
-#define ROW_H_2LINE   86
+#define ROW_H         68
+#define ROW_H_2LINE   92
 #define DIV_H         28
 #define SHUTTER_H     74
 #define DETAIL_HDR_H  62
@@ -86,8 +86,12 @@ static bool s_touch_hit_top_this_gesture = false;
 static bool s_touch_started_shutter_open = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
+static int16_t s_touch_drag_origin_y = 0;
 static int16_t s_touch_start_scroll = 0;
 static int16_t s_touch_prev_x = 0;
+static int16_t s_touch_prev_y = 0;
+static int16_t s_touch_vel_y = 0;
+static bool s_touch_inertia = false;
 #endif
 
 static void stop_timer(void) {
@@ -164,6 +168,73 @@ static void divider_label_for_index(const ClairvoyanceState *st, uint8_t idx, ch
   extract_day_bucket(st ? st->quests[idx].due : "", out, out_sz);
 }
 
+// Split quest title cleanly into 1 or 2 tight-spaced lines for GOTHIC_24_BOLD
+static bool split_title_lines(const char *title, int16_t max_w,
+                              char *l1, size_t l1_sz, char *l2, size_t l2_sz) {
+  l1[0] = '\0';
+  l2[0] = '\0';
+  if (!title || !title[0]) return false;
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  GSize full = graphics_text_layout_get_content_size(
+      title, font, GRect(0, 0, max_w, 64), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+  if (full.h <= 28) {
+    strncpy(l1, title, l1_sz - 1);
+    l1[l1_sz - 1] = '\0';
+    return false;
+  }
+  size_t len = strlen(title);
+  size_t best_split = 0;
+  char probe[64];
+  for (size_t i = 1; i < len && i < sizeof(probe) - 1; i++) {
+    if (title[i] != ' ') continue;
+    memcpy(probe, title, i);
+    probe[i] = '\0';
+    GSize sz = graphics_text_layout_get_content_size(
+        probe, font, GRect(0, 0, max_w, 64), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+    if (sz.h <= 28) {
+      best_split = i;
+    } else {
+      break;
+    }
+  }
+  if (best_split == 0) {
+    for (size_t i = 1; i < len && i < sizeof(probe) - 1; i++) {
+      memcpy(probe, title, i);
+      probe[i] = '\0';
+      GSize sz = graphics_text_layout_get_content_size(
+          probe, font, GRect(0, 0, max_w, 64), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+      if (sz.h <= 28) best_split = i; else break;
+    }
+    if (best_split == 0) best_split = (len > 10) ? 10 : len;
+  }
+  size_t copy1 = (best_split < l1_sz - 1) ? best_split : (l1_sz - 1);
+  memcpy(l1, title, copy1);
+  l1[copy1] = '\0';
+  const char *rest = title + best_split;
+  while (*rest == ' ') rest++;
+  strncpy(l2, rest, l2_sz - 1);
+  l2[l2_sz - 1] = '\0';
+  return (l2[0] != '\0');
+}
+
+static void draw_quest_title_tight(GContext *ctx, const char *title, int16_t x, int16_t y,
+                                   int16_t w, bool two_line) {
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  if (!two_line) {
+    graphics_draw_text(ctx, title, font, GRect(x, y, w, 28),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    return;
+  }
+  char l1[48], l2[48];
+  bool split = split_title_lines(title, w, l1, sizeof(l1), l2, sizeof(l2));
+  graphics_draw_text(ctx, l1, font, GRect(x, y, w, 28),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  if (split && l2[0]) {
+    graphics_draw_text(ctx, l2, font, GRect(x, (int16_t)(y + 20), w, 28),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+}
+
 static int16_t quest_row_height(const ClairvoyanceState *st, uint8_t idx) {
   if (!st || idx >= st->quest_count) return ROW_H;
   const ClairvoyanceQuest *q = &st->quests[idx];
@@ -173,7 +244,7 @@ static int16_t quest_row_height(const ClairvoyanceState *st, uint8_t idx) {
   GSize sz = graphics_text_layout_get_content_size(
       q->title,
       fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-      GRect(0, 0, title_w, 56),
+      GRect(0, 0, title_w, 64),
       GTextOverflowModeWordWrap,
       GTextAlignmentLeft);
   return (sz.h > 28) ? ROW_H_2LINE : ROW_H;
@@ -345,21 +416,21 @@ static void draw_importance_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t 
   }
 }
 
-// Compact rounded wave lump seamlessly fused into the slimmer 6px crimson right rail
+// Soft-tipped crimson diamond fused cleanly into the 6px right rail
 static void draw_smooth_rail_lump_at(GContext *ctx, int16_t rail_x, int16_t cy, int16_t extra_pop) {
-  static const int8_t k_curve[14] = {
-    9, 9, 9, 9, 8, 8, 7, 6, 5, 4, 3, 2, 1, 0
+  static const int8_t k_diamond[15] = {
+    12, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 1
   };
-  if (rail_x >= EMERY_W + 9) return;
+  if (rail_x >= EMERY_W + 12) return;
   graphics_context_set_stroke_color(ctx, COL_CRIMSON);
   graphics_context_set_stroke_width(ctx, 1);
-  for (int16_t dy = -13; dy <= 13; dy++) {
+  for (int16_t dy = -14; dy <= 14; dy++) {
     int16_t py = (int16_t)(cy + dy);
     if (py < 0 || py >= EMERY_H) continue;
     int16_t ady = (dy < 0) ? -dy : dy;
-    int16_t w = k_curve[ady];
+    int16_t w = k_diamond[ady];
     if (w > 0 && extra_pop > 0) {
-      w = (int16_t)(w + (extra_pop * w + 5) / 10);
+      w = (int16_t)(w + (extra_pop * w + 6) / 12);
     }
     if (w <= 0) continue;
     int16_t x0 = (int16_t)(rail_x - w);
@@ -487,11 +558,46 @@ static void anim_cb(void *ctx) {
     }
   }
 
-  // Fluid 50 Hz proportional ease-out list scroll
-  int16_t diff = (int16_t)(s_target_scroll_y - s_scroll_y);
-  if (diff != 0) {
-    s_scroll_y = (int16_t)(s_scroll_y + smooth_step(diff));
-    keep = true;
+  // Fluid 50 Hz touch momentum/inertia OR proportional ease-out button scroll
+#ifdef PBL_PLATFORM_EMERY
+  if (s_touch_inertia) {
+    if (s_touch_vel_y != 0) {
+      int16_t next = (int16_t)(s_scroll_y + s_touch_vel_y);
+      int16_t ms = max_scroll_px();
+      if (next <= 0) {
+        if (s_scroll_y > 2) {
+          s_top_bump_armed = true;
+          vibes_short_pulse();
+        }
+        next = 0;
+        s_sel_idx = 0;
+        s_touch_vel_y = 0;
+        s_touch_inertia = false;
+      } else if (next >= ms) {
+        next = ms;
+        s_touch_vel_y = 0;
+        s_touch_inertia = false;
+      } else {
+        s_touch_vel_y = (int16_t)((s_touch_vel_y * 82) / 100);
+        if (s_touch_vel_y >= -1 && s_touch_vel_y <= 1) {
+          s_touch_vel_y = 0;
+          s_touch_inertia = false;
+        }
+      }
+      s_scroll_y = next;
+      s_target_scroll_y = next;
+      if (s_touch_inertia) keep = true;
+    } else {
+      s_touch_inertia = false;
+    }
+  } else
+#endif
+  {
+    int16_t diff = (int16_t)(s_target_scroll_y - s_scroll_y);
+    if (diff != 0) {
+      s_scroll_y = (int16_t)(s_scroll_y + smooth_step(diff));
+      keep = true;
+    }
   }
 
   // Fluid sliding top shutter
@@ -625,8 +731,8 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   const int16_t bar_w = EMERY_W - 20; // 180
   const int16_t bar_x1 = (int16_t)(bar_x + bar_w - 1); // 189
   const int16_t bar_y = (int16_t)(y + 1);
-  const int16_t bar_h = 12;
-  const int16_t bar_y1 = (int16_t)(bar_y + bar_h - 1); // bar_y + 11
+  const int16_t bar_h = 10;
+  const int16_t bar_y1 = (int16_t)(bar_y + bar_h - 1); // bar_y + 9
   const int16_t inner_x0 = (int16_t)(bar_x + 1); // 11
   const int16_t inner_w = (int16_t)(bar_w - 2);  // 178
 
@@ -742,18 +848,12 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
 
   if (has_label) {
     GFont lbl_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-    // Crisp dark outline + pure white bold label for maximum legibility on dark XP bar
+    // Crisp white label with subtle 1px drop shadow (reduced stroke for cleaner look)
     graphics_context_set_text_color(ctx, GColorBlack);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 4, bar_y - 4, bar_w - 10, 15),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 6, bar_y - 4, bar_w - 10, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 5, bar_w - 10, 15),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 3, bar_w - 10, 15),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 4, bar_w - 10, 15),
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 5, bar_w - 10, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
@@ -910,8 +1010,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
 
       int16_t rh = quest_row_height(st, i);
       bool two_line = (rh > ROW_H);
-      int16_t title_h = two_line ? 46 : 26;
-      int16_t loc_y = (int16_t)(two_line ? (qy + 62) : (qy + 43));
+      int16_t loc_y = (int16_t)(two_line ? (qy + 66) : (qy + 44));
 
       if (qy + rh < 0 || qy > EMERY_H) continue;
 
@@ -924,7 +1023,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       int8_t row_bounce = 0;
 
       if (is_act) {
-        // Active quest: bold solid crimson card at top (matching former temp quest style)
+        // Active quest: bold solid crimson card at top
         draw_oblivion_rect(ctx, GRect(6, qy + 1, RAIL_X - 20, rh - 2), 4, COL_CRIMSON, COL_OBSIDIAN);
         graphics_context_set_stroke_color(ctx, COL_BRONZE);
         graphics_context_set_stroke_width(ctx, 1);
@@ -941,9 +1040,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         graphics_context_set_text_color(ctx, COL_CARD_BG);
-        graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                           GRect(CARD_X + 2, qy + 19, CARD_W - 6, title_h),
-                           GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+        draw_quest_title_tight(ctx, q->title, (int16_t)(CARD_X + 2), (int16_t)(qy + 18), (int16_t)(CARD_W - 6), two_line);
 
         graphics_context_set_text_color(ctx, COL_CARD_BG);
         graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18),
@@ -965,9 +1062,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-        graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                           GRect(CARD_X + 6, qy + 19, CARD_W - 10, title_h),
-                           GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+        draw_quest_title_tight(ctx, q->title, (int16_t)(CARD_X + 6), (int16_t)(qy + 18), (int16_t)(CARD_W - 10), two_line);
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
         graphics_draw_text(ctx, q->loc[0] ? q->loc : "Waypoint", fonts_get_system_font(FONT_KEY_GOTHIC_18),
@@ -985,9 +1080,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-        graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                           GRect(CARD_X + row_dx, qy + 19, CARD_W, title_h),
-                           GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+        draw_quest_title_tight(ctx, q->title, (int16_t)(CARD_X + row_dx), (int16_t)(qy + 18), CARD_W, two_line);
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
         graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18),
@@ -995,16 +1088,13 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
 
-      // Organically blended bell-curve wave lump on the slimmer 6px crimson rail (5% parallax!)
-      int16_t parallax = (int16_t)(-((s_scroll_y - (int16_t)(i * 8)) / 22));
-      if (parallax > 2) parallax = 2;
-      if (parallax < -2) parallax = -2;
-      int16_t cy = (int16_t)(qy + rh / 2 + parallax);
+      // Soft-tipped crimson diamond strictly vertically centered on the quest row
+      int16_t cy = (int16_t)(qy + rh / 2);
       int16_t pop = sel ? 2 : 0;
 
       draw_smooth_rail_lump_at(ctx, rail_x, cy, pop);
 
-      int16_t icx = (int16_t)(rail_x - 2 - (sel ? 1 : 0));
+      int16_t icx = (int16_t)(rail_x - 3 - (sel ? 1 : 0));
       int16_t ib = (sel ? bounce : 0) + row_bounce;
       if (icx < EMERY_W + 6) {
         if (is_act) {
@@ -1677,12 +1767,16 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
   if (ev->type == TouchEvent_Touchdown) {
     s_touch_active = true;
     s_touch_dragging = false;
+    s_touch_inertia = false;
+    s_touch_vel_y = 0;
     s_touch_started_shutter_open = (s_mode == ModeList && s_shutter_open);
     s_touch_started_at_home = (s_mode == ModeList && !s_shutter_open && s_scroll_y <= 2 && s_target_scroll_y == 0);
     s_touch_hit_top_this_gesture = false;
     s_touch_start_x = ev->x;
     s_touch_start_y = ev->y;
+    s_touch_drag_origin_y = ev->y;
     s_touch_prev_x = ev->x;
+    s_touch_prev_y = ev->y;
     s_touch_start_scroll = s_scroll_y;
     s_touch_in_compass = (!s_shutter_open && s_mode == ModeList && ev->y >= s_shutter_y &&
                           (ev->y + s_scroll_y - s_shutter_y) < COMPASS_H);
@@ -1694,9 +1788,15 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
     int16_t dy = (int16_t)(ev->y - s_touch_start_y);
     int16_t adx = (dx < 0) ? -dx : dx;
     int16_t ady = (dy < 0) ? -dy : dy;
-    if (!s_touch_dragging && (adx > 8 || ady > 8)) {
+    if (!s_touch_dragging && (adx > 5 || ady > 5)) {
       s_touch_dragging = true;
+      s_touch_drag_origin_y = ev->y;
+      s_touch_start_scroll = s_scroll_y;
+      s_touch_prev_y = ev->y;
+      s_touch_vel_y = 0;
     }
+    int16_t step_y = (int16_t)(ev->y - s_touch_prev_y);
+    s_touch_prev_y = ev->y;
     if (s_touch_dragging && s_mode == ModeList) {
       if (s_touch_started_shutter_open) {
         if (s_shutter_open) {
@@ -1709,24 +1809,33 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
             kick_anim();
           }
         }
-      } else if (s_touch_started_at_home && s_touch_start_y <= 56 && dy > 16 && ady > adx && !s_touch_hit_top_this_gesture) {
+      } else if (s_touch_started_at_home && s_touch_start_y <= 58 && dy > 16 && ady > adx && !s_touch_hit_top_this_gesture) {
         s_touch_in_compass = false;
         s_shutter_open = true;
         s_shutter_sel = 0;
         s_top_bump_armed = false;
+        s_touch_vel_y = 0;
         kick_anim();
       } else if (s_touch_in_compass && adx >= ady) {
         int16_t step_x = (int16_t)(ev->x - s_touch_prev_x);
         s_touch_prev_x = ev->x;
         compass_ui_touch_pan_by(step_x);
       } else {
-        int16_t next = (int16_t)(s_touch_start_scroll - dy);
+        int16_t drag_dy = (int16_t)(ev->y - s_touch_drag_origin_y);
+        int16_t inst_v = (int16_t)(-step_y);
+        int16_t blended = (int16_t)((s_touch_vel_y + inst_v * 2) / 3);
+        if (blended > 28) blended = 28;
+        if (blended < -28) blended = -28;
+        s_touch_vel_y = blended;
+
+        int16_t next = (int16_t)(s_touch_start_scroll - drag_dy);
         if (next <= 0) {
           if (s_touch_started_at_home && !s_touch_hit_top_this_gesture && next < -16) {
             // Fresh swipe down from top opens the shade
             s_shutter_open = true;
             s_shutter_sel = 0;
             s_top_bump_armed = false;
+            s_touch_vel_y = 0;
             kick_anim();
           } else {
             // Scrolling up into top stops & vibrates; user must lift and swipe from top to open shade
@@ -1736,29 +1845,41 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
               vibes_short_pulse();
             }
             s_sel_idx = 0;
+            s_touch_vel_y = 0;
           }
           next = 0;
         } else if (next > 2) {
           s_top_bump_armed = false;
         }
         int16_t ms = max_scroll_px();
-        if (next > ms) next = ms;
-        s_scroll_y = next;
-        s_target_scroll_y = next;
+        if (next > ms) {
+          next = ms;
+          s_touch_vel_y = 0;
+        }
+        if (next != s_scroll_y) {
+          s_scroll_y = next;
+          s_target_scroll_y = next;
+          if (s_layer) layer_mark_dirty(s_layer);
+        }
       }
-      if (s_layer) layer_mark_dirty(s_layer);
+      if (s_touch_started_shutter_open || s_shutter_open) {
+        if (s_layer) layer_mark_dirty(s_layer);
+      }
     } else if (s_touch_dragging && (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc)) {
-      int16_t next = (int16_t)(s_detail_scroll_y - (ev->y - s_touch_start_y) / 3);
+      int16_t next = (int16_t)(s_detail_scroll_y - step_y);
       if (next < 0) next = 0;
       if (next > DETAIL_MAX_SY) next = DETAIL_MAX_SY;
-      s_detail_scroll_y = next;
-      s_detail_target_sy = next;
-      if (s_layer) layer_mark_dirty(s_layer);
+      if (next != s_detail_scroll_y) {
+        s_detail_scroll_y = next;
+        s_detail_target_sy = next;
+        if (s_layer) layer_mark_dirty(s_layer);
+      }
     }
   } else if (ev->type == TouchEvent_Liftoff) {
     bool tap = s_touch_active && !s_touch_dragging;
     bool was_compass = s_touch_in_compass;
     bool was_shutter_drag = s_touch_started_shutter_open;
+    bool was_hit_top = s_touch_hit_top_this_gesture;
     s_touch_active = false;
     s_touch_dragging = false;
     s_touch_in_compass = false;
@@ -1773,7 +1894,14 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         if (s_shutter_y < SHUTTER_H - 12) {
           s_shutter_open = false;
         }
+        s_touch_vel_y = 0;
         kick_anim();
+      } else if (s_mode == ModeList && !s_shutter_open && !was_compass && !was_hit_top &&
+                 (s_touch_vel_y >= 2 || s_touch_vel_y <= -2)) {
+        s_touch_inertia = true;
+        kick_anim();
+      } else {
+        s_touch_vel_y = 0;
       }
       return;
     }

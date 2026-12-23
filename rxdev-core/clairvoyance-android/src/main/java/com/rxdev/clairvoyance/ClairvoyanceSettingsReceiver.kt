@@ -97,6 +97,9 @@ class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
             ClairvoyanceStore.TOKEN_GEMINI,
             ClairvoyanceStore.TOKEN_TODOIST,
             ClairvoyanceStore.TOKEN_TICKTICK,
+            ClairvoyanceStore.TOKEN_KEEP_EMAIL,
+            ClairvoyanceStore.TOKEN_KEEP_MASTER,
+            ClairvoyanceStore.TOKEN_KEEP_ANDROID_ID,
         )
     }
 }

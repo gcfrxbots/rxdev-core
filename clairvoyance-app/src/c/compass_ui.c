@@ -645,7 +645,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
 
   const int16_t clip_y0 = band_mode ? ((top_y < 0) ? 0 : top_y) : 0;
   const int16_t clip_y1 = band_mode ? (((top_y + band_h) > EMERY_H) ? EMERY_H : (top_y + band_h)) : EMERY_H;
-  const int16_t compass_y = band_mode ? (int16_t)(top_y + 35) : COMPASS_Y;
+  const int16_t compass_y = band_mode ? (int16_t)(top_y + 40) : COMPASS_Y;
   const int16_t rail_half_h = band_mode ? 12 : 28;
 
   // Classic Clairvoyance palette tuned for crisp high-contrast visibility (ZERO yellow, ZERO green!)
@@ -685,11 +685,11 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     graphics_fill_rect(ctx, GRect(6, compass_y - 2, 3, 4), 0, GCornerNone);
     graphics_fill_rect(ctx, GRect(EMERY_W - 9, compass_y - 2, 3, 4), 0, GCornerNone);
     graphics_context_set_fill_color(ctx, accent_north);
-    graphics_fill_rect(ctx, GRect(CENTER_X - 2, compass_y - 4, 5, 11), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(CENTER_X - 2, compass_y - 4, 5, 9), 0, GCornerNone);
     graphics_context_set_fill_color(ctx, ink);
-    graphics_fill_rect(ctx, GRect(CENTER_X - 1, compass_y - 3, 3, 9), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(CENTER_X - 1, compass_y - 3, 3, 7), 0, GCornerNone);
     graphics_context_set_fill_color(ctx, accent_bronze);
-    graphics_fill_rect(ctx, GRect(CENTER_X, compass_y - 2, 1, 7), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(CENTER_X, compass_y - 2, 1, 5), 0, GCornerNone);
   }
 
   // Draw crisp high-contrast cardinal & intercardinal markers across +/-45 deg FOV
@@ -705,10 +705,10 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     bool is_north = (i == 0);
     bool is_major = ((i & 1) == 0);
 
-    int16_t tick_top = band_mode
-        ? (int16_t)(compass_y - (is_major ? 10 : 7))
-        : (int16_t)(compass_y - (is_major ? (rail_half_h + 3) : rail_half_h));
-    int16_t tick_bot = (int16_t)(compass_y - 1);
+    // Compact tick centered on the compass horizon line so it never intersects cardinal letters
+    int16_t half_tick = band_mode ? (is_major ? 4 : 3) : (is_major ? 6 : 4);
+    int16_t tick_top = (int16_t)(compass_y - half_tick);
+    int16_t tick_bot = (int16_t)(compass_y + half_tick);
     if (tick_bot > clip_y0 && tick_top < clip_y1) {
       int16_t ty0 = (tick_top < clip_y0) ? clip_y0 : tick_top;
       int16_t ty1 = (tick_bot >= clip_y1) ? (clip_y1 - 1) : tick_bot;
@@ -717,7 +717,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       graphics_draw_line(ctx, GPoint(mx, ty0), GPoint(mx, ty1));
     }
 
-    int16_t lbl_y = band_mode ? (int16_t)(compass_y - 23) : (int16_t)(COMPASS_Y - 50);
+    int16_t lbl_y = band_mode ? (int16_t)(compass_y - 22) : (int16_t)(COMPASS_Y - 50);
     if (lbl_y >= clip_y0 && lbl_y + 14 <= clip_y1) {
       GColor label_color = is_north ? accent_north : ink;
       graphics_context_set_text_color(ctx, label_color);
@@ -1102,16 +1102,14 @@ void compass_ui_draw_band_distance(GContext *ctx, int16_t top_y, int16_t band_h)
   char dist_buf[20];
   format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
 
-  int16_t dist_y = (int16_t)(top_y - 3);
+  int16_t dist_y = (int16_t)(top_y + 1);
   if (dist_y + 18 <= 0 || dist_y >= EMERY_H) return;
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  // Crisp parchment outline halo so obsidian glyphs remain high-contrast over the top crimson tab
+  // Subtle light halo so obsidian glyphs remain legible over the top crimson tab without clipping
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, dist_buf, font, GRect(7, dist_y, EMERY_W - 16, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, dist_buf, font, GRect(9, dist_y, EMERY_W - 16, 20),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, dist_buf, font, GRect(8, dist_y - 1, EMERY_W - 16, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, dist_buf, font, GRect(8, dist_y + 1, EMERY_W - 16, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);

@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,6 +116,9 @@ internal fun ClairvoyanceSettingsScreen(
     var todoistOn by remember { mutableStateOf(state.settings.todoistEnabled) }
     var ticktickOn by remember { mutableStateOf(state.settings.ticktickEnabled) }
     var gtasksOn by remember { mutableStateOf(state.settings.googleTasksEnabled) }
+    var keepOn by remember { mutableStateOf(state.settings.keepEnabled) }
+    var keepListInput by remember { mutableStateOf(state.settings.keepGroceryListTitle) }
+    var keepMinQty by remember { mutableIntStateOf(state.settings.keepMinItemsForQuest) }
     var gmailOn by remember { mutableStateOf(state.settings.gmailContextEnabled) }
     var smsOn by remember { mutableStateOf(state.settings.smsContextEnabled) }
     var contactsOn by remember { mutableStateOf(state.settings.contactsContextEnabled) }
@@ -131,12 +135,16 @@ internal fun ClairvoyanceSettingsScreen(
     var geminiInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()) }
     var todoistInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()) }
     var ticktickInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()) }
+    var keepEmailInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_KEEP_EMAIL).orEmpty()) }
+    var keepMasterInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_KEEP_MASTER).orEmpty()) }
     var keysSavedNote by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.storedTokenKeys) {
         geminiInput = repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
         todoistInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()
         ticktickInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()
+        keepEmailInput = repo.store.getToken(ClairvoyanceStore.TOKEN_KEEP_EMAIL).orEmpty()
+        keepMasterInput = repo.store.getToken(ClairvoyanceStore.TOKEN_KEEP_MASTER).orEmpty()
     }
 
     val geminiGuide = remember {
@@ -151,6 +159,13 @@ internal fun ClairvoyanceSettingsScreen(
             title = "Todoist API Token",
             steps = "1. Open Todoist Settings → Integrations → Developer.\n2. Under 'API token', copy your personal token.\n3. Paste it here and tap Save Keys.",
             url = "https://app.todoist.com/app/settings/integrations/developer",
+        )
+    }
+    val keepGuide = remember {
+        TokenGuide(
+            title = "Google Keep Credentials",
+            steps = "If you already signed into Google Keep in RxDev Core, push settings from there. For standalone setup, enter your Google email and an Android OAuth master token (aas_et/...).",
+            url = "https://github.com/simon-weber/gpsoauth",
         )
     }
     val ticktickGuide = remember {
@@ -873,16 +888,93 @@ internal fun ClairvoyanceSettingsScreen(
                                     onStartGoogleSignIn(true, state.settings.gmailContextEnabled)
                                 }
                             }
+                            ToggleRow("Google Keep (Grocery Quest)", keepOn) {
+                                keepOn = it
+                                repo.updateImportFilters { s -> s.copy(keepEnabled = it) }
+                            }
+                            if (keepOn) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(CvParchment, OblivionShape(5f))
+                                        .border(0.8.dp, CvBrassDark.copy(alpha = 0.45f), OblivionShape(5f))
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = keepListInput,
+                                        onValueChange = {
+                                            keepListInput = it
+                                            repo.updateSettings { s -> s.copy(keepGroceryListTitle = it) }
+                                        },
+                                        label = { Text("Grocery List Title") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Minimum Quantity for Quest",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = CvObsidian,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            OblivionButton(
+                                                onClick = {
+                                                    val next = (keepMinQty - 1).coerceAtLeast(1)
+                                                    keepMinQty = next
+                                                    repo.updateSettings { s -> s.copy(keepMinItemsForQuest = next) }
+                                                },
+                                                containerColor = CvParchmentLight,
+                                                contentColor = CvObsidian,
+                                            ) {
+                                                Text("−", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                            }
+                                            Text(
+                                                text = "$keepMinQty",
+                                                fontFamily = FontFamily.Serif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = CvCrimson,
+                                            )
+                                            OblivionButton(
+                                                onClick = {
+                                                    val next = (keepMinQty + 1).coerceAtMost(50)
+                                                    keepMinQty = next
+                                                    repo.updateSettings { s -> s.copy(keepMinItemsForQuest = next) }
+                                                },
+                                                containerColor = CvParchmentLight,
+                                                contentColor = CvObsidian,
+                                            ) {
+                                                Text("+", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "Automatically adds \"Go to the grocery store\" when your list has at least $keepMinQty unchecked item(s).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CvMutedInk,
+                                    )
+                                }
+                            }
                             ToggleRow("Gmail Obelisk Context", gmailOn) {
                                 gmailOn = it
                                 repo.updateSettings { s -> s.copy(gmailContextEnabled = it) }
+                                if (!it) repo.clearContextCacheForSource(gmail = true)
                                 if (it && (!state.settings.googleSignedIn || GoogleAuthManager.SCOPE_GMAIL_READONLY !in state.settings.googleGrantedScopes)) {
                                     onStartGoogleSignIn(state.settings.googleTasksEnabled, true)
                                 }
                             }
                             ToggleRow("SMS Context (contacts only)", smsOn) {
                                 smsOn = it
-                                if (it) onRequestPermission(Manifest.permission.READ_SMS)
+                                if (it) onRequestPermission(Manifest.permission.READ_SMS) else repo.clearContextCacheForSource(sms = true)
                                 repo.updateSettings { s -> s.copy(smsContextEnabled = it) }
                             }
                             ToggleRow("Contact Addresses", contactsOn) {
@@ -1103,12 +1195,24 @@ internal fun ClairvoyanceSettingsScreen(
                             KeyStatusHeader("TickTick Token", ClairvoyanceStore.TOKEN_TICKTICK in state.storedTokenKeys)
                             TokenFieldWithInfo("TickTick Token", ticktickInput, { ticktickInput = it }, { onShowTokenGuide(ticktickGuide) })
 
+                            KeyStatusHeader("Google Keep (Standalone)", ClairvoyanceStore.TOKEN_KEEP_MASTER in state.storedTokenKeys)
+                            OutlinedTextField(
+                                value = keepEmailInput,
+                                onValueChange = { keepEmailInput = it },
+                                label = { Text("Google Keep Email") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            TokenFieldWithInfo("Google Keep Master Token", keepMasterInput, { keepMasterInput = it }, { onShowTokenGuide(keepGuide) })
+
                             Spacer(Modifier.height(2.dp))
                             OblivionButton(
                                 onClick = {
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_GEMINI, geminiInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TICKTICK, ticktickInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_KEEP_EMAIL, keepEmailInput)
+                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_KEEP_MASTER, keepMasterInput)
                                     repo.refreshStoredTokenKeys()
                                     keysSavedNote = "Keys saved & syncing..."
                                     scope.launch {

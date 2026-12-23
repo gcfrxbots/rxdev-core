@@ -15,8 +15,11 @@ import android.location.LocationManager
 import android.net.Uri
 import kotlin.math.abs
 import androidx.core.content.FileProvider
+import com.keepebble.core.auth.GpsOAuthClient
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
+import com.keepebble.core.keep.KeepAccessTokenProvider
+import com.keepebble.core.keep.KeepSyncClient
 import com.keepebble.core.questlog.GeminiLocationClient
 import com.keepebble.core.questlog.GoogleApiDisabledException
 import com.keepebble.core.questlog.GoogleTasksAuthException
@@ -66,6 +69,7 @@ data class CvUiState(
     val quests: List<CvQuest> = emptyList(),
     val pois: List<ClairvoyanceProtocol.NearbyPoi> = emptyList(),
     val oracleSuggestions: List<CvOracleSuggestion> = emptyList(),
+    val questRefinements: List<CvQuestRefinement> = emptyList(),
     val pendingPlacePrompt: PendingPlacePrompt? = null,
     val pendingVoicePreview: CvOracleSuggestion? = null,
     val headingDeg: Float = 0f,
@@ -78,6 +82,8 @@ data class CvUiState(
     val syncing: Boolean = false,
     val oracleLoading: Boolean = false,
     val oracleStatusText: String? = null,
+    val refinementsLoading: Boolean = false,
+    val refinementsStatusText: String? = null,
     val resolvingPlace: Boolean = false,
     val statusText: String = "Ready",
     val errorText: String? = null,
@@ -111,6 +117,39 @@ class ClairvoyanceRepository(
 
     private val appContext = context.applicationContext
     val googleAuth = GoogleAuthManager(appContext)
+    private val contextCache = ClairvoyanceContextCache(appContext)
+    private val keepOauthClient = GpsOAuthClient()
+    private val keepTokenProvider = object : KeepAccessTokenProvider {
+        override suspend fun getAccessToken(forceRefresh: Boolean): String {
+            val nowSec = System.currentTimeMillis() / 1000L
+            if (!forceRefresh) {
+                val cachedTok = store.getToken(ClairvoyanceStore.TOKEN_KEEP_ACCESS)
+                val exp = store.getToken(ClairvoyanceStore.TOKEN_KEEP_ACCESS_EXPIRY)?.toLongOrNull()
+                if (!cachedTok.isNullOrBlank() && (exp == null || nowSec < exp - 120L)) {
+                    return cachedTok
+                }
+            }
+            val email = store.getToken(ClairvoyanceStore.TOKEN_KEEP_EMAIL)
+                ?: throw IllegalStateException("Google Keep email not set")
+            val master = store.getToken(ClairvoyanceStore.TOKEN_KEEP_MASTER)
+                ?: throw IllegalStateException("Google Keep master token not set")
+            val androidId = store.getToken(ClairvoyanceStore.TOKEN_KEEP_ANDROID_ID)
+                ?: GpsOAuthClient.generateAndroidId().also {
+                    store.saveToken(ClairvoyanceStore.TOKEN_KEEP_ANDROID_ID, it)
+                }
+            val res = keepOauthClient.performKeepOAuth(
+                email = email,
+                masterToken = master,
+                androidId = androidId,
+            )
+            store.saveToken(ClairvoyanceStore.TOKEN_KEEP_ACCESS, res.authToken)
+            res.expiresAtEpochSec?.let {
+                store.saveToken(ClairvoyanceStore.TOKEN_KEEP_ACCESS_EXPIRY, it.toString())
+            }
+            return res.authToken
+        }
+    }
+    private val keepSyncClient = KeepSyncClient(tokenProvider = keepTokenProvider)
     private val sensorManager = appContext.getSystemService(SensorManager::class.java)
     private var bridge: ClairvoyancePebbleBridge? = null
     private var foregroundActive = false
@@ -550,7 +589,42 @@ class ClairvoyanceRepository(
                     }
                 } else emptyList()
             }
-            calJob.await() + todoJob.await() + tickJob.await() + gtJob.await()
+            val keepJob = async {
+                if (st.keepEnabled &&
+                    !store.getToken(ClairvoyanceStore.TOKEN_KEEP_EMAIL).isNullOrBlank() &&
+                    !store.getToken(ClairvoyanceStore.TOKEN_KEEP_MASTER).isNullOrBlank()
+                ) {
+                    runCatching {
+                        val lists = keepSyncClient.sync(resync = false)
+                        val targetName = st.keepGroceryListTitle.trim().ifBlank { "Grocery List" }
+                        val matched = lists.firstOrNull { it.title.trim().equals(targetName, ignoreCase = true) }
+                            ?: lists.firstOrNull { it.title.contains(targetName, ignoreCase = true) }
+                        val count = matched?.uncheckedItems?.size ?: 0
+                        val minQty = st.keepMinItemsForQuest.coerceAtLeast(1)
+                        if (count >= minQty) {
+                            val prefLoc = st.preferredCategoryPlaces["grocery store"]
+                            val dueMs = nowMs + 86_400_000L
+                            listOf(
+                                CvQuest(
+                                    id = "keep_grocery_quest",
+                                    title = "Go to the grocery store",
+                                    notes = "There are $count items on your grocery list",
+                                    source = "keep",
+                                    dueEpochMs = dueMs,
+                                    dueLabel = TodoIntegrationsClient.formatDueLabel(dueMs, nowMs).first,
+                                    importance = 3,
+                                    location = prefLoc,
+                                    locationCategory = "grocery store",
+                                    entryType = "task",
+                                ),
+                            )
+                        } else emptyList()
+                    }.onFailure { err ->
+                        errors.add("Keep: ${err.message ?: "Sync failed"}")
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+            }
+            calJob.await() + todoJob.await() + tickJob.await() + gtJob.await() + keepJob.await()
         }
 
         // Read active Google Maps navigation state stored locally (pushed via broadcast if connected)
@@ -1121,6 +1195,79 @@ class ClairvoyanceRepository(
         _uiState.update { it.copy(lastXpGain = 0, leveledUpTo = null) }
     }
 
+    private suspend fun getCachedSmsSnippets(st: CvSettings, forceFull: Boolean = false): List<String> {
+        if (!st.smsContextEnabled || !ClairvoyanceDeviceReaders.hasSmsPerm(appContext)) return emptyList()
+        val now = System.currentTimeMillis()
+        val cutoffMs = now - 21L * 24L * 60L * 60L * 1000L
+        val existing = contextCache.loadSmsCache()
+        val needFull = forceFull || existing.entries.isEmpty() ||
+            (now - existing.lastFullIndexMs > ClairvoyanceContextCache.SMS_FULL_REFRESH_TTL_MS)
+        val delta = if (needFull) {
+            ClairvoyanceDeviceReaders.readSavedContactMessagesIncremental(
+                context = appContext,
+                daysBack = 21,
+                maxMessages = 250,
+                sinceSmsMs = 0L,
+                sinceMmsSec = 0L,
+            )
+        } else {
+            ClairvoyanceDeviceReaders.readSavedContactMessagesIncremental(
+                context = appContext,
+                daysBack = 21,
+                maxMessages = 100,
+                sinceSmsMs = existing.lastSmsDateMs,
+                sinceMmsSec = existing.lastMmsDateSec,
+            )
+        }
+        val merged = (if (needFull) delta.entries else (delta.entries + existing.entries))
+            .filter { it.dateMs >= cutoffMs }
+            .distinctBy { "${it.dateMs / 60_000L}|${it.isSent}|${it.senderKey}|${it.formatted.take(48)}" }
+            .sortedByDescending { it.dateMs }
+            .take(250)
+        contextCache.saveSmsCache(
+            SmsContextCache(
+                entries = merged,
+                lastSmsDateMs = maxOf(existing.lastSmsDateMs, delta.maxSmsDateMs),
+                lastMmsDateSec = maxOf(existing.lastMmsDateSec, delta.maxMmsDateSec),
+                lastFullIndexMs = if (needFull) now else existing.lastFullIndexMs,
+            ),
+        )
+        return merged.map { it.formatted }
+    }
+
+    private suspend fun getCachedGmailSnippets(
+        st: CvSettings,
+        forceRefresh: Boolean = false,
+    ): Pair<List<String>, Throwable?> {
+        if (!st.gmailContextEnabled || !st.googleSignedIn) return emptyList<String>() to null
+        val now = System.currentTimeMillis()
+        val existing = contextCache.loadGmailCache()
+        if (!forceRefresh && existing.snippets.isNotEmpty() &&
+            (now - existing.lastFetchMs < ClairvoyanceContextCache.GMAIL_CACHE_TTL_MS)
+        ) {
+            return existing.snippets to null
+        }
+        val gmailRes = withGoogleAutoRefresh(
+            requiredScope = GoogleAuthManager.SCOPE_GMAIL_READONLY,
+            st = st,
+            call = { tok -> geminiClient.fetchRecentGmailSnippetsResult(tok, maxMessages = 20) },
+            isAuthFailure = { err -> isGoogleAuthError(err) },
+        )
+        val fetched = gmailRes?.getOrNull()
+        if (fetched != null) {
+            contextCache.saveGmailCache(GmailContextCache(snippets = fetched, lastFetchMs = now))
+            return fetched to null
+        }
+        return existing.snippets to gmailRes?.exceptionOrNull()
+    }
+
+    fun clearContextCacheForSource(sms: Boolean = false, gmail: Boolean = false) {
+        scope.launch(Dispatchers.IO) {
+            if (sms) contextCache.clearSmsCache()
+            if (gmail) contextCache.clearGmailCache()
+        }
+    }
+
     fun consultOracle(pushToWatch: Boolean = false) {
         _uiState.update { it.copy(oracleLoading = true, oracleStatusText = null, errorText = null) }
         scope.launch(Dispatchers.IO) {
@@ -1131,20 +1278,9 @@ class ClairvoyanceRepository(
                 return@launch
             }
             val st = store.load()
-            val sms = if (st.smsContextEnabled) {
-                ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext, daysBack = 21, maxMessages = 250)
-            } else emptyList()
+            val sms = getCachedSmsSnippets(st, forceFull = false)
             val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
-            val gmailRes = if (st.gmailContextEnabled && st.googleSignedIn) {
-                withGoogleAutoRefresh(
-                    requiredScope = GoogleAuthManager.SCOPE_GMAIL_READONLY,
-                    st = st,
-                    call = { tok -> geminiClient.fetchRecentGmailSnippetsResult(tok, maxMessages = 20) },
-                    isAuthFailure = { err -> isGoogleAuthError(err) },
-                )
-            } else null
-            val gmail = gmailRes?.getOrNull().orEmpty()
-            val gmailErr = gmailRes?.exceptionOrNull()
+            val (gmail, gmailErr) = getCachedGmailSnippets(st, forceRefresh = false)
             val calTitles = if (st.calendarEnabled) {
                 val existingCal = _uiState.value.quests.filter { it.source == "calendar" }.map { "${it.title} (${it.dueLabel})" }
                 if (existingCal.isNotEmpty()) {
@@ -1208,7 +1344,7 @@ class ClairvoyanceRepository(
                 return@launch
             }
             val now = System.currentTimeMillis()
-            val rawRecs = res.getOrDefault(emptyList()).take(10)
+            val rawRecs = res.getOrDefault(emptyList()).take(8)
             val keptForBatch = mutableListOf<Pair<String, String>>()
             var filteredCount = 0
             val items = rawRecs.mapNotNull { rec ->
@@ -1321,6 +1457,144 @@ class ClairvoyanceRepository(
             )
         }
         scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
+    }
+
+    fun consultObeliskExistingQuests() {
+        _uiState.update {
+            it.copy(
+                refinementsLoading = true,
+                refinementsStatusText = null,
+                questRefinements = emptyList(),
+                errorText = null,
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI)
+            if (key.isNullOrBlank()) {
+                _uiState.update {
+                    it.copy(
+                        refinementsLoading = false,
+                        refinementsStatusText = "Add your Gemini API key in Settings → Keys.",
+                    )
+                }
+                return@launch
+            }
+            val st = store.load()
+            // Only reassess quests from other integrations / manual entry — never Obelisk-added or temp quests.
+            val targets = _uiState.value.quests.filter {
+                it.source != "oracle" && !it.isTemporary && it.source != "temp"
+            }
+            if (targets.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        refinementsLoading = false,
+                        refinementsStatusText = "No non-Obelisk quests to review yet.",
+                    )
+                }
+                return@launch
+            }
+            val sms = getCachedSmsSnippets(st, forceFull = false)
+            val (gmail, _) = getCachedGmailSnippets(st, forceRefresh = false)
+            val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
+            val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
+            val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
+            val learned = st.preferredCategoryPlaces.values.map { it.label }
+
+            val inputs = targets.map { q ->
+                GeminiLocationClient.QuestInput(
+                    id = q.id,
+                    title = q.title,
+                    description = q.notes,
+                    dueLabel = q.dueLabel,
+                    existingLocationHint = q.location?.label.orEmpty(),
+                )
+            }
+            val res = geminiClient.reassessExistingQuests(
+                apiKey = key,
+                quests = inputs,
+                smsSnippets = sms,
+                gmailSnippets = gmail,
+                contactAddresses = contacts,
+                homeLabel = st.homeLocation?.label,
+                nearLat = nearLat,
+                nearLon = nearLon,
+                learnedPlaceLabels = learned,
+            )
+            if (res.isFailure) {
+                val msg = res.exceptionOrNull()?.message ?: "Gemini reassessment failed"
+                _uiState.update { it.copy(refinementsLoading = false, refinementsStatusText = msg, errorText = msg) }
+                return@launch
+            }
+            val byId = targets.associateBy { it.id }
+            val proposed = res.getOrDefault(emptyList()).mapNotNull { r ->
+                val orig = byId[r.id] ?: return@mapNotNull null
+                val resolvedLoc = when {
+                    r.suggestedKind == GeminiLocationClient.InferredKind.HOME -> st.homeLocation
+                    r.suggestedQueries.isNotEmpty() -> {
+                        val qStr = r.suggestedQueries.first()
+                        resolvePlace(qStr, nearLat, nearLon)?.copy(label = r.suggestedLocationLabel?.ifBlank { qStr } ?: qStr)
+                    }
+                    !r.suggestedLocationLabel.isNullOrBlank() ->
+                        resolvePlace(r.suggestedLocationLabel!!, nearLat, nearLon)?.copy(label = r.suggestedLocationLabel!!)
+                    else -> null
+                }
+                CvQuestRefinement(
+                    id = orig.id,
+                    currentTitle = orig.title,
+                    currentDueLabel = orig.dueLabel,
+                    currentImportance = orig.importance,
+                    currentLocationLabel = orig.location?.label ?: "Home",
+                    suggestedTitle = r.suggestedTitle?.takeIf { !it.equals(orig.title, ignoreCase = true) },
+                    suggestedImportance = r.suggestedImportance?.takeIf { it != orig.importance },
+                    suggestedDueLabel = r.suggestedDueLabel?.takeIf { !it.equals(orig.dueLabel, ignoreCase = true) },
+                    suggestedDueEpochMs = r.suggestedDueEpochMs,
+                    suggestedLocation = resolvedLoc,
+                    suggestedLocationCategory = r.suggestedLocationCategory,
+                    reason = r.reason,
+                )
+            }.filter {
+                it.suggestedTitle != null || it.suggestedImportance != null ||
+                    it.suggestedDueLabel != null || it.suggestedDueEpochMs != null ||
+                    it.suggestedLocation != null
+            }
+            val summary = if (proposed.isNotEmpty()) {
+                "Reviewed ${targets.size} quest(s) using ${sms.size} cached text(s) & ${gmail.size} email(s)."
+            } else {
+                "Reviewed ${targets.size} quest(s) — all already look accurate!"
+            }
+            _uiState.update {
+                it.copy(
+                    questRefinements = proposed,
+                    refinementsLoading = false,
+                    refinementsStatusText = summary,
+                )
+            }
+        }
+    }
+
+    fun approveQuestRefinement(ref: CvQuestRefinement) {
+        val orig = _uiState.value.quests.firstOrNull { it.id == ref.id } ?: run {
+            denyQuestRefinement(ref)
+            return
+        }
+        val updated = orig.copy(
+            title = ref.suggestedTitle ?: orig.title,
+            importance = (ref.suggestedImportance ?: orig.importance).coerceIn(1, 5),
+            dueLabel = ref.suggestedDueLabel ?: orig.dueLabel,
+            dueEpochMs = ref.suggestedDueEpochMs ?: orig.dueEpochMs,
+            location = ref.suggestedLocation ?: orig.location,
+            locationCategory = ref.suggestedLocationCategory.ifBlank { orig.locationCategory },
+        )
+        _uiState.update { cur ->
+            cur.copy(questRefinements = cur.questRefinements.filterNot { it.id == ref.id })
+        }
+        updateQuest(updated)
+    }
+
+    fun denyQuestRefinement(ref: CvQuestRefinement) {
+        _uiState.update { cur ->
+            cur.copy(questRefinements = cur.questRefinements.filterNot { it.id == ref.id })
+        }
     }
 
     fun dismissOracleSuggestion(sug: CvOracleSuggestion) {
@@ -1601,6 +1875,7 @@ class ClairvoyanceRepository(
             "Gmail (Obelisk)",
             "Todoist",
             "TickTick",
+            "Google Keep",
             "OpenStreetMap (POIs)",
             "Android Calendar",
             "SMS (Contacts)",
@@ -1768,6 +2043,29 @@ class ClairvoyanceRepository(
                 }
                 launch {
                     publish(
+                        timed("Google Keep") {
+                            val kEmail = store.getToken(ClairvoyanceStore.TOKEN_KEEP_EMAIL).orEmpty()
+                            val kMaster = store.getToken(ClairvoyanceStore.TOKEN_KEEP_MASTER).orEmpty()
+                            when {
+                                !st.keepEnabled -> IntegrationTestStatus.WARN to "Toggle off in Sources"
+                                kEmail.isBlank() || kMaster.isBlank() -> IntegrationTestStatus.WARN to "Keep credentials not set"
+                                else -> {
+                                    val lists = keepSyncClient.sync(resync = false)
+                                    val target = st.keepGroceryListTitle.trim().ifBlank { "Grocery List" }
+                                    val match = lists.firstOrNull { it.title.trim().equals(target, ignoreCase = true) }
+                                        ?: lists.firstOrNull { it.title.contains(target, ignoreCase = true) }
+                                    if (match != null) {
+                                        IntegrationTestStatus.OK to "Found '${match.title}' (${match.uncheckedItems.size} unchecked)"
+                                    } else {
+                                        IntegrationTestStatus.WARN to "Synced ${lists.size} list(s); '$target' not found"
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+                launch {
+                    publish(
                         timed("OpenStreetMap (POIs)") {
                             val res = osmClient.searchNearbyOpenStreetMap(lat, lon, 1600, limit = 10)
                             res.fold(
@@ -1805,8 +2103,8 @@ class ClairvoyanceRepository(
                                 !ClairvoyanceDeviceReaders.hasSmsPerm(appContext) -> IntegrationTestStatus.FAIL to "Missing READ_SMS permission"
                                 !ClairvoyanceDeviceReaders.hasContactsPerm(appContext) -> IntegrationTestStatus.FAIL to "Missing READ_CONTACTS permission"
                                 else -> {
-                                    val msgs = ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext)
-                                    IntegrationTestStatus.OK to "Read ${msgs.size} text(s) (21d)"
+                                    val msgs = getCachedSmsSnippets(st, forceFull = false)
+                                    IntegrationTestStatus.OK to "Cached ${msgs.size} text(s) (21d)"
                                 }
                             }
                         },
@@ -2065,6 +2363,7 @@ class ClairvoyanceRepository(
                 "todoist" -> if (!st.todoistEnabled) return false
                 "ticktick" -> if (!st.ticktickEnabled) return false
                 "gtasks" -> if (!st.googleTasksEnabled) return false
+                "keep" -> if (!st.keepEnabled) return false
             }
             return when (q.entryType) {
                 "task" -> st.importTasksEnabled

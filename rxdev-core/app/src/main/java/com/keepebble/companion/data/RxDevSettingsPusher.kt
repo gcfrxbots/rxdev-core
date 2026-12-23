@@ -74,6 +74,14 @@ object RxDevSettingsPusher {
             intent.putExtra("home_lon", home.lon)
         }
 
+        // Push Google Keep credentials if signed in inside RxDev Core so Clairvoyance can watch the grocery list.
+        credentialStore.getCredentials()?.let { creds ->
+            intent.putExtra("keep_email", creds.email)
+            intent.putExtra("keep_master_token", creds.masterToken)
+            intent.putExtra("keep_android_id", creds.androidId)
+            sentLabels.add("Google Keep")
+        }
+
         val nav = MapsNavigationTracker.state.value
         intent.putExtra("maps_nav_active", nav.navActive)
         intent.putExtra("maps_nav_name", nav.destinationDisplayName.orEmpty())

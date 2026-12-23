@@ -46,6 +46,22 @@ data class DismissedOracleEntry(
 )
 
 @Serializable
+data class CvQuestRefinement(
+    val id: String,
+    val currentTitle: String,
+    val currentDueLabel: String,
+    val currentImportance: Int,
+    val currentLocationLabel: String,
+    val suggestedTitle: String? = null,
+    val suggestedImportance: Int? = null,
+    val suggestedDueLabel: String? = null,
+    val suggestedDueEpochMs: Long? = null,
+    val suggestedLocation: CvPlace? = null,
+    val suggestedLocationCategory: String = "",
+    val reason: String = "",
+)
+
+@Serializable
 data class CvOracleSuggestion(
     val key: String,
     val title: String,
@@ -67,6 +83,9 @@ data class CvSettings(
     val todoistEnabled: Boolean = false,
     val ticktickEnabled: Boolean = false,
     val googleTasksEnabled: Boolean = false,
+    val keepEnabled: Boolean = false,
+    val keepGroceryListTitle: String = "Grocery List",
+    val keepMinItemsForQuest: Int = 5,
     val importTasksEnabled: Boolean = true,
     val importEventsEnabled: Boolean = true,
     val importRemindersEnabled: Boolean = true,
@@ -157,6 +176,7 @@ class ClairvoyanceStore(context: Context) {
         TOKEN_GEMINI,
         TOKEN_TODOIST,
         TOKEN_TICKTICK,
+        TOKEN_KEEP_MASTER,
     ).filter { !getToken(it).isNullOrBlank() }.toSet()
 
     companion object {
@@ -169,5 +189,10 @@ class ClairvoyanceStore(context: Context) {
         const val TOKEN_GTASKS = "gtasks"
         const val TOKEN_TODOIST = "todoist"
         const val TOKEN_TICKTICK = "ticktick"
+        const val TOKEN_KEEP_EMAIL = "keep_email"
+        const val TOKEN_KEEP_MASTER = "keep_master_token"
+        const val TOKEN_KEEP_ANDROID_ID = "keep_android_id"
+        const val TOKEN_KEEP_ACCESS = "keep_access_token"
+        const val TOKEN_KEEP_ACCESS_EXPIRY = "keep_access_expiry"
     }
 }

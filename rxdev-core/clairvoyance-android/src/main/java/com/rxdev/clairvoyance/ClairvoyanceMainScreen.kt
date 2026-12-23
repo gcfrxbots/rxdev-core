@@ -140,8 +140,10 @@ fun ClairvoyanceMainScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showNewQuestScroll by remember { mutableStateOf(false) }
+    var showObeliskMenuScroll by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var showOracleDialog by remember { mutableStateOf(false) }
+    var showRefinementsDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeTokenGuide by remember { mutableStateOf<TokenGuide?>(null) }
     var editingQuest by remember { mutableStateOf<CvQuest?>(null) }
@@ -222,13 +224,13 @@ fun ClairvoyanceMainScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { scope.launch { repo.refreshAll(pushToWatch = state.watchActive) } },
+                        onClick = { showObeliskMenuScroll = true },
                         modifier = Modifier.size(36.dp),
                     ) {
-                        if (state.syncing) {
+                        if (state.syncing || state.oracleLoading || state.refinementsLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CvBrass)
                         } else {
-                            RpgRefreshIcon(size = 22.dp, color = CvParchment, accent = CvBrass)
+                            RpgObeliskIcon(size = 22.dp, color = CvParchment, accent = CvBrass)
                         }
                     }
                     IconButton(
@@ -414,6 +416,27 @@ fun ClairvoyanceMainScreen(
         )
     }
 
+    // Animated Unrolling Scroll for "Obelisk" top-bar menu (3 options)
+    if (showObeliskMenuScroll) {
+        ObeliskActionsScrollDialog(
+            onDismiss = { showObeliskMenuScroll = false },
+            onRefreshAll = {
+                showObeliskMenuScroll = false
+                scope.launch { repo.refreshAll(pushToWatch = state.watchActive) }
+            },
+            onConsultNewQuests = {
+                showObeliskMenuScroll = false
+                repo.consultOracle(pushToWatch = false)
+                showOracleDialog = true
+            },
+            onConsultExistingQuests = {
+                showObeliskMenuScroll = false
+                repo.consultObeliskExistingQuests()
+                showRefinementsDialog = true
+            },
+        )
+    }
+
     // Off-location completion guard
     confirmOffLocQuest?.let { q ->
         AlertDialog(
@@ -576,6 +599,99 @@ fun ClairvoyanceMainScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showOracleDialog = false }) {
+                    Text("Close", fontFamily = FontFamily.Serif, color = CvParchmentLight, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+
+    // Existing Quest Refinements Dialog (approve/deny Obelisk improvements for non-Obelisk quests)
+    if (showRefinementsDialog) {
+        AlertDialog(
+            onDismissRequest = { showRefinementsDialog = false },
+            shape = OblivionShape(10f),
+            containerColor = CvCrimson,
+            titleContentColor = CvParchmentLight,
+            textContentColor = CvParchment,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RpgObeliskIcon(size = 20.dp, color = CvParchmentLight, accent = CvBrass)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Refine Quests (${state.questRefinements.size})", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (state.refinementsLoading) {
+                        ObeliskCrystalAnimation(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                        )
+                    } else if (state.questRefinements.isEmpty()) {
+                        Text(
+                            text = state.refinementsStatusText
+                                ?: "All existing quests already look accurate.",
+                            color = CvParchmentLight,
+                        )
+                    } else {
+                        state.refinementsStatusText?.let { summary ->
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CvParchment.copy(alpha = 0.85f),
+                            )
+                        }
+                        state.questRefinements.forEach { ref ->
+                            Surface(
+                                color = CvObsidian.copy(alpha = 0.4f),
+                                shape = OblivionShape(6f),
+                                border = BorderStroke(1.dp, CvBrass.copy(alpha = 0.5f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = ref.currentTitle,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CvParchmentLight,
+                                    )
+                                    ref.suggestedTitle?.let {
+                                        Text("Title → $it", style = MaterialTheme.typography.labelSmall, color = CvBrass, fontWeight = FontWeight.Bold)
+                                    }
+                                    ref.suggestedImportance?.let {
+                                        Text("Importance → Lv $it (was Lv ${ref.currentImportance})", style = MaterialTheme.typography.labelSmall, color = CvBrass)
+                                    }
+                                    ref.suggestedDueLabel?.let {
+                                        Text("Due → $it (was ${ref.currentDueLabel})", style = MaterialTheme.typography.labelSmall, color = CvBrass)
+                                    }
+                                    ref.suggestedLocation?.let {
+                                        Text("Location → ${it.label} (was ${ref.currentLocationLabel})", style = MaterialTheme.typography.labelSmall, color = CvBrass)
+                                    }
+                                    if (ref.reason.isNotBlank()) {
+                                        Text(ref.reason, style = MaterialTheme.typography.bodySmall, color = CvParchment.copy(alpha = 0.85f))
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(onClick = { repo.approveQuestRefinement(ref) }) {
+                                            Text("Approve", fontFamily = FontFamily.Serif, color = CvBrass, fontWeight = FontWeight.Bold)
+                                        }
+                                        TextButton(onClick = { repo.denyQuestRefinement(ref) }) {
+                                            Text("Deny", fontFamily = FontFamily.Serif, color = CvParchment.copy(alpha = 0.7f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRefinementsDialog = false }) {
                     Text("Close", fontFamily = FontFamily.Serif, color = CvParchmentLight, fontWeight = FontWeight.Bold)
                 }
             },
@@ -918,6 +1034,136 @@ private fun UnrollingScrollDialog(
                 }
 
                 // Bottom scroll roller moves down smoothly as the sheet unrolls
+                ScrollRollerBar()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ObeliskActionsScrollDialog(
+    onDismiss: () -> Unit,
+    onRefreshAll: () -> Unit,
+    onConsultNewQuests: () -> Unit,
+    onConsultExistingQuests: () -> Unit,
+) {
+    val unroll = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        unroll.animateTo(1f, animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CvObsidian.copy(alpha = 0.55f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .clickable(enabled = false) {},
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ScrollRollerBar()
+                val targetHeightDp = 300.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .height(targetHeightDp * unroll.value)
+                        .clipToBounds()
+                        .background(CvParchmentLight)
+                        .border(width = 2.dp, color = CvBrassDark),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(targetHeightDp)
+                            .background(CvParchmentLight)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "THE OBELISK",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp,
+                                letterSpacing = 2.sp,
+                                color = CvObsidian,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            OrnateDividerLine(widthDp = 120.dp, color = CvBrassDark)
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OblivionButton(
+                                onClick = onRefreshAll,
+                                containerColor = CvParchment,
+                                contentColor = CvObsidian,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrassDark,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    "Refresh All Quests",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(vertical = 11.dp),
+                                )
+                            }
+                            OblivionButton(
+                                onClick = onConsultNewQuests,
+                                containerColor = CvCrimson,
+                                contentColor = CvParchmentLight,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrass,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    "Consult Obelisk for New Quests",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(vertical = 11.dp),
+                                )
+                            }
+                            OblivionButton(
+                                onClick = onConsultExistingQuests,
+                                containerColor = CvObsidian,
+                                contentColor = CvParchmentLight,
+                                borderColor = CvBrassDark,
+                                innerBorderColor = CvBrass,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    "Consult Obelisk About Existing Quests",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 11.dp),
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Close Scroll",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 12.sp,
+                            color = CvMutedInk,
+                            modifier = Modifier
+                                .clickable(onClick = onDismiss)
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
                 ScrollRollerBar()
             }
         }
@@ -1656,6 +1902,27 @@ private fun XpBarDivider(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RpgObeliskIcon(size: Dp, color: Color, accent: Color) {
+    Canvas(modifier = Modifier.size(size)) {
+        val u = 1.dp.toPx()
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val diamond = Path().apply {
+            moveTo(cx, cy - 8.5f * u)
+            lineTo(cx + 5.2f * u, cy)
+            lineTo(cx, cy + 8.5f * u)
+            lineTo(cx - 5.2f * u, cy)
+            close()
+        }
+        drawPath(diamond, color = color, style = Stroke(width = 1.5f * u, join = StrokeJoin.Round))
+        // Subtle inner facet / mystical eye matching the Obelisk theme
+        drawLine(color = accent, start = Offset(cx, cy - 7.0f * u), end = Offset(cx, cy + 7.0f * u), strokeWidth = 1.0f * u)
+        drawCircle(color = accent, radius = 1.7f * u, center = Offset(cx, cy))
+        drawCircle(color = color, radius = 0.7f * u, center = Offset(cx, cy))
     }
 }
 
