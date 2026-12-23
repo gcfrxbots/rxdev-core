@@ -568,24 +568,32 @@ static void draw_skyrim_marker_vec(GContext *ctx, int16_t cx, int16_t cy, int16_
   GPathInfo top_info = { .num_points = 4, .points = top_pts };
   GPathInfo body_info = { .num_points = 4, .points = body_pts };
 
-  graphics_context_set_fill_color(ctx, COL_CRIMSON);
-  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
-  graphics_context_set_stroke_width(ctx, (h >= 22) ? 2 : 1);
-
   GPath *top_p = gpath_create(&top_info);
-  if (top_p) {
-    gpath_move_to(top_p, GPoint(cx, cy));
-    gpath_draw_filled(ctx, top_p);
-    gpath_draw_outline(ctx, top_p);
-    gpath_destroy(top_p);
-  }
   GPath *body_p = gpath_create(&body_info);
-  if (body_p) {
-    gpath_move_to(body_p, GPoint(cx, cy));
-    gpath_draw_filled(ctx, body_p);
-    gpath_draw_outline(ctx, body_p);
-    gpath_destroy(body_p);
-  }
+  int16_t outer_w = (h >= 18) ? 4 : 3;
+  int16_t inner_w = (h >= 18) ? 2 : 1;
+  if (top_p) gpath_move_to(top_p, GPoint(cx, cy));
+  if (body_p) gpath_move_to(body_p, GPoint(cx, cy));
+
+  // Pass 1: thin black outer stroke
+  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
+  graphics_context_set_stroke_width(ctx, outer_w);
+  if (top_p) gpath_draw_outline(ctx, top_p);
+  if (body_p) gpath_draw_outline(ctx, body_p);
+
+  // Pass 2: thin red inner stroke
+  graphics_context_set_stroke_color(ctx, COL_CRIMSON);
+  graphics_context_set_stroke_width(ctx, inner_w);
+  if (top_p) gpath_draw_outline(ctx, top_p);
+  if (body_p) gpath_draw_outline(ctx, body_p);
+
+  // Pass 3: crisp white fill
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  if (top_p) gpath_draw_filled(ctx, top_p);
+  if (body_p) gpath_draw_filled(ctx, body_p);
+
+  if (top_p) gpath_destroy(top_p);
+  if (body_p) gpath_destroy(body_p);
 }
 
 static void draw_ornate_rule(GContext *ctx, int16_t y, GColor gold, GColor dim) {

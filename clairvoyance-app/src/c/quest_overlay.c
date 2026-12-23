@@ -377,33 +377,57 @@ static void draw_diamond(GContext *ctx, int16_t cx, int16_t cy, int16_t rx, int1
 
 static void draw_skyrim_marker(GContext *ctx, int16_t cx, int16_t cy, int16_t h,
                                GColor fill, GColor stroke) {
+  (void)fill;
+  (void)stroke;
   if (h < 8) {
-    graphics_context_set_fill_color(ctx, fill);
+    graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
+    graphics_fill_circle(ctx, GPoint(cx, cy), 4);
+    graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_circle(ctx, GPoint(cx, cy), 3);
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_circle(ctx, GPoint(cx, cy), 2);
     return;
   }
-  int16_t top_ry = (int16_t)(h / 5);
-  int16_t top_rx = (int16_t)(h / 7);
-  if (top_ry < 2) top_ry = 2;
-  if (top_rx < 2) top_rx = 2;
-  draw_diamond(ctx, cx, (int16_t)(cy - h / 3), top_rx, top_ry, fill, stroke, 1);
-
-  GPoint body[4] = {
-    { (int16_t)(cx - h / 4), (int16_t)(cy - h / 6) },
-    { cx, (int16_t)(cy - h / 12) },
-    { (int16_t)(cx + h / 4), (int16_t)(cy - h / 6) },
-    { cx, (int16_t)(cy + h / 2) },
+  GPoint top_pts[4] = {
+    { 0, (int16_t)((-56 * h) / 100) },
+    { (int16_t)((16 * h) / 100), (int16_t)((-34 * h) / 100) },
+    { 0, (int16_t)((-18 * h) / 100) },
+    { (int16_t)((-16 * h) / 100), (int16_t)((-34 * h) / 100) },
   };
-  GPathInfo info = { .num_points = 4, .points = body };
-  GPath *p = gpath_create(&info);
-  if (p) {
-    graphics_context_set_fill_color(ctx, fill);
-    gpath_draw_filled(ctx, p);
-    graphics_context_set_stroke_color(ctx, stroke);
-    graphics_context_set_stroke_width(ctx, 1);
-    gpath_draw_outline(ctx, p);
-    gpath_destroy(p);
-  }
+  GPoint body_pts[4] = {
+    { (int16_t)((-30 * h) / 100), (int16_t)((-24 * h) / 100) },
+    { 0, (int16_t)((-4 * h) / 100) },
+    { (int16_t)((30 * h) / 100), (int16_t)((-24 * h) / 100) },
+    { 0, (int16_t)((52 * h) / 100) },
+  };
+  GPathInfo top_info = { .num_points = 4, .points = top_pts };
+  GPathInfo body_info = { .num_points = 4, .points = body_pts };
+  GPath *top_p = gpath_create(&top_info);
+  GPath *body_p = gpath_create(&body_info);
+  int16_t outer_w = (h >= 18) ? 4 : 3;
+  int16_t inner_w = (h >= 18) ? 2 : 1;
+  if (top_p) gpath_move_to(top_p, GPoint(cx, cy));
+  if (body_p) gpath_move_to(body_p, GPoint(cx, cy));
+
+  // Pass 1: thin black outer stroke
+  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
+  graphics_context_set_stroke_width(ctx, outer_w);
+  if (top_p) gpath_draw_outline(ctx, top_p);
+  if (body_p) gpath_draw_outline(ctx, body_p);
+
+  // Pass 2: thin red inner stroke
+  graphics_context_set_stroke_color(ctx, COL_CRIMSON);
+  graphics_context_set_stroke_width(ctx, inner_w);
+  if (top_p) gpath_draw_outline(ctx, top_p);
+  if (body_p) gpath_draw_outline(ctx, body_p);
+
+  // Pass 3: crisp white fill
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  if (top_p) gpath_draw_filled(ctx, top_p);
+  if (body_p) gpath_draw_filled(ctx, body_p);
+
+  if (top_p) gpath_destroy(top_p);
+  if (body_p) gpath_destroy(body_p);
 }
 
 static void draw_importance_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t imp,
@@ -1058,8 +1082,9 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, COL_CARD_BG);
         draw_cached_title(ctx, i, (int16_t)(CARD_X + 2), (int16_t)(qy + 18), (int16_t)(CARD_W - 6));
 
+        const char *loc_txt = ((q->flags & QUEST_FLAG_IS_HOME) || !q->loc[0]) ? "Home" : q->loc;
         graphics_context_set_text_color(ctx, COL_CARD_BG);
-        graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18),
+        graphics_draw_text(ctx, loc_txt, fonts_get_system_font(FONT_KEY_GOTHIC_18),
                            GRect(CARD_X + 2, loc_y, CARD_W - 6, 19),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       } else if (is_temp) {
@@ -1080,8 +1105,9 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
         draw_cached_title(ctx, i, (int16_t)(CARD_X + 6), (int16_t)(qy + 18), (int16_t)(CARD_W - 10));
 
+        const char *loc_txt = (q->flags & QUEST_FLAG_IS_HOME) ? "Home" : (q->loc[0] ? q->loc : "Waypoint");
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-        graphics_draw_text(ctx, q->loc[0] ? q->loc : "Waypoint", fonts_get_system_font(FONT_KEY_GOTHIC_18),
+        graphics_draw_text(ctx, loc_txt, fonts_get_system_font(FONT_KEY_GOTHIC_18),
                            GRect(CARD_X + 6, loc_y, CARD_W - 10, 19),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       } else {
@@ -1098,8 +1124,9 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
         draw_cached_title(ctx, i, (int16_t)(CARD_X + row_dx), (int16_t)(qy + 18), CARD_W);
 
+        const char *loc_txt = ((q->flags & QUEST_FLAG_IS_HOME) || !q->loc[0]) ? "Home" : q->loc;
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-        graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18),
+        graphics_draw_text(ctx, loc_txt, fonts_get_system_font(FONT_KEY_GOTHIC_18),
                            GRect(CARD_X + row_dx, loc_y, CARD_W, 19),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
@@ -1252,8 +1279,9 @@ static void draw_detail_view(GContext *ctx, const ClairvoyanceState *st) {
     }
     int16_t loc_y = (int16_t)(sheet_top + 46);
     if (sheet_bot >= loc_y + 16) {
+      const char *loc_txt = ((q->flags & QUEST_FLAG_IS_HOME) || !q->loc[0]) ? "Home" : q->loc;
       graphics_context_set_text_color(ctx, COL_CRIMSON_LT);
-      graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+      graphics_draw_text(ctx, loc_txt, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                          GRect(sheet_x + 8, loc_y, sheet_w - 16, 20),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     }

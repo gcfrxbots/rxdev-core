@@ -155,6 +155,7 @@ fun ClairvoyanceMainScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeTokenGuide by remember { mutableStateOf<TokenGuide?>(null) }
     var editingQuest by remember { mutableStateOf<CvQuest?>(null) }
+    var inspectedQuest by remember { mutableStateOf<CvQuest?>(null) }
     var activeQuestDetail by remember { mutableStateOf<CvQuest?>(null) }
     var compassAppearTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
@@ -403,14 +404,14 @@ fun ClairvoyanceMainScreen(
                         } else if (q.isTemporary) {
                             TempQuestRowCard(
                                 quest = q,
-                                onSetActive = { activateQuestWithAnim(q) },
+                                onSetActive = { inspectedQuest = q },
                                 onEdit = { editingQuest = q },
                             )
                         } else {
                             QuestRowCard(
                                 quest = q,
                                 isActive = false,
-                                onSetActive = { activateQuestWithAnim(q) },
+                                onSetActive = { inspectedQuest = q },
                                 onEdit = { editingQuest = q },
                             )
                         }
@@ -418,6 +419,26 @@ fun ClairvoyanceMainScreen(
                 }
             }
         }
+    }
+
+    // Animated Unrolling Scroll for inspecting any non-active quest
+    inspectedQuest?.let { q ->
+        QuestInfoScrollDialog(
+            quest = q,
+            onDismiss = { inspectedQuest = null },
+            onSetActive = {
+                inspectedQuest = null
+                activateQuestWithAnim(q)
+            },
+            onEdit = {
+                inspectedQuest = null
+                editingQuest = q
+            },
+            onAbandon = {
+                inspectedQuest = null
+                repo.deleteQuest(q)
+            },
+        )
     }
 
     // Animated Unrolling Scroll for Active Quest details (Complete / Set Inactive)
@@ -488,7 +509,7 @@ fun ClairvoyanceMainScreen(
             },
             text = {
                 Text(
-                    "You aren't at ${q.location?.label ?: "this quest's location"}. Are you certain you completed \"${q.title}\"?",
+                    "You aren't at ${q.location.displayLabel("this quest's location")}. Are you certain you completed \"${q.title}\"?",
                     color = CvMutedInk,
                 )
             },
@@ -619,7 +640,7 @@ fun ClairvoyanceMainScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text(sug.title, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvParchmentLight, modifier = Modifier.weight(1f))
                                     }
-                                    Text("${sug.dueLabel} · ${sug.location?.label ?: if (sug.needsLocationPrompt) "Ask location" else "Home"}", style = MaterialTheme.typography.labelSmall, color = CvParchment)
+                                    Text("${sug.dueLabel} · ${if (sug.location == null && sug.needsLocationPrompt) "Ask location" else sug.location.displayLabel("Home")}", style = MaterialTheme.typography.labelSmall, color = CvParchment)
                                     if (sug.reason.isNotBlank()) {
                                         Text(sug.reason, style = MaterialTheme.typography.bodySmall, color = CvParchment.copy(alpha = 0.85f))
                                     }
@@ -787,7 +808,7 @@ fun ClairvoyanceMainScreen(
         var title by remember(q.id) { mutableStateOf(q.title) }
         var notes by remember(q.id) { mutableStateOf(q.notes) }
         var dueLbl by remember(q.id) { mutableStateOf(q.dueLabel) }
-        var locLbl by remember(q.id) { mutableStateOf(q.location?.label.orEmpty()) }
+        var locLbl by remember(q.id) { mutableStateOf(if (q.location?.isHome == true) "Home" else q.location?.label.orEmpty()) }
         var importance by remember(q.id) { mutableIntStateOf(q.importance) }
         AlertDialog(
             onDismissRequest = { editingQuest = null },
@@ -811,6 +832,32 @@ fun ClairvoyanceMainScreen(
                         steps = 3,
                         colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
                     )
+                    OblivionButton(
+                        onClick = {
+                            editingQuest = null
+                            repo.consultObeliskSingleQuest(q)
+                            showRefinementsDialog = true
+                        },
+                        containerColor = CvCrimson,
+                        contentColor = CvParchmentLight,
+                        borderColor = CvObsidian,
+                        innerBorderColor = CvBrass,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp), tint = CvBrass)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Ask Obelisk for more information",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
                     OblivionButton(
                         onClick = {
                             if (repo.isUserAtQuest(q)) {
@@ -1124,7 +1171,7 @@ private fun ActiveQuestScrollDialog(
         unroll.animateTo(1f, animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
     }
     val xpReward = if (quest.isTemporary) 25 else ClairvoyanceProtocol.xpForImportance(quest.importance)
-    val locText = quest.location?.label?.ifBlank { "Home" } ?: "Home"
+    val locText = quest.location.displayLabel("Home")
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1259,6 +1306,196 @@ private fun ActiveQuestScrollDialog(
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
                                     Text("Set Inactive", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Close Scroll",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 12.sp,
+                            color = CvMutedInk,
+                            modifier = Modifier
+                                .clickable(onClick = onDismiss)
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
+
+                ScrollRollerBar()
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestInfoScrollDialog(
+    quest: CvQuest,
+    onDismiss: () -> Unit,
+    onSetActive: () -> Unit,
+    onEdit: () -> Unit,
+    onAbandon: () -> Unit,
+) {
+    val unroll = remember(quest.id) { Animatable(0f) }
+    LaunchedEffect(quest.id) {
+        unroll.animateTo(1f, animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
+    }
+    val xpReward = if (quest.isTemporary) 25 else ClairvoyanceProtocol.xpForImportance(quest.importance)
+    val locText = quest.location.displayLabel(if (quest.isTemporary) "Waypoint" else "Home")
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CvObsidian.copy(alpha = 0.55f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .clickable(enabled = false) {},
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ScrollRollerBar()
+
+                val targetHeightDp = if (quest.notes.isNotBlank()) 378.dp else 334.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.90f)
+                        .height(targetHeightDp * unroll.value)
+                        .clipToBounds()
+                        .background(CvParchmentLight)
+                        .border(width = 2.dp, color = CvBrassDark),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(targetHeightDp)
+                            .background(CvParchmentLight)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                ImportanceDiamondIcon(importance = quest.importance, size = 16.dp, color = CvCrimson)
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = if (quest.isTemporary) "TEMPORARY QUEST" else "QUEST",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                    letterSpacing = 1.8.sp,
+                                    color = CvObsidian,
+                                )
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            OrnateDividerLine(widthDp = 128.dp, color = CvBrassDark)
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = quest.title,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = CvObsidian,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${quest.dueLabel} · $locText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvCrimson,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "+$xpReward XP · Priority ${quest.importance}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CvMutedInk,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (quest.notes.isNotBlank()) {
+                                Text(
+                                    text = quest.notes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CvObsidian.copy(alpha = 0.85f),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OblivionButton(
+                                onClick = onSetActive,
+                                containerColor = CvCrimson,
+                                contentColor = CvParchmentLight,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrass,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    SkyrimQuestMarker(size = 16.dp)
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Set Active Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                            OblivionButton(
+                                onClick = onEdit,
+                                containerColor = CvParchment,
+                                contentColor = CvObsidian,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrassDark,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    RpgQuillIcon(size = 16.dp, color = CvObsidian)
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Edit Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                            OblivionButton(
+                                onClick = onAbandon,
+                                containerColor = CvParchmentLight,
+                                contentColor = CvCrimson,
+                                borderColor = CvCrimson,
+                                innerBorderColor = Color.Transparent,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp), tint = CvCrimson)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Abandon Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -1905,7 +2142,13 @@ private fun ClairvoyanceCompassHeader(
     }
 }
 
-private fun DrawScope.drawSkyrimMarkerCanvas(cx: Float, cy: Float, h: Float, fill: Color, stroke: Color) {
+private fun CvPlace?.displayLabel(fallback: String = "Home"): String = when {
+    this == null -> fallback
+    isHome -> "Home"
+    else -> label.ifBlank { fallback }
+}
+
+private fun DrawScope.drawSkyrimMarkerCanvas(cx: Float, cy: Float, h: Float, fill: Color = Color.White, stroke: Color = CvCrimson) {
     val top = Path().apply {
         moveTo(cx, cy - h * 0.56f)
         lineTo(cx + h * 0.16f, cy - h * 0.34f)
@@ -1920,10 +2163,17 @@ private fun DrawScope.drawSkyrimMarkerCanvas(cx: Float, cy: Float, h: Float, fil
         lineTo(cx, cy + h * 0.52f)
         close()
     }
-    drawPath(top, fill)
-    drawPath(top, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
-    drawPath(body, fill)
-    drawPath(body, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
+    val outerW = (h * 0.17f).coerceIn(2.6f, 4.6f)
+    val innerW = (h * 0.095f).coerceIn(1.4f, 2.6f)
+    // Pass 1: thin black outer stroke
+    drawPath(top, CvObsidian, style = Stroke(width = outerW, join = StrokeJoin.Miter))
+    drawPath(body, CvObsidian, style = Stroke(width = outerW, join = StrokeJoin.Miter))
+    // Pass 2: thin red inner stroke
+    drawPath(top, CvCrimson, style = Stroke(width = innerW, join = StrokeJoin.Miter))
+    drawPath(body, CvCrimson, style = Stroke(width = innerW, join = StrokeJoin.Miter))
+    // Pass 3: crisp white fill
+    drawPath(top, Color.White)
+    drawPath(body, Color.White)
 }
 
 private fun DrawScope.drawHomeIcon(cx: Float, cy: Float, bgR: Float, alpha: Float) {
@@ -2464,7 +2714,7 @@ private fun ActiveQuestRowCard(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${quest.dueLabel} · ${quest.location?.label ?: "Home"}",
+                    text = "${quest.dueLabel} · ${quest.location.displayLabel("Home")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = CvBrass,
                     fontWeight = FontWeight.Bold,
@@ -2614,7 +2864,7 @@ private fun TempQuestRowCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "+25 XP · Temporary · ${quest.location?.label ?: "Waypoint"}",
+                    text = "+25 XP · Temporary · ${quest.location.displayLabel("Waypoint")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = CvCrimson,
                     fontWeight = FontWeight.SemiBold,
@@ -2698,7 +2948,7 @@ private fun QuestRowCard(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${quest.dueLabel} · ${quest.location?.label ?: "Home"}",
+                    text = "${quest.dueLabel} · ${quest.location.displayLabel("Home")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isActive) CvCrimson else CvMutedInk,
                     fontWeight = FontWeight.Bold,
@@ -2898,7 +3148,7 @@ private fun ObeliskCrystalAnimation(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SkyrimQuestMarker(size: Dp, fill: Color, stroke: Color) {
+private fun SkyrimQuestMarker(size: Dp, fill: Color = Color.White, stroke: Color = CvCrimson) {
     Canvas(modifier = Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
@@ -2916,10 +3166,17 @@ private fun SkyrimQuestMarker(size: Dp, fill: Color, stroke: Color) {
             lineTo(w / 2f, h * 0.96f)
             close()
         }
-        drawPath(topDiamond, fill)
-        drawPath(topDiamond, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
-        drawPath(arrow, fill)
-        drawPath(arrow, stroke, style = Stroke(width = 2f, join = StrokeJoin.Miter))
+        val outerW = (w * 0.17f).coerceIn(3.2f, 5.2f)
+        val innerW = (w * 0.095f).coerceIn(1.8f, 3.0f)
+        // Pass 1: thin black outer stroke
+        drawPath(topDiamond, CvObsidian, style = Stroke(width = outerW, join = StrokeJoin.Miter))
+        drawPath(arrow, CvObsidian, style = Stroke(width = outerW, join = StrokeJoin.Miter))
+        // Pass 2: thin red inner stroke
+        drawPath(topDiamond, CvCrimson, style = Stroke(width = innerW, join = StrokeJoin.Miter))
+        drawPath(arrow, CvCrimson, style = Stroke(width = innerW, join = StrokeJoin.Miter))
+        // Pass 3: crisp white fill
+        drawPath(topDiamond, Color.White)
+        drawPath(arrow, Color.White)
     }
 }
 

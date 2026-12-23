@@ -879,7 +879,16 @@ class ClairvoyanceRepository(
                 ) <= 25.0)
             )
 
-        val matched = if (!activeIsParking && activeLoc != null) {
+        val activeIsHome = activeLoc != null && (
+            activeLoc.isHome ||
+                (settings.homeLocation != null &&
+                    (settings.homeLocation.lat != 0.0 || settings.homeLocation.lon != 0.0) &&
+                    ClairvoyanceProtocol.haversineMeters(
+                        activeLoc.lat, activeLoc.lon, settings.homeLocation.lat, settings.homeLocation.lon,
+                    ) <= 25.0)
+            )
+
+        val matched = if (!activeIsParking && !activeIsHome && activeLoc != null) {
             relCandidates.firstOrNull { p ->
                 ClairvoyanceProtocol.haversineMeters(p.lat, p.lon, activeLoc.lat, activeLoc.lon) <= 65.0 ||
                     p.name.equals(activeLoc.label, ignoreCase = true)
@@ -887,6 +896,19 @@ class ClairvoyanceRepository(
         } else null
         val destPoi = when {
             activeIsParking -> baseParkingPoi.copy(isDestination = true)
+            activeIsHome -> ClairvoyanceProtocol.NearbyPoi(
+                id = ClairvoyanceProtocol.HOME_POI_ID,
+                name = "Home",
+                lat = activeLoc.lat,
+                lon = activeLoc.lon,
+                iconId = ClairvoyanceProtocol.ICON_HOME,
+                bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                priorityRank = 0,
+                category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                isDestination = true,
+                isHome = true,
+            )
             activeLoc != null && matched != null -> matched.copy(isDestination = true)
             activeLoc != null -> ClairvoyanceProtocol.NearbyPoi(
                 id = "quest_${activeQ.id}",
@@ -905,10 +927,10 @@ class ClairvoyanceRepository(
 
         val parkingPoi = if (activeIsParking) null else baseParkingPoi
 
-        val homePoi = settings.homeLocation?.takeIf { it.lat != 0.0 || it.lon != 0.0 }?.let { h ->
+        val homePoi = if (activeIsHome) null else settings.homeLocation?.takeIf { it.lat != 0.0 || it.lon != 0.0 }?.let { h ->
             ClairvoyanceProtocol.NearbyPoi(
                 id = ClairvoyanceProtocol.HOME_POI_ID,
-                name = h.label.ifBlank { "Home" },
+                name = "Home",
                 lat = h.lat,
                 lon = h.lon,
                 iconId = ClairvoyanceProtocol.ICON_HOME,
@@ -1557,16 +1579,6 @@ class ClairvoyanceRepository(
             )
         }
         scope.launch(Dispatchers.IO) {
-            val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI)
-            if (key.isNullOrBlank()) {
-                _uiState.update {
-                    it.copy(
-                        refinementsLoading = false,
-                        refinementsStatusText = "Add your Gemini API key in Settings → Keys.",
-                    )
-                }
-                return@launch
-            }
             val st = store.load()
             // Only reassess quests from other integrations / manual entry — never Obelisk-added or temp quests.
             val allNonObelisk = _uiState.value.quests.filter {
@@ -1593,98 +1605,136 @@ class ClairvoyanceRepository(
                 }
                 return@launch
             }
-            val sms = getCachedSmsSnippets(st, forceFull = false)
-            val (gmail, _) = getCachedGmailSnippets(st, forceRefresh = false)
-            val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
-            val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
-            val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
-            val learned = st.preferredCategoryPlaces.values.map { it.label }
+            runObeliskReassessment(targets = targets, singleQuest = false)
+        }
+    }
 
-            val targetedGmailById: Map<String, List<String>> = if (st.gmailContextEnabled && st.googleSignedIn) {
-                val tok = resolveGoogleToken(GoogleAuthManager.SCOPE_GMAIL_READONLY, st)
-                if (!tok.isNullOrBlank()) {
-                    coroutineScope {
-                        targets.take(12).map { q ->
-                            async {
-                                q.id to geminiClient.fetchGmailSnippets(tok, q.title, maxMessages = 3)
-                            }
-                        }.associate { it.await() }
-                    }
-                } else emptyMap()
-            } else emptyMap()
-
-            val inputs = targets.map { q ->
-                GeminiLocationClient.QuestInput(
-                    id = q.id,
-                    title = q.title,
-                    description = q.notes,
-                    dueLabel = q.dueLabel,
-                    existingLocationHint = q.location?.label.orEmpty(),
-                    gmailSnippets = targetedGmailById[q.id].orEmpty(),
-                )
-            }
-            val res = geminiClient.reassessExistingQuests(
-                apiKey = key,
-                quests = inputs,
-                smsSnippets = sms,
-                gmailSnippets = gmail,
-                contactAddresses = contacts,
-                homeLabel = st.homeLocation?.label,
-                nearLat = nearLat,
-                nearLon = nearLon,
-                learnedPlaceLabels = learned,
+    fun consultObeliskSingleQuest(quest: CvQuest) {
+        _uiState.update {
+            it.copy(
+                refinementsLoading = true,
+                refinementsStatusText = null,
+                questRefinements = emptyList(),
+                errorText = null,
             )
-            if (res.isFailure) {
-                val msg = res.exceptionOrNull()?.message ?: "Gemini reassessment failed"
-                _uiState.update { it.copy(refinementsLoading = false, refinementsStatusText = msg, errorText = msg) }
-                return@launch
-            }
-            val byId = targets.associateBy { it.id }
-            val proposed = res.getOrDefault(emptyList()).mapNotNull { r ->
-                val orig = byId[r.id] ?: return@mapNotNull null
-                val resolvedLoc = when {
-                    r.suggestedKind == GeminiLocationClient.InferredKind.HOME -> st.homeLocation
-                    r.suggestedQueries.isNotEmpty() -> {
-                        val qStr = r.suggestedQueries.first()
-                        resolvePlace(qStr, nearLat, nearLon)?.copy(label = r.suggestedLocationLabel?.ifBlank { qStr } ?: qStr)
-                    }
-                    !r.suggestedLocationLabel.isNullOrBlank() ->
-                        resolvePlace(r.suggestedLocationLabel!!, nearLat, nearLon)?.copy(label = r.suggestedLocationLabel!!)
-                    else -> null
-                }
-                CvQuestRefinement(
-                    id = orig.id,
-                    currentTitle = orig.title,
-                    currentNotes = orig.notes,
-                    currentDueLabel = orig.dueLabel,
-                    currentImportance = orig.importance,
-                    currentLocationLabel = orig.location?.label ?: "Home",
-                    suggestedTitle = r.suggestedTitle?.takeIf { !it.equals(orig.title, ignoreCase = true) },
-                    suggestedNotes = r.suggestedNotes?.takeIf { !it.equals(orig.notes, ignoreCase = true) },
-                    suggestedImportance = r.suggestedImportance?.takeIf { it != orig.importance },
-                    suggestedDueLabel = r.suggestedDueLabel?.takeIf { !it.equals(orig.dueLabel, ignoreCase = true) },
-                    suggestedDueEpochMs = r.suggestedDueEpochMs,
-                    suggestedLocation = resolvedLoc,
-                    suggestedLocationCategory = r.suggestedLocationCategory,
-                    reason = r.reason,
+        }
+        scope.launch(Dispatchers.IO) {
+            runObeliskReassessment(targets = listOf(quest), singleQuest = true)
+        }
+    }
+
+    private suspend fun runObeliskReassessment(targets: List<CvQuest>, singleQuest: Boolean) {
+        val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI)
+        if (key.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(
+                    refinementsLoading = false,
+                    refinementsStatusText = "Add your Gemini API key in Settings → Keys.",
                 )
-            }.filter {
-                it.suggestedTitle != null || it.suggestedNotes != null || it.suggestedImportance != null ||
-                    it.suggestedDueLabel != null || it.suggestedDueEpochMs != null ||
-                    it.suggestedLocation != null
             }
-            val summary = if (proposed.isNotEmpty()) {
+            return
+        }
+        val st = store.load()
+        val sms = getCachedSmsSnippets(st, forceFull = false)
+        val (gmail, _) = getCachedGmailSnippets(st, forceRefresh = false)
+        val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
+        val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
+        val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
+        val learned = st.preferredCategoryPlaces.values.map { it.label }
+
+        val targetedGmailById: Map<String, List<String>> = if (st.gmailContextEnabled && st.googleSignedIn) {
+            val tok = resolveGoogleToken(GoogleAuthManager.SCOPE_GMAIL_READONLY, st)
+            if (!tok.isNullOrBlank()) {
+                coroutineScope {
+                    targets.take(12).map { q ->
+                        async {
+                            q.id to geminiClient.fetchGmailSnippets(tok, q.title, maxMessages = if (singleQuest) 5 else 3)
+                        }
+                    }.associate { it.await() }
+                }
+            } else emptyMap()
+        } else emptyMap()
+
+        val inputs = targets.map { q ->
+            GeminiLocationClient.QuestInput(
+                id = q.id,
+                title = q.title,
+                description = q.notes,
+                dueLabel = q.dueLabel,
+                existingLocationHint = if (q.location?.isHome == true) "Home" else q.location?.label.orEmpty(),
+                gmailSnippets = targetedGmailById[q.id].orEmpty(),
+            )
+        }
+        val res = geminiClient.reassessExistingQuests(
+            apiKey = key,
+            quests = inputs,
+            smsSnippets = sms,
+            gmailSnippets = gmail,
+            contactAddresses = contacts,
+            homeLabel = st.homeLocation?.label,
+            nearLat = nearLat,
+            nearLon = nearLon,
+            learnedPlaceLabels = learned,
+        )
+        if (res.isFailure) {
+            val msg = res.exceptionOrNull()?.message ?: "Gemini reassessment failed"
+            _uiState.update { it.copy(refinementsLoading = false, refinementsStatusText = msg, errorText = msg) }
+            return
+        }
+        val byId = targets.associateBy { it.id }
+        val proposed = res.getOrDefault(emptyList()).mapNotNull { r ->
+            val orig = byId[r.id] ?: return@mapNotNull null
+            val resolvedLoc = when {
+                r.suggestedKind == GeminiLocationClient.InferredKind.HOME -> st.homeLocation
+                r.suggestedQueries.isNotEmpty() -> {
+                    val qStr = r.suggestedQueries.first()
+                    resolvePlace(qStr, nearLat, nearLon)?.copy(label = r.suggestedLocationLabel?.ifBlank { qStr } ?: qStr)
+                }
+                !r.suggestedLocationLabel.isNullOrBlank() ->
+                    resolvePlace(r.suggestedLocationLabel!!, nearLat, nearLon)?.copy(label = r.suggestedLocationLabel!!)
+                else -> null
+            }
+            val currentLocLbl = if (orig.location == null || orig.location.isHome) "Home" else orig.location.label.ifBlank { "Home" }
+            CvQuestRefinement(
+                id = orig.id,
+                currentTitle = orig.title,
+                currentNotes = orig.notes,
+                currentDueLabel = orig.dueLabel,
+                currentImportance = orig.importance,
+                currentLocationLabel = currentLocLbl,
+                suggestedTitle = r.suggestedTitle?.takeIf { !it.equals(orig.title, ignoreCase = true) },
+                suggestedNotes = r.suggestedNotes?.takeIf { !it.equals(orig.notes, ignoreCase = true) },
+                suggestedImportance = r.suggestedImportance?.takeIf { it != orig.importance },
+                suggestedDueLabel = r.suggestedDueLabel?.takeIf { !it.equals(orig.dueLabel, ignoreCase = true) },
+                suggestedDueEpochMs = r.suggestedDueEpochMs,
+                suggestedLocation = resolvedLoc,
+                suggestedLocationCategory = r.suggestedLocationCategory,
+                reason = r.reason,
+            )
+        }.filter {
+            it.suggestedTitle != null || it.suggestedNotes != null || it.suggestedImportance != null ||
+                it.suggestedDueLabel != null || it.suggestedDueEpochMs != null ||
+                it.suggestedLocation != null
+        }
+        val summary = if (proposed.isNotEmpty()) {
+            if (singleQuest) {
+                "Found details for \"${targets.first().title}\" using ${sms.size} cached text(s) & ${gmail.size} email(s)."
+            } else {
                 "Reviewed ${targets.size} quest(s) using ${sms.size} cached text(s) & ${gmail.size} email(s)."
+            }
+        } else {
+            if (singleQuest) {
+                "No additional details found for \"${targets.first().title}\"."
             } else {
                 "Reviewed ${targets.size} quest(s) — all already look accurate!"
             }
-            _uiState.update {
-                it.copy(
-                    questRefinements = proposed,
-                    refinementsLoading = false,
-                    refinementsStatusText = summary,
-                )
-            }
+        }
+        _uiState.update {
+            it.copy(
+                questRefinements = proposed,
+                refinementsLoading = false,
+                refinementsStatusText = summary,
+            )
         }
     }
 
@@ -2437,7 +2487,7 @@ class ClairvoyanceRepository(
                 id = q.id,
                 title = q.title,
                 dueLabel = if (isActive) "Active Quest" else q.dueLabel,
-                locationLabel = q.location?.label ?: "Home",
+                locationLabel = if (q.location == null || q.location.isHome) "Home" else q.location.label.ifBlank { "Home" },
                 importance = q.importance,
                 isActive = isActive,
                 hasLocation = q.location != null,
