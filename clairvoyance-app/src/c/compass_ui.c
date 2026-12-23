@@ -17,8 +17,6 @@
 
 static Layer *s_layer = NULL;
 static GBitmap *s_atlas = NULL;
-static GBitmap *s_quest_bmp = NULL;
-static GBitmap *s_quest_small_bmp = NULL;
 static ClairvoyanceDestConfirmCb s_dest_cb = NULL;
 static ClairvoyanceDestCancelCb s_cancel_cb = NULL;
 
@@ -238,12 +236,7 @@ void compass_ui_init(Layer *view_layer) {
   if (!s_atlas) {
     s_atlas = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_POI_ATLAS);
   }
-  if (!s_quest_bmp) {
-    s_quest_bmp = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_QUEST_MARKER);
-  }
-  if (!s_quest_small_bmp) {
-    s_quest_small_bmp = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_QUEST_MARKER_SMALL);
-  }
+  APP_LOG(APP_LOG_LEVEL_INFO, "Atlas loaded=%d heap_free=%u", s_atlas != NULL, (unsigned)heap_bytes_free());
 }
 
 void compass_ui_deinit(void) {
@@ -254,14 +247,6 @@ void compass_ui_deinit(void) {
   if (s_atlas) {
     gbitmap_destroy(s_atlas);
     s_atlas = NULL;
-  }
-  if (s_quest_bmp) {
-    gbitmap_destroy(s_quest_bmp);
-    s_quest_bmp = NULL;
-  }
-  if (s_quest_small_bmp) {
-    gbitmap_destroy(s_quest_small_bmp);
-    s_quest_small_bmp = NULL;
   }
   s_dest_cb = NULL;
   s_cancel_cb = NULL;
@@ -496,39 +481,6 @@ static void blit_icon_scaled(uint8_t *fb_data, uint16_t fb_stride,
         uint8_t bb = (uint8_t)((((dst_c) & 3) * inv64 + ((argb) & 3) * a64 + b6) >> 6);
         dst_row[px] = (uint8_t)(0xC0 | (rr << 4) | (gg << 2) | bb);
       }
-    }
-  }
-}
-
-static void blit_bitmap_scaled(uint8_t *fb_data, uint16_t fb_stride,
-                               GBitmap *bmp, int16_t cx, int16_t cy,
-                               int16_t draw_size,
-                               int16_t clip_y0, int16_t clip_y1) {
-  if (!bmp || draw_size <= 0) return;
-
-  const uint8_t *src_data = gbitmap_get_data(bmp);
-  uint16_t src_stride = gbitmap_get_bytes_per_row(bmp);
-  GBitmapFormat fmt = gbitmap_get_format(bmp);
-  const GColor *pal = gbitmap_get_palette(bmp);
-  GSize sz = gbitmap_get_bounds(bmp).size;
-  if (!src_data || sz.w <= 0 || sz.h <= 0) return;
-
-  int16_t dst_x0 = cx - (draw_size / 2);
-  int16_t dst_y0 = cy - (draw_size / 2);
-
-  for (int16_t dy = 0; dy < draw_size; dy++) {
-    int16_t py = dst_y0 + dy;
-    if (py < clip_y0 || py >= clip_y1 || py < 0 || py >= EMERY_H) continue;
-    int16_t sy = (int16_t)((dy * sz.h) / draw_size);
-    uint8_t *dst_row = &fb_data[py * fb_stride];
-
-    for (int16_t dx = 0; dx < draw_size; dx++) {
-      int16_t px = dst_x0 + dx;
-      if (px < 0 || px >= EMERY_W) continue;
-      int16_t sx = (int16_t)((dx * sz.w) / draw_size);
-      uint8_t argb = atlas_sample_argb8(src_data, src_stride, fmt, pal, sx, sy);
-      if ((argb & 0xC0) == 0) continue;
-      dst_row[px] = (uint8_t)(argb | 0xC0);
     }
   }
 }
@@ -1026,7 +978,7 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   }
 
   // 3) Direct framebuffer blit with distance + edge opacity dithering; Parking & Destination on top
-  if (vis_count > 0 && (s_atlas || s_quest_bmp || s_quest_small_bmp)) {
+  if (vis_count > 0) {
     GBitmap *fb = graphics_capture_frame_buffer(ctx);
     if (fb) {
       uint8_t *fb_data = gbitmap_get_data(fb);

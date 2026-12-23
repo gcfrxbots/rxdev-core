@@ -17,11 +17,12 @@ static ClairvoyanceHeadingCb s_heading_cb = NULL;
 static ClairvoyanceXpCb s_xp_cb = NULL;
 static ClairvoyanceOracleCb s_oracle_cb = NULL;
 static ClairvoyanceVoicePreviewCb s_voice_cb = NULL;
+static ClairvoyanceSendFailCb s_send_fail_cb = NULL;
 static OutboxItem s_queue[OUTBOX_CAP];
 static uint8_t s_q_count = 0;
 static bool s_in_flight = false;
 static AppTimer *s_retry_timer = NULL;
-static char s_voice_payload[128];
+static char s_voice_payload[160];
 
 static int32_t tuple_to_i32(const Tuple *t) {
   if (!t) return 0;
@@ -66,7 +67,9 @@ static void dispatch_next(void) {
       head->retries_left--;
       s_retry_timer = app_timer_register(60, retry_cb, NULL);
     } else {
+      uint8_t failed_type = head->msg_type;
       pop_head();
+      if (s_send_fail_cb) s_send_fail_cb(failed_type);
       dispatch_next();
     }
     return;
@@ -95,7 +98,9 @@ static void dispatch_next(void) {
       head->retries_left--;
       s_retry_timer = app_timer_register(60, retry_cb, NULL);
     } else {
+      uint8_t failed_type = head->msg_type;
       pop_head();
+      if (s_send_fail_cb) s_send_fail_cb(failed_type);
       dispatch_next();
     }
   }
@@ -304,7 +309,9 @@ static void outbox_failed_cb(DictionaryIterator *iter, AppMessageResult reason, 
       s_retry_timer = app_timer_register(75, retry_cb, NULL);
     }
   } else {
+    uint8_t failed_type = (s_q_count > 0) ? s_queue[0].msg_type : 0;
     pop_head();
+    if (failed_type && s_send_fail_cb) s_send_fail_cb(failed_type);
     dispatch_next();
   }
 }
@@ -378,6 +385,10 @@ void comm_set_quest_callbacks(ClairvoyanceXpCb xp_cb, ClairvoyanceOracleCb oracl
   s_xp_cb = xp_cb;
   s_oracle_cb = oracle_cb;
   s_voice_cb = voice_cb;
+}
+
+void comm_set_send_fail_cb(ClairvoyanceSendFailCb fail_cb) {
+  s_send_fail_cb = fail_cb;
 }
 
 void comm_send_set_active_quest(uint8_t quest_index) {

@@ -64,6 +64,7 @@ static int16_t s_inline_div_tick = 0; // 0 = settled, 1..16 = animating
 // Oracle & Voice preview state
 static uint8_t s_oracle_sel = 0;
 static uint8_t s_oracle_anim_tick = 0;
+static uint16_t s_wait_ticks = 0;
 static uint8_t s_voice_btn_sel = 0;
 static bool s_top_bump_armed = false;
 static int16_t s_pending_dest_poi_idx = -1;
@@ -690,10 +691,25 @@ static void anim_cb(void *ctx) {
     keep = true;
   }
 
-  // Cute RxDev-style "Consulting Oracle" mystic crystal animation
-  if (s_mode == ModeOracle && poi_store_get()->oracle_count == 0) {
+  // Cute RxDev-style "Consulting Obelisk" / "Creating Quest" animation with 30s safety timeout
+  if (s_mode == ModeOracle && poi_store_get()->oracle_count == 0 && !poi_store_get()->oracle_done) {
     s_oracle_anim_tick = (uint8_t)((s_oracle_anim_tick + 1) % 60);
-    keep = true;
+    s_wait_ticks++;
+    if (s_wait_ticks >= 900) {
+      poi_store_set_oracle_empty("Timed out - open app");
+      s_wait_ticks = 0;
+    } else {
+      keep = true;
+    }
+  } else if (s_mode == ModeVoicePreview && !poi_store_get()->has_voice_preview && !poi_store_get()->voice_failed) {
+    s_oracle_anim_tick = (uint8_t)((s_oracle_anim_tick + 1) % 60);
+    s_wait_ticks++;
+    if (s_wait_ticks >= 900) {
+      poi_store_set_voice_error("Timed out - open app");
+      s_wait_ticks = 0;
+    } else {
+      keep = true;
+    }
   }
 
   // 3-Tier Treasure Chest animation
@@ -1549,6 +1565,22 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
                        GRect(10, 6, EMERY_W - 20, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
+    if (st->voice_failed) {
+      draw_oblivion_rect(ctx, GRect(16, 52, EMERY_W - 32, 146), 6, COL_CARD_BG, COL_BRONZE);
+      draw_diamond(ctx, EMERY_W / 2, 86, 10, 15, COL_CRIMSON, COL_OBSIDIAN, 2);
+      graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+      graphics_draw_text(ctx, st->voice_err_msg[0] ? st->voice_err_msg : "Voice quest failed",
+                         fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(22, 112, EMERY_W - 44, 48),
+                         GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+      graphics_context_set_text_color(ctx, COL_SLATE);
+      graphics_draw_text(ctx, "BACK to return",
+                         fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                         GRect(22, 166, EMERY_W - 44, 20),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      return;
+    }
+
     if (!st->has_voice_preview) {
       draw_oblivion_rect(ctx, GRect(16, 44, EMERY_W - 32, 166), 6, COL_CARD_BG, COL_BRONZE);
       const int16_t cx = EMERY_W / 2;
@@ -1645,6 +1677,7 @@ static void dictation_cb(DictationSession *session, DictationSessionStatus statu
     poi_store_clear_voice_preview();
     s_voice_btn_sel = 0;
     s_oracle_anim_tick = 0;
+    s_wait_ticks = 0;
     s_mode = ModeVoicePreview;
     comm_send_voice_quest(transcription);
     kick_anim();
@@ -1878,6 +1911,7 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
       poi_store_clear_oracle();
       s_oracle_sel = 0;
       s_oracle_anim_tick = 0;
+      s_wait_ticks = 0;
       s_mode = ModeOracle;
       comm_send_consult_oracle();
     } else {
@@ -2246,14 +2280,28 @@ void quest_overlay_show_chest(uint16_t xp_gain, uint8_t new_level, bool leveled_
 void quest_overlay_show_oracle(void) {
   s_oracle_sel = 0;
   s_oracle_anim_tick = 0;
+  s_wait_ticks = 0;
   s_mode = ModeOracle;
   kick_anim();
 }
 
 void quest_overlay_show_voice_preview(void) {
   s_voice_btn_sel = 0;
+  s_wait_ticks = 0;
   s_mode = ModeVoicePreview;
   if (s_layer) layer_mark_dirty(s_layer);
+}
+
+void quest_overlay_on_send_failed(uint8_t msg_type) {
+  if (msg_type == MSG_W2P_CONSULT_ORACLE && s_mode == ModeOracle && !poi_store_get()->oracle_done) {
+    poi_store_set_oracle_empty("Phone not reachable");
+    s_wait_ticks = 0;
+    if (s_layer) layer_mark_dirty(s_layer);
+  } else if (msg_type == MSG_W2P_VOICE_QUEST && s_mode == ModeVoicePreview && !poi_store_get()->has_voice_preview) {
+    poi_store_set_voice_error("Phone not reachable");
+    s_wait_ticks = 0;
+    if (s_layer) layer_mark_dirty(s_layer);
+  }
 }
 
 void quest_overlay_set_heading(int32_t heading_tenth) {

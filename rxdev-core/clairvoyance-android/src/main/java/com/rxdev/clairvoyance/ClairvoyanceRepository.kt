@@ -1427,6 +1427,19 @@ class ClairvoyanceRepository(
     }
 
     private suspend fun executeOracleScan(pushToWatch: Boolean): List<CvOracleSuggestion> {
+        return try {
+            executeOracleScanInner(pushToWatch)
+        } catch (t: Throwable) {
+            val msg = t.message?.take(80) ?: t.javaClass.simpleName
+            _uiState.update { it.copy(oracleLoading = false, oracleStatusText = "Obelisk error: $msg", errorText = msg) }
+            if (pushToWatch) {
+                runCatching { bridge?.sendOracleEmpty("Obelisk error") }
+            }
+            emptyList()
+        }
+    }
+
+    private suspend fun executeOracleScanInner(pushToWatch: Boolean): List<CvOracleSuggestion> {
         val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI)
         if (key.isNullOrBlank()) {
             val msg = "Add your Gemini API key in Settings → Keys."
@@ -1437,7 +1450,9 @@ class ClairvoyanceRepository(
         val st = store.load()
         val sms = getCachedSmsSnippets(st, forceFull = false)
         val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
-        val (gmail, gmailErr) = getCachedGmailSnippets(st, forceRefresh = false)
+        val (gmail, gmailErr) = withTimeoutOrNull(8_000L) {
+            getCachedGmailSnippets(st, forceRefresh = false)
+        } ?: (emptyList<String>() to IllegalStateException("Gmail timed out"))
         val calTitles = if (st.calendarEnabled) {
             val existingCal = _uiState.value.quests.filter { it.source == "calendar" }.map { "${it.title} (${it.dueLabel})" }
             if (existingCal.isNotEmpty()) {
@@ -1898,55 +1913,70 @@ class ClairvoyanceRepository(
         scope.launch(Dispatchers.IO) {
             val clean = dictatedText.trim()
             if (clean.isEmpty()) return@launch
-            val st = store.load()
-            val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
-            val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
-            val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
-            val res = withTimeoutOrNull(15_000L) {
-                geminiClient.parseVoiceQuest(
-                    apiKey = key,
-                    dictatedText = clean,
-                    homeLabel = st.homeLocation?.label,
-                    nearLat = nearLat,
-                    nearLon = nearLon,
-                    learnedPlaceLabels = st.preferredCategoryPlaces.values.map { it.label },
-                )
-            }
-            val rec = res?.getOrNull() ?: GeminiLocationClient.RecommendedQuest(
-                title = clean.take(48),
-                reason = "Added by voice",
-                dueLabel = "Tomorrow",
-                dueEpochMs = System.currentTimeMillis() + 86_400_000L,
-                kind = GeminiLocationClient.InferredKind.HOME,
-                locationLabel = "Home",
-                queries = emptyList(),
-                importance = 2,
-            )
-            val dueMs = rec.dueEpochMs ?: (System.currentTimeMillis() + 86_400_000L)
-            val catKey = rec.locationCategory.lowercase().trim()
-            val loc = st.preferredCategoryPlaces[catKey]
-                ?: if (rec.kind == GeminiLocationClient.InferredKind.HOME) {
-                    st.homeLocation
-                } else {
-                    rec.queries.firstOrNull()?.let { q ->
-                        withTimeoutOrNull(5_000L) { resolvePlace(q, nearLat, nearLon) }
-                            ?.copy(label = rec.locationLabel.ifBlank { q })
-                    }
+            try {
+                val st = store.load()
+                val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
+                val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
+                val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
+                val res = withTimeoutOrNull(15_000L) {
+                    geminiClient.parseVoiceQuest(
+                        apiKey = key,
+                        dictatedText = clean,
+                        homeLabel = st.homeLocation?.label,
+                        nearLat = nearLat,
+                        nearLon = nearLon,
+                        learnedPlaceLabels = st.preferredCategoryPlaces.values.map { it.label },
+                    )
                 }
-            val preview = CvOracleSuggestion(
-                key = rec.title.lowercase().trim(),
-                title = rec.title,
-                reason = "Added by voice",
-                dueLabel = rec.dueLabel.ifBlank { TodoIntegrationsClient.formatDueLabel(dueMs).first },
-                dueEpochMs = dueMs,
-                importance = rec.importance.coerceIn(1, 5),
-                location = loc,
-                locationCategory = catKey,
-                needsLocationPrompt = rec.needsLocationPrompt && loc == null,
-                locationPromptQuestion = rec.locationPromptQuestion,
-            )
-            _uiState.update { it.copy(pendingVoicePreview = preview) }
-            bridge?.sendVoicePreview(preview)
+                val rec = res?.getOrNull() ?: GeminiLocationClient.RecommendedQuest(
+                    title = clean.take(48),
+                    reason = "Added by voice",
+                    dueLabel = "Tomorrow",
+                    dueEpochMs = System.currentTimeMillis() + 86_400_000L,
+                    kind = GeminiLocationClient.InferredKind.HOME,
+                    locationLabel = "Home",
+                    queries = emptyList(),
+                    importance = 2,
+                )
+                val dueMs = rec.dueEpochMs ?: (System.currentTimeMillis() + 86_400_000L)
+                val catKey = rec.locationCategory.lowercase().trim()
+                val loc = st.preferredCategoryPlaces[catKey]
+                    ?: if (rec.kind == GeminiLocationClient.InferredKind.HOME) {
+                        st.homeLocation
+                    } else {
+                        rec.queries.firstOrNull()?.let { q ->
+                            withTimeoutOrNull(5_000L) { resolvePlace(q, nearLat, nearLon) }
+                                ?.copy(label = rec.locationLabel.ifBlank { q })
+                        }
+                    }
+                val preview = CvOracleSuggestion(
+                    key = rec.title.lowercase().trim(),
+                    title = rec.title,
+                    reason = "Added by voice",
+                    dueLabel = rec.dueLabel.ifBlank { TodoIntegrationsClient.formatDueLabel(dueMs).first },
+                    dueEpochMs = dueMs,
+                    importance = rec.importance.coerceIn(1, 5),
+                    location = loc,
+                    locationCategory = catKey,
+                    needsLocationPrompt = rec.needsLocationPrompt && loc == null,
+                    locationPromptQuestion = rec.locationPromptQuestion,
+                )
+                _uiState.update { it.copy(pendingVoicePreview = preview) }
+                bridge?.sendVoicePreview(preview)
+            } catch (_: Throwable) {
+                val dueMs = System.currentTimeMillis() + 86_400_000L
+                val fallback = CvOracleSuggestion(
+                    key = clean.lowercase().trim(),
+                    title = clean.take(48),
+                    reason = "Added by voice",
+                    dueLabel = "Tomorrow",
+                    dueEpochMs = dueMs,
+                    importance = 2,
+                    location = store.load().homeLocation,
+                )
+                _uiState.update { it.copy(pendingVoicePreview = fallback) }
+                runCatching { bridge?.sendVoicePreview(fallback) }
+            }
         }
     }
 

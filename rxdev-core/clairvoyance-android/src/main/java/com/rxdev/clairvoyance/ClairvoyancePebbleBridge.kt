@@ -43,9 +43,12 @@ class ClairvoyancePebbleBridge(
 
     fun onWatchMessage(data: PebbleDictionary, watch: WatchIdentifier?) {
         if (watch != null) activeWatch = watch
-        val msgType = (data[ClairvoyanceProtocol.KEY_MSG_TYPE] as? PebbleDictionaryItem.UInt8)?.value
-            ?: (data[ClairvoyanceProtocol.KEY_MSG_TYPE] as? PebbleDictionaryItem.Int32)?.value?.toUByte()
-            ?: return
+        val msgTypeInt = data.getUInt(ClairvoyanceProtocol.KEY_MSG_TYPE) ?: run {
+            Log.w(TAG, "RX missing KEY_MSG_TYPE keys=${data.keys}")
+            return
+        }
+        val msgType = msgTypeInt.toUByte()
+        Log.i(TAG, "RX msgType=$msgType watch=$watch")
 
         if (msgType != ClairvoyanceProtocol.MSG_W2P_STOP) {
             repo.markWatchActiveNoRefresh()
@@ -56,33 +59,25 @@ class ClairvoyancePebbleBridge(
             ClairvoyanceProtocol.MSG_W2P_REFRESH -> repo.setWatchActive(true)
             ClairvoyanceProtocol.MSG_W2P_STOP -> repo.setWatchActive(false)
             ClairvoyanceProtocol.MSG_W2P_SET_RANGE -> {
-                val r = (data[ClairvoyanceProtocol.KEY_RANGE_M] as? PebbleDictionaryItem.UInt16)?.value?.toInt()
-                    ?: (data[ClairvoyanceProtocol.KEY_RANGE_M] as? PebbleDictionaryItem.Int32)?.value
-                    ?: return
+                val r = data.getUInt(ClairvoyanceProtocol.KEY_RANGE_M) ?: return
                 repo.adjustRange(r)
             }
             ClairvoyanceProtocol.MSG_W2P_SET_MAX_POIS -> {
-                val m = (data[ClairvoyanceProtocol.KEY_MAX_POIS] as? PebbleDictionaryItem.UInt8)?.value?.toInt()
-                    ?: (data[ClairvoyanceProtocol.KEY_MAX_POIS] as? PebbleDictionaryItem.Int32)?.value
-                    ?: return
+                val m = data.getUInt(ClairvoyanceProtocol.KEY_MAX_POIS) ?: return
                 repo.setMaxPois(m)
             }
             ClairvoyanceProtocol.MSG_W2P_SET_HEADING_MODE -> {
-                val mode = (data[ClairvoyanceProtocol.KEY_HEADING_MODE] as? PebbleDictionaryItem.UInt8)?.value?.toInt()
-                    ?: (data[ClairvoyanceProtocol.KEY_HEADING_MODE] as? PebbleDictionaryItem.Int32)?.value
-                    ?: return
+                val mode = data.getUInt(ClairvoyanceProtocol.KEY_HEADING_MODE) ?: return
                 repo.setHeadingMode(mode)
             }
             ClairvoyanceProtocol.MSG_W2P_SAVE_PARKING -> repo.saveParkingFromCurrentLocation()
             ClairvoyanceProtocol.MSG_W2P_SET_DEST -> {
-                val idx = (data[ClairvoyanceProtocol.KEY_POI_INDEX] as? PebbleDictionaryItem.UInt8)?.value?.toInt()
-                    ?: (data[ClairvoyanceProtocol.KEY_POI_INDEX] as? PebbleDictionaryItem.Int32)?.value
-                    ?: return
+                val idx = data.getUInt(ClairvoyanceProtocol.KEY_POI_INDEX) ?: return
                 repo.setDestinationByIndex(idx)
             }
             ClairvoyanceProtocol.MSG_W2P_CLEAR_DEST -> repo.clearTempDestination()
             ClairvoyanceProtocol.MSG_W2P_SET_ACTIVE_QUEST -> {
-                val idx = readIdx(data) ?: return
+                val idx = data.getUInt(ClairvoyanceProtocol.KEY_QUEST_INDEX) ?: return
                 if (idx == 0xFF) {
                     repo.clearActiveQuest()
                 } else {
@@ -90,25 +85,51 @@ class ClairvoyancePebbleBridge(
                 }
             }
             ClairvoyanceProtocol.MSG_W2P_COMPLETE_QUEST -> {
-                val idx = readIdx(data) ?: return
+                val idx = data.getUInt(ClairvoyanceProtocol.KEY_QUEST_INDEX) ?: return
                 repo.completeQuestFromWatch(idx)
             }
             ClairvoyanceProtocol.MSG_W2P_CONSULT_ORACLE -> repo.consultOracle(pushToWatch = true)
             ClairvoyanceProtocol.MSG_W2P_ACCEPT_ORACLE -> {
-                val idx = readIdx(data) ?: return
-                repo.uiState.value.oracleSuggestions.getOrNull(idx)?.let { repo.acceptOracleSuggestion(it) }
+                val idx = data.getUInt(ClairvoyanceProtocol.KEY_QUEST_INDEX) ?: return
+                repo.uiState.value.oracleSuggestions.getOrNull(idx)?.let { repo.acceptOracleSuggestion(it, forcePushToWatch = true) }
             }
             ClairvoyanceProtocol.MSG_W2P_VOICE_QUEST -> {
-                val txt = (data[ClairvoyanceProtocol.KEY_TEXT] as? PebbleDictionaryItem.Text)?.value.orEmpty()
+                val txt = data.getText(ClairvoyanceProtocol.KEY_TEXT).orEmpty()
+                Log.i(TAG, "RX voice quest len=${txt.length}")
                 if (txt.isNotBlank()) repo.parseVoiceQuestForWatch(txt)
             }
             ClairvoyanceProtocol.MSG_W2P_CONFIRM_VOICE_QUEST -> repo.confirmVoiceQuest()
         }
     }
 
-    private fun readIdx(data: PebbleDictionary): Int? =
-        (data[ClairvoyanceProtocol.KEY_QUEST_INDEX] as? PebbleDictionaryItem.UInt8)?.value?.toInt()
-            ?: (data[ClairvoyanceProtocol.KEY_QUEST_INDEX] as? PebbleDictionaryItem.Int32)?.value
+    private fun PebbleDictionary.getUInt(key: UInt): Int? = when (val item = this[key]) {
+        is PebbleDictionaryItem.UInt8 -> item.value.toInt()
+        is PebbleDictionaryItem.UInt16 -> item.value.toInt()
+        is PebbleDictionaryItem.UInt32 -> item.value.toInt()
+        is PebbleDictionaryItem.Int8 -> item.value.toInt() and 0xFF
+        is PebbleDictionaryItem.Int16 -> item.value.toInt() and 0xFFFF
+        is PebbleDictionaryItem.Int32 -> item.value
+        else -> null
+    }
+
+    private fun PebbleDictionary.getText(key: UInt): String? = when (val item = this[key]) {
+        is PebbleDictionaryItem.Text -> item.value
+        is PebbleDictionaryItem.Bytes -> item.value.toString(Charsets.UTF_8).trimEnd('\u0000')
+        else -> null
+    }
+
+    private suspend fun sendWithRetry(dict: PebbleDictionary, label: String): Boolean {
+        repeat(3) { attempt ->
+            val ok = send(dict)
+            if (ok) {
+                Log.i(TAG, "TX $label OK (attempt ${attempt + 1})")
+                return true
+            }
+            if (attempt < 2) delay(200L)
+        }
+        Log.w(TAG, "TX $label FAILED after 3 attempts")
+        return false
+    }
 
     fun sendHeading(headingDeg: Int) {
         scope.launch(Dispatchers.IO) {
@@ -196,9 +217,9 @@ class ClairvoyancePebbleBridge(
         return anyOk
     }
 
-    suspend fun sendOracleItem(idx: Int, sug: CvOracleSuggestion) {
+    suspend fun sendOracleItem(idx: Int, sug: CvOracleSuggestion): Boolean {
         val locLabel = if (sug.location == null || sug.location.isHome) "Home" else sug.location.label.ifBlank { "Home" }
-        send(
+        return sendWithRetry(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_ORACLE_ITEM),
                 ClairvoyanceProtocol.KEY_QUEST_INDEX to PebbleDictionaryItem.UInt8(idx.coerceIn(0, 254).toUByte()),
@@ -207,22 +228,24 @@ class ClairvoyancePebbleBridge(
                 ClairvoyanceProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text(locLabel.take(24)),
                 ClairvoyanceProtocol.KEY_QUEST_IMPORTANCE to PebbleDictionaryItem.UInt8(sug.importance.coerceIn(1, 5).toUByte()),
             ),
+            "ORACLE_ITEM[$idx]",
         )
     }
 
-    suspend fun sendOracleEmpty(message: String) {
-        send(
+    suspend fun sendOracleEmpty(message: String): Boolean {
+        return sendWithRetry(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_ORACLE_ITEM),
                 ClairvoyanceProtocol.KEY_QUEST_INDEX to PebbleDictionaryItem.UInt8(0xFFu),
                 ClairvoyanceProtocol.KEY_TEXT to PebbleDictionaryItem.Text(message.take(40)),
             ),
+            "ORACLE_EMPTY",
         )
     }
 
-    suspend fun sendVoicePreview(sug: CvOracleSuggestion) {
+    suspend fun sendVoicePreview(sug: CvOracleSuggestion): Boolean {
         val locLabel = if (sug.location == null || sug.location.isHome) "Home" else sug.location.label.ifBlank { "Home" }
-        send(
+        return sendWithRetry(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_VOICE_PREVIEW),
                 ClairvoyanceProtocol.KEY_TEXT to PebbleDictionaryItem.Text(sug.title.take(40)),
@@ -230,6 +253,7 @@ class ClairvoyancePebbleBridge(
                 ClairvoyanceProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text(locLabel.take(24)),
                 ClairvoyanceProtocol.KEY_QUEST_IMPORTANCE to PebbleDictionaryItem.UInt8(sug.importance.coerceIn(1, 5).toUByte()),
             ),
+            "VOICE_PREVIEW",
         )
     }
 

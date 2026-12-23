@@ -299,6 +299,8 @@ void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *titl
 void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc) {
   if (!title || !title[0]) return;
   s_state.has_voice_preview = true;
+  s_state.voice_failed = false;
+  s_state.voice_err_msg[0] = '\0';
   OracleSuggestion *o = &s_state.voice_preview;
   o->index = 0;
   o->importance = (importance >= 1 && importance <= 5) ? importance : 2;
@@ -310,6 +312,16 @@ void poi_store_set_voice_preview(uint8_t importance, const char *title, const ch
   o->loc[MAX_QUEST_LOC_BYTES] = '\0';
 }
 
+void poi_store_set_voice_error(const char *msg) {
+  s_state.has_voice_preview = false;
+  s_state.voice_failed = true;
+  strncpy(s_state.voice_err_msg, (msg && msg[0]) ? msg : "Voice quest failed",
+          sizeof(s_state.voice_err_msg) - 1);
+  s_state.voice_err_msg[sizeof(s_state.voice_err_msg) - 1] = '\0';
+}
+
 void poi_store_clear_voice_preview(void) {
   s_state.has_voice_preview = false;
+  s_state.voice_failed = false;
+  s_state.voice_err_msg[0] = '\0';
 }

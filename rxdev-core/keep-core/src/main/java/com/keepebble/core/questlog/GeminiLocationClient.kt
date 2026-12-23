@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 class GeminiLocationClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build(),
     private val interactionsUrl: String = "https://generativelanguage.googleapis.com/v1beta/interactions",
     private val geminiBaseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",

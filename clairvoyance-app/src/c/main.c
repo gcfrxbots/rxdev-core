@@ -47,11 +47,16 @@ static void on_voice_preview(void) {
   quest_overlay_show_voice_preview();
 }
 
+static void on_send_failed(uint8_t msg_type) {
+  quest_overlay_on_send_failed(msg_type);
+}
+
 static void init(void) {
   poi_store_init();
   comm_init();
   comm_set_callbacks(on_data_updated, on_phone_heading);
   comm_set_quest_callbacks(on_xp_awarded, on_oracle_item, on_voice_preview);
+  comm_set_send_fail_cb(on_send_failed);
   compass_service_set_heading_filter(DEG_TO_TRIGANGLE(2));
   compass_service_subscribe(on_compass_heading);
   sync_backlight_state();

@@ -43,6 +43,8 @@ typedef struct {
   bool oracle_done;
   char oracle_empty_msg[42];
   bool has_voice_preview;
+  bool voice_failed;
+  char voice_err_msg[42];
   OracleSuggestion voice_preview;
   uint8_t xp_level;
   uint16_t xp_in_level;
@@ -72,6 +74,7 @@ void poi_store_clear_oracle(void);
 void poi_store_set_oracle_empty(const char *msg);
 void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *title, const char *due, const char *loc);
 void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc);
+void poi_store_set_voice_error(const char *msg);
 void poi_store_clear_voice_preview(void);
 void poi_store_set_max_pois(uint8_t max_pois);
 void poi_store_set_heading_mode(uint8_t heading_mode);
