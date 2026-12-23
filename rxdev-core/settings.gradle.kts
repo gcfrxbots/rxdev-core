@@ -17,4 +17,3 @@ dependencyResolutionManagement {
 rootProject.name = "rxdev-core"
 include(":keep-core")
 include(":app")
-include(":clairvoyance-android")
