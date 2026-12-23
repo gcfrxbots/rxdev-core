@@ -121,6 +121,7 @@ data class CvSettings(
     val homeLocation: CvPlace? = null,
     val preferredCategoryPlaces: Map<String, CvPlace> = emptyMap(),
     val questOverrides: Map<String, CvQuest> = emptyMap(),
+    val obeliskEditedFingerprints: Map<String, String> = emptyMap(),
     val manualQuests: List<CvQuest> = emptyList(),
     val deletedExternalIds: Set<String> = emptySet(),
     val completedExternalIds: Set<String> = emptySet(),

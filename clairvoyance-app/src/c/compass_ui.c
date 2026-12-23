@@ -550,6 +550,44 @@ static void format_distance_imperial(uint16_t meters, char *buf, size_t buf_sz) 
   }
 }
 
+static void draw_skyrim_marker_vec(GContext *ctx, int16_t cx, int16_t cy, int16_t h) {
+  if (h < 8) h = 8;
+  // Exact normalized geometry matching Android's drawSkyrimMarkerCanvas
+  GPoint top_pts[4] = {
+    { 0, (int16_t)((-56 * h) / 100) },
+    { (int16_t)((16 * h) / 100), (int16_t)((-34 * h) / 100) },
+    { 0, (int16_t)((-18 * h) / 100) },
+    { (int16_t)((-16 * h) / 100), (int16_t)((-34 * h) / 100) },
+  };
+  GPoint body_pts[4] = {
+    { (int16_t)((-30 * h) / 100), (int16_t)((-24 * h) / 100) },
+    { 0, (int16_t)((-4 * h) / 100) },
+    { (int16_t)((30 * h) / 100), (int16_t)((-24 * h) / 100) },
+    { 0, (int16_t)((52 * h) / 100) },
+  };
+  GPathInfo top_info = { .num_points = 4, .points = top_pts };
+  GPathInfo body_info = { .num_points = 4, .points = body_pts };
+
+  graphics_context_set_fill_color(ctx, COL_CRIMSON);
+  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
+  graphics_context_set_stroke_width(ctx, (h >= 22) ? 2 : 1);
+
+  GPath *top_p = gpath_create(&top_info);
+  if (top_p) {
+    gpath_move_to(top_p, GPoint(cx, cy));
+    gpath_draw_filled(ctx, top_p);
+    gpath_draw_outline(ctx, top_p);
+    gpath_destroy(top_p);
+  }
+  GPath *body_p = gpath_create(&body_info);
+  if (body_p) {
+    gpath_move_to(body_p, GPoint(cx, cy));
+    gpath_draw_filled(ctx, body_p);
+    gpath_draw_outline(ctx, body_p);
+    gpath_destroy(body_p);
+  }
+}
+
 static void draw_ornate_rule(GContext *ctx, int16_t y, GColor gold, GColor dim) {
   graphics_context_set_stroke_color(ctx, dim);
   graphics_context_set_stroke_width(ctx, 1);
@@ -870,13 +908,19 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     bool pinned = false;
 
     if (cand->is_dest) {
+      int32_t clamped_d = (abs_d > FOV_HALF_DEG_TENTH) ? FOV_HALF_DEG_TENTH : abs_d;
+      int32_t scale_pct = 100 - (clamped_d * 44) / FOV_HALF_DEG_TENTH; // 100% centered -> 56% off-center
       if (delta < -FOV_HALF_DEG_TENTH) {
         px = 18;
-        sz = 38;
+        sz = (int16_t)((cand->base_size * 56) / 100);
+        if (sz < 16) sz = 16;
+        if (sz > 24) sz = 24;
         pinned = true;
       } else if (delta > FOV_HALF_DEG_TENTH) {
         px = EMERY_W - 18;
-        sz = 38;
+        sz = (int16_t)((cand->base_size * 56) / 100);
+        if (sz < 16) sz = 16;
+        if (sz > 24) sz = 24;
         pinned = true;
       } else {
         int16_t anim_dx = (s_zoom_anim_step > 0)
@@ -885,6 +929,8 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
         px = (int16_t)(CENTER_X + (delta * 20) / 90 + anim_dx);
         if (px < 18) px = 18;
         if (px > EMERY_W - 18) px = EMERY_W - 18;
+        sz = (int16_t)((cand->base_size * scale_pct) / 100);
+        if (sz < 16) sz = 16;
       }
     } else {
       if (delta < -FOV_HALF_DEG_TENTH || delta > FOV_HALF_DEG_TENTH) continue;
@@ -997,20 +1043,29 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       for (uint8_t i = 0; i < vis_count; i++) {
         if (!s_placed[i].is_dest) continue;
         const ClairvoyancePoi *poi = &st->pois[s_placed[i].idx];
-        if (poi->icon_id == ICON_QUEST_MARKER || !s_atlas) {
-          blit_bitmap_scaled(fb_data, fb_stride, s_quest_bmp, s_placed[i].x, s_placed[i].y,
-                             s_placed[i].size, clip_y0, clip_y1);
-        } else {
-          int16_t icon_sz = s_placed[i].is_pinned ? 32 : s_placed[i].size;
-          int16_t small_sz = s_placed[i].is_pinned ? 26 : 32;
+        if (poi->icon_id != ICON_QUEST_MARKER && s_atlas) {
           blit_icon_scaled(fb_data, fb_stride, poi->icon_id, s_placed[i].x, s_placed[i].y,
-                           icon_sz, 100, clip_y0, clip_y1);
-          blit_bitmap_scaled(fb_data, fb_stride, s_quest_small_bmp,
-                             s_placed[i].x, s_placed[i].y - (icon_sz / 2) - 4, small_sz,
-                             clip_y0, clip_y1);
+                           s_placed[i].size, 100, clip_y0, clip_y1);
         }
       }
       graphics_release_frame_buffer(ctx, fb);
+    }
+    // Draw unified Skyrim quest marker vector silhouette (identical to Android drawSkyrimMarkerCanvas)
+    for (uint8_t i = 0; i < vis_count; i++) {
+      if (!s_placed[i].is_dest) continue;
+      const ClairvoyancePoi *poi = &st->pois[s_placed[i].idx];
+      if (poi->icon_id == ICON_QUEST_MARKER || !s_atlas) {
+        int16_t mh = (int16_t)((s_placed[i].size * 115) / 100);
+        if (mh < 14) mh = 14;
+        draw_skyrim_marker_vec(ctx, s_placed[i].x, s_placed[i].y, mh);
+      } else {
+        int16_t icon_sz = s_placed[i].size;
+        int16_t mh = (int16_t)((icon_sz * 68) / 100);
+        if (mh < 11) mh = 11;
+        if (mh > 22) mh = 22;
+        int16_t my = (int16_t)(s_placed[i].y - (icon_sz / 2) - (mh / 3) - 1);
+        draw_skyrim_marker_vec(ctx, s_placed[i].x, my, mh);
+      }
     }
   }
 

@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.verticalScroll
@@ -87,6 +88,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +105,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol.PoiCategory
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -152,6 +155,17 @@ fun ClairvoyanceMainScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeTokenGuide by remember { mutableStateOf<TokenGuide?>(null) }
     var editingQuest by remember { mutableStateOf<CvQuest?>(null) }
+    var activeQuestDetail by remember { mutableStateOf<CvQuest?>(null) }
+    var compassAppearTick by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    val activateQuestWithAnim: (CvQuest) -> Unit = { q ->
+        compassAppearTick++
+        repo.setActiveQuest(q.id)
+        scope.launch {
+            delay(120L)
+            listState.animateScrollToItem(0)
+        }
+    }
     var pendingCompassDest by remember { mutableStateOf<ClairvoyanceProtocol.NearbyPoi?>(null) }
     var confirmOffLocQuest by remember {
         mutableStateOf(
@@ -261,6 +275,7 @@ fun ClairvoyanceMainScreen(
                 headingDeg = state.headingDeg,
                 pois = state.pois,
                 rangeMeters = state.rangeMeters,
+                activeQuestAppearKey = "${state.settings.activeQuestId.orEmpty()}_$compassAppearTick",
                 onSelectPoi = { poi -> pendingCompassDest = poi },
             )
 
@@ -358,6 +373,7 @@ fun ClairvoyanceMainScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
@@ -377,7 +393,7 @@ fun ClairvoyanceMainScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ActiveQuestRowCard(
                                     quest = q,
-                                    onSelect = { repo.setActiveQuest(q.id) },
+                                    onSelect = { activeQuestDetail = q },
                                     onEdit = { editingQuest = q },
                                 )
                                 if (index == 0 && state.quests.size > 1) {
@@ -387,14 +403,14 @@ fun ClairvoyanceMainScreen(
                         } else if (q.isTemporary) {
                             TempQuestRowCard(
                                 quest = q,
-                                onSetActive = { repo.setActiveQuest(q.id) },
+                                onSetActive = { activateQuestWithAnim(q) },
                                 onEdit = { editingQuest = q },
                             )
                         } else {
                             QuestRowCard(
                                 quest = q,
                                 isActive = false,
-                                onSetActive = { repo.setActiveQuest(q.id) },
+                                onSetActive = { activateQuestWithAnim(q) },
                                 onEdit = { editingQuest = q },
                             )
                         }
@@ -402,6 +418,26 @@ fun ClairvoyanceMainScreen(
                 }
             }
         }
+    }
+
+    // Animated Unrolling Scroll for Active Quest details (Complete / Set Inactive)
+    activeQuestDetail?.let { q ->
+        ActiveQuestScrollDialog(
+            quest = q,
+            onDismiss = { activeQuestDetail = null },
+            onComplete = {
+                activeQuestDetail = null
+                if (repo.isUserAtQuest(q)) {
+                    repo.completeQuest(q)
+                } else {
+                    confirmOffLocQuest = q
+                }
+            },
+            onSetInactive = {
+                activeQuestDetail = null
+                repo.clearActiveQuest()
+            },
+        )
     }
 
     // Animated Unrolling Scroll for "New Quest"
@@ -1077,6 +1113,175 @@ private fun UnrollingScrollDialog(
 }
 
 @Composable
+private fun ActiveQuestScrollDialog(
+    quest: CvQuest,
+    onDismiss: () -> Unit,
+    onComplete: () -> Unit,
+    onSetInactive: () -> Unit,
+) {
+    val unroll = remember(quest.id) { Animatable(0f) }
+    LaunchedEffect(quest.id) {
+        unroll.animateTo(1f, animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
+    }
+    val xpReward = if (quest.isTemporary) 25 else ClairvoyanceProtocol.xpForImportance(quest.importance)
+    val locText = quest.location?.label?.ifBlank { "Home" } ?: "Home"
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CvObsidian.copy(alpha = 0.55f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .clickable(enabled = false) {},
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ScrollRollerBar()
+
+                val targetHeightDp = if (quest.notes.isNotBlank()) 336.dp else 292.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.90f)
+                        .height(targetHeightDp * unroll.value)
+                        .clipToBounds()
+                        .background(CvParchmentLight)
+                        .border(width = 2.dp, color = CvBrassDark),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(targetHeightDp)
+                            .background(CvParchmentLight)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                SkyrimQuestMarker(size = 18.dp, fill = CvCrimson, stroke = CvObsidian)
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = "ACTIVE QUEST",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    letterSpacing = 1.8.sp,
+                                    color = CvCrimson,
+                                )
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            OrnateDividerLine(widthDp = 128.dp, color = CvBrassDark)
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = quest.title,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = CvObsidian,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${quest.dueLabel} · $locText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvCrimson,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "+$xpReward XP · Priority ${quest.importance}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CvMutedInk,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (quest.notes.isNotBlank()) {
+                                Text(
+                                    text = quest.notes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CvObsidian.copy(alpha = 0.85f),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            OblivionButton(
+                                onClick = onComplete,
+                                containerColor = CvCrimson,
+                                contentColor = CvParchmentLight,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrass,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp), tint = CvBrass)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Complete Quest", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                            OblivionButton(
+                                onClick = onSetInactive,
+                                containerColor = CvParchment,
+                                contentColor = CvObsidian,
+                                borderColor = CvObsidian,
+                                innerBorderColor = CvBrassDark,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Text("Set Inactive", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Close Scroll",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 12.sp,
+                            color = CvMutedInk,
+                            modifier = Modifier
+                                .clickable(onClick = onDismiss)
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
+
+                ScrollRollerBar()
+            }
+        }
+    }
+}
+
+@Composable
 private fun ObeliskActionsScrollDialog(
     onDismiss: () -> Unit,
     onRefreshAll: () -> Unit,
@@ -1311,11 +1516,32 @@ private fun ClairvoyanceCompassHeader(
     headingDeg: Float,
     pois: List<ClairvoyanceProtocol.NearbyPoi>,
     rangeMeters: Int,
+    activeQuestAppearKey: String = "",
     onSelectPoi: (ClairvoyanceProtocol.NearbyPoi) -> Unit,
 ) {
     val fovDeg = 90f
     val density = LocalDensity.current
     val targetHeadingState = rememberUpdatedState(headingDeg)
+    val markerAppearScale = remember { Animatable(1f) }
+    val markerBeaconProg = remember { Animatable(1f) }
+    var lastAppearKey by remember { mutableStateOf(activeQuestAppearKey) }
+
+    LaunchedEffect(activeQuestAppearKey) {
+        if (activeQuestAppearKey != lastAppearKey) {
+            lastAppearKey = activeQuestAppearKey
+            if (activeQuestAppearKey.substringBefore('_').isNotBlank()) {
+                launch {
+                    markerAppearScale.snapTo(0.15f)
+                    markerAppearScale.animateTo(1.24f, animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing))
+                    markerAppearScale.animateTo(1f, animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing))
+                }
+                launch {
+                    markerBeaconProg.snapTo(0f)
+                    markerBeaconProg.animateTo(1f, animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing))
+                }
+            }
+        }
+    }
 
     var manualPanDeg by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
@@ -1550,18 +1776,22 @@ private fun ClairvoyanceCompassHeader(
                     val x: Float
                     val drawR: Float
                     val alpha: Float
+                    var offCenterScale = 1f
                     if (isDest || isPark || isHome) {
                         if (isDest) {
+                            val centerProximity = (1f - (abs(delta) / (fovDeg / 2f)).coerceIn(0f, 1f))
+                            offCenterScale = 0.56f + 0.44f * centerProximity
                             x = when {
                                 delta < -fovDeg / 2f -> 16f * u
                                 delta > fovDeg / 2f -> w - 16f * u
                                 else -> w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
                             }
+                            drawR = baseR.coerceAtLeast(11f * u) * offCenterScale * markerAppearScale.value
                         } else {
                             if (abs(delta) > fovDeg / 2f) continue
                             x = w / 2f + (delta / (fovDeg / 2f)) * (w / 2f)
+                            drawR = baseR.coerceAtLeast(11f * u)
                         }
-                        drawR = baseR.coerceAtLeast(11f * u)
                         alpha = 1f
                     } else {
                         if (abs(delta) > fovDeg / 2f) continue
@@ -1575,14 +1805,37 @@ private fun ClairvoyanceCompassHeader(
                     }
 
                     lastRenderedPois.add((x + 14f * u) to p)
+                    if (isDest && markerBeaconProg.value in 0.01f..0.99f) {
+                        val bp = markerBeaconProg.value
+                        val bRad = (10f + 22f * bp) * u
+                        val bAlpha = (1f - bp).coerceIn(0f, 1f)
+                        val diamond = Path().apply {
+                            moveTo(x, cy - bRad)
+                            lineTo(x + bRad * 0.72f, cy)
+                            lineTo(x, cy + bRad)
+                            lineTo(x - bRad * 0.72f, cy)
+                            close()
+                        }
+                        drawPath(diamond, CvCrimson.copy(alpha = bAlpha * 0.8f), style = Stroke(width = 2.4f * u))
+                        val innerRad = bRad * 0.62f
+                        val innerDiamond = Path().apply {
+                            moveTo(x, cy - innerRad)
+                            lineTo(x + innerRad * 0.72f, cy)
+                            lineTo(x, cy + innerRad)
+                            lineTo(x - innerRad * 0.72f, cy)
+                            close()
+                        }
+                        drawPath(innerDiamond, CvBrass.copy(alpha = bAlpha * 0.9f), style = Stroke(width = 1.6f * u))
+                    }
                     when {
                         isPark -> drawParkingCarIcon(x, cy, drawR, alpha)
                         isHome -> drawHomeIcon(x, cy, drawR, alpha)
                         else -> drawRpgPoiIcon(x, cy, p.category, drawR, alpha)
                     }
                     if (isDest) {
-                        // Layer Skyrim quest marker ON TOP of the real POI icon (just like Pebble!)
-                        drawSkyrimMarkerCanvas(x, cy - drawR - 4f * u, 16f * u, CvCrimson, CvObsidian)
+                        // Layer Skyrim quest marker ON TOP of the real POI icon, scaled by center proximity & appear anim
+                        val markerH = 16f * u * offCenterScale * markerAppearScale.value
+                        drawSkyrimMarkerCanvas(x, cy - drawR - 4f * u, markerH, CvCrimson, CvObsidian)
                     }
                 }
 
@@ -2183,6 +2436,11 @@ private fun ActiveQuestRowCard(
     onSelect: () -> Unit,
     onEdit: () -> Unit,
 ) {
+    val popScale = remember(quest.id) { Animatable(0.94f) }
+    LaunchedEffect(quest.id) {
+        popScale.animateTo(1.02f, animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing))
+        popScale.animateTo(1f, animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing))
+    }
     val xpText = if (quest.isTemporary) "+25 XP · Temporary" else "+${ClairvoyanceProtocol.xpForImportance(quest.importance)} XP · Active Quest"
     OblivionCard(
         containerColor = CvCrimson,
@@ -2191,7 +2449,12 @@ private fun ActiveQuestRowCard(
         borderWidth = 2.dp,
         bevelDp = 7f,
         onClick = onSelect,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = popScale.value
+                scaleY = popScale.value
+            },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),

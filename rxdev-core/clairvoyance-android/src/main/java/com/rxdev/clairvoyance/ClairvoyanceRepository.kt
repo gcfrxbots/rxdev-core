@@ -166,6 +166,7 @@ class ClairvoyanceRepository(
     private var lastOsmFetchLon: Double? = null
     private var lastOsmFetchRadiusM: Int = 0
     private var lastOsmFetchMs: Long = 0L
+    private var rawExternalFingerprints: Map<String, String> = emptyMap()
 
     private val _uiState = MutableStateFlow(
         store.load().let { st ->
@@ -474,12 +475,39 @@ class ClairvoyanceRepository(
         if (st.lastNotifiedQuestId == activeId) return
         val q = _uiState.value.quests.firstOrNull { it.id == activeId } ?: return
         val loc = q.location ?: return
+        if (loc.isHome) return
         if (loc.lat == 0.0 && loc.lon == 0.0) return
+        val home = st.homeLocation
+        if (home != null && (home.lat != 0.0 || home.lon != 0.0)) {
+            if (ClairvoyanceProtocol.haversineMeters(loc.lat, loc.lon, home.lat, home.lon) <= HOME_PARKING_HIDE_METERS) {
+                return
+            }
+            if (ClairvoyanceProtocol.haversineMeters(lat, lon, home.lat, home.lon) <= HOME_PARKING_HIDE_METERS) {
+                return
+            }
+        }
         val distM = ClairvoyanceProtocol.haversineMeters(lat, lon, loc.lat, loc.lon)
         if (distM <= 150.0) {
             store.update { it.copy(lastNotifiedQuestId = activeId) }
             ArrivalCheckWorker.scheduleFiveMinPrompt(appContext, q.id, q.title, loc.label)
         }
+    }
+
+    private fun questContentFingerprint(q: CvQuest): String {
+        val locPart = q.location?.let {
+            val latR = kotlin.math.round(it.lat * 10000.0) / 10000.0
+            val lonR = kotlin.math.round(it.lon * 10000.0) / 10000.0
+            "${it.label.trim().lowercase()}|$latR|$lonR"
+        }.orEmpty()
+        return "${q.title.trim().lowercase()}|${q.notes.trim().lowercase()}|${q.dueEpochMs}|${q.dueLabel.trim().lowercase()}|$locPart|${q.importance}"
+    }
+
+    private fun questRawFingerprint(q: CvQuest): String {
+        return "${q.title.trim().lowercase()}|${q.notes.trim().lowercase()}|${q.dueEpochMs}|${q.dueLabel.trim().lowercase()}|${q.location?.label.orEmpty().trim().lowercase()}"
+    }
+
+    private fun obeliskFingerprintFor(q: CvQuest): String {
+        return "${questContentFingerprint(q)}##${rawExternalFingerprints[q.id].orEmpty()}"
     }
 
     fun isUserAtQuest(quest: CvQuest): Boolean {
@@ -626,6 +654,7 @@ class ClairvoyanceRepository(
             }
             calJob.await() + todoJob.await() + tickJob.await() + gtJob.await() + keepJob.await()
         }
+        rawExternalFingerprints = fetchedExternal.associate { it.id to questRawFingerprint(it) }
 
         // Read active Google Maps navigation state stored locally (pushed via broadcast if connected)
         val mapsNav = if (st.mapsNavActive && st.mapsNavName.isNotBlank()) {
@@ -1540,14 +1569,26 @@ class ClairvoyanceRepository(
             }
             val st = store.load()
             // Only reassess quests from other integrations / manual entry — never Obelisk-added or temp quests.
-            val targets = _uiState.value.quests.filter {
+            val allNonObelisk = _uiState.value.quests.filter {
                 it.source != "oracle" && !it.isTemporary && it.source != "temp"
+            }
+            if (allNonObelisk.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        refinementsLoading = false,
+                        refinementsStatusText = "No non-Obelisk quests to review yet.",
+                    )
+                }
+                return@launch
+            }
+            val targets = allNonObelisk.filter { q ->
+                st.obeliskEditedFingerprints[q.id] != obeliskFingerprintFor(q)
             }
             if (targets.isEmpty()) {
                 _uiState.update {
                     it.copy(
                         refinementsLoading = false,
-                        refinementsStatusText = "No non-Obelisk quests to review yet.",
+                        refinementsStatusText = "All quests were already refined by the Obelisk (no changes detected since).",
                     )
                 }
                 return@launch
@@ -1661,6 +1702,9 @@ class ClairvoyanceRepository(
             location = ref.suggestedLocation ?: orig.location,
             locationCategory = ref.suggestedLocationCategory.ifBlank { orig.locationCategory },
         )
+        store.update { st ->
+            st.copy(obeliskEditedFingerprints = st.obeliskEditedFingerprints + (updated.id to obeliskFingerprintFor(updated)))
+        }
         _uiState.update { cur ->
             cur.copy(questRefinements = cur.questRefinements.filterNot { it.id == ref.id })
         }

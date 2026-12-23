@@ -25,6 +25,10 @@ class ArrivalCheckWorker(
         val questTitle = inputData.getString(KEY_QUEST_TITLE) ?: return Result.success()
         val locLabel = inputData.getString(KEY_LOC_LABEL) ?: "your destination"
 
+        val st = ClairvoyanceStore(applicationContext).load()
+        if (!st.arrivalNotifyEnabled || st.activeQuestId != questId) return Result.success()
+        if (locLabel.equals("Home", ignoreCase = true)) return Result.success()
+
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
             ?: return Result.success()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
