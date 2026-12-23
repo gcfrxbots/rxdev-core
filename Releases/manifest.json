@@ -1,62 +1,62 @@
 {
-  "schemaVersion": 1,
-  "repo": "gcfrxbots/rxdev-pebble-core",
-  "branch": "main",
-  "updatedAtUtc": "2026-12-22T03:42:00Z",
-  "core": {
-    "versionCode": 35,
-    "versionName": "1.15.6",
-    "file": "rxdev-pebble-core.apk",
-    "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/rxdev-pebble-core.apk",
-    "sha256": "1f96e54694e40561c265161ce6f67d5dba91c0841c163c7f2413046e9bcbfcaf",
-    "sizeBytes": 13676238,
-    "notes": "v1.15.6: Add Production (main) / Dev (dev) release channel selector with mismatch & downgrade support"
-  },
-  "watchapps": [
-    {
-      "id": "keepebble",
-      "name": "Keepebble",
-      "watchappUuid": "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
-      "version": "1.0.0",
-      "platforms": [
-        "emery",
-        "basalt",
-        "chalk",
-        "diorite"
-      ],
-      "file": "keepebble.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/keepebble.pbw",
-      "sha256": "81e39d4beb6a805179b33cd0e5e561e38429a9f33f5c9e579149bd512831b28f",
-      "sizeBytes": 142821,
-      "notes": "Keepebble watchapp release"
-    },
-    {
-      "id": "shutterbeam",
-      "name": "Shutterbeam",
-      "watchappUuid": "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
-      "version": "1.3.0",
-      "platforms": [
-        "emery"
-      ],
-      "file": "shutterbeam.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/shutterbeam.pbw",
-      "sha256": "871f3e2ff4144b5fd4803d01ac64f48bf18edd960edc90b3fc898f4fdb5306b8",
-      "sizeBytes": 14746,
-      "notes": "Shutterbeam watchapp release"
-    },
-    {
-      "id": "clairvoyance",
-      "name": "Clairvoyance",
-      "watchappUuid": "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-      "version": "1.9.0",
-      "platforms": [
-        "emery"
-      ],
-      "file": "clairvoyance.pbw",
-      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/clairvoyance.pbw",
-      "sha256": "7e426ae95b71f4d4cafa621477f4e4e1116ef95adcc4a938c9bec5430fb4cbc6",
-      "sizeBytes": 37622,
-      "notes": "Clairvoyance Skyrim compass release"
-    }
-  ]
+    "schemaVersion":  1,
+    "repo":  "gcfrxbots/rxdev-core",
+    "branch":  "main",
+    "updatedAtUtc":  "2026-12-23T00:59:51Z",
+    "core":  {
+                 "versionCode":  43,
+                 "versionName":  "2.0.3",
+                 "file":  "rxdev-core.apk",
+                 "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/rxdev-core.apk",
+                 "sha256":  "d3049c1a4abab1436d8af3dd7423d02511bd6f14cfd5adc313b06eab3fc9236b",
+                 "sizeBytes":  13692650,
+                 "notes":  "RxDev Core v2.0.3 production release"
+             },
+    "watchapps":  [
+                      {
+                          "id":  "keepebble",
+                          "name":  "Keepebble",
+                          "watchappUuid":  "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
+                          "version":  "1.0.0",
+                          "platforms":  [
+                                            "emery",
+                                            "basalt",
+                                            "chalk",
+                                            "diorite"
+                                        ],
+                          "file":  "keepebble.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/keepebble.pbw",
+                          "sha256":  "81e39d4beb6a805179b33cd0e5e561e38429a9f33f5c9e579149bd512831b28f",
+                          "sizeBytes":  142821,
+                          "notes":  "Keepebble watchapp release"
+                      },
+                      {
+                          "id":  "shutterbeam",
+                          "name":  "Shutterbeam",
+                          "watchappUuid":  "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
+                          "version":  "1.3.0",
+                          "platforms":  [
+                                            "emery"
+                                        ],
+                          "file":  "shutterbeam.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/shutterbeam.pbw",
+                          "sha256":  "871f3e2ff4144b5fd4803d01ac64f48bf18edd960edc90b3fc898f4fdb5306b8",
+                          "sizeBytes":  14746,
+                          "notes":  "Shutterbeam watchapp release"
+                      },
+                      {
+                          "id":  "clairvoyance",
+                          "name":  "Clairvoyance",
+                          "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
+                          "version":  "1.9.0",
+                          "platforms":  [
+                                            "emery"
+                                        ],
+                          "file":  "clairvoyance.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-pebble-core/main/Releases/clairvoyance.pbw",
+                          "sha256":  "7e426ae95b71f4d4cafa621477f4e4e1116ef95adcc4a938c9bec5430fb4cbc6",
+                          "sizeBytes":  37622,
+                          "notes":  "Clairvoyance Skyrim compass release"
+                      }
+                  ]
 }
