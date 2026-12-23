@@ -1713,9 +1713,9 @@ class ClairvoyanceRepository(
         }
     }
 
-    fun handleGoogleAuthResult(activity: Activity, data: Intent?) {
+    fun handleGoogleAuthResult(activity: Activity, data: Intent?, resultCode: Int = Activity.RESULT_OK) {
         scope.launch(Dispatchers.IO) {
-            when (val outcome = googleAuth.parseActivityResult(activity, data)) {
+            when (val outcome = googleAuth.parseActivityResult(activity, data, resultCode)) {
                 is GoogleAuthManager.AuthOutcome.Authorized -> {
                     completeGoogleSignIn(outcome.accessToken, outcome.grantedScopes)
                 }

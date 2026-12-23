@@ -163,27 +163,38 @@ class GoogleAuthManager(
         )
     }
 
-    fun parseActivityResult(activity: Activity, data: Intent?): AuthOutcome {
+    fun parseActivityResult(activity: Activity, data: Intent?, resultCode: Int = Activity.RESULT_OK): AuthOutcome {
+        if (data == null && resultCode != Activity.RESULT_OK) {
+            return AuthOutcome.Error(
+                message = "Google sign-in returned RESULT_CANCELED (no intent data). Check Google Cloud Console: Android OAuth Client ID (com.rxdev.clairvoyance + SHA-1), Google Tasks & Gmail APIs enabled, and your email added under OAuth Test users.",
+                isDeveloperConfigError = true,
+            )
+        }
         return try {
             val result = Identity.getAuthorizationClient(activity)
                 .getAuthorizationResultFromIntent(data)
             val token = result.accessToken?.takeIf { it.isNotBlank() }
-                ?: return AuthOutcome.Error("Google sign-in completed without an access token.")
+                ?: return AuthOutcome.Error("Google sign-in completed without an access token (resultCode=$resultCode).")
             val granted = result.grantedScopes.toSet()
             cachedToken = token
             cachedScopes = granted
             AuthOutcome.Authorized(token, granted)
         } catch (e: ApiException) {
-            if (e.statusCode == CommonStatusCodes.DEVELOPER_ERROR) {
-                AuthOutcome.Error(
-                    message = "Google Cloud OAuth Client ID is not configured for this build's SHA-1 yet. Tap ⓘ in Google Account for setup.",
+            when (e.statusCode) {
+                CommonStatusCodes.DEVELOPER_ERROR -> AuthOutcome.Error(
+                    message = "Google OAuth config mismatch (code 10 / DEVELOPER_ERROR). Verify package com.rxdev.clairvoyance and SHA-1 in Google Cloud Console (tap ⓘ).",
                     isDeveloperConfigError = true,
                 )
-            } else {
-                AuthOutcome.Error("Google sign-in failed (code ${e.statusCode}): ${e.localizedMessage ?: "Unknown error"}")
+                CommonStatusCodes.CANCELED -> AuthOutcome.Error(
+                    message = "Google sign-in cancelled (code 16). If you selected an account and didn't cancel, verify your email is in OAuth Test users and the Android Client ID SHA-1 matches (tap ⓘ).",
+                    isDeveloperConfigError = true,
+                )
+                else -> AuthOutcome.Error(
+                    "Google sign-in failed (code ${e.statusCode}, result=$resultCode): ${e.statusMessage ?: e.localizedMessage ?: "Unknown error"}",
+                )
             }
         } catch (t: Throwable) {
-            AuthOutcome.Error("Google sign-in failed: ${t.localizedMessage ?: t.javaClass.simpleName}")
+            AuthOutcome.Error("Google sign-in failed (result=$resultCode): ${t.localizedMessage ?: t.javaClass.simpleName}")
         }
     }
 

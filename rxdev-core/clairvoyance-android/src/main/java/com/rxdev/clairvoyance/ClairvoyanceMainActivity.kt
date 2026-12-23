@@ -25,11 +25,7 @@ class ClairvoyanceMainActivity : ComponentActivity() {
     private val googleConsentLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            app.repository.handleGoogleAuthResult(this, result.data)
-        } else {
-            app.repository.onGoogleAuthCancelled()
-        }
+        app.repository.handleGoogleAuthResult(this, result.data, result.resultCode)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

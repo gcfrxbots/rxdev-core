@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T00:08:45Z",
+    "updatedAtUtc":  "2026-12-23T00:51:51Z",
     "core":  {
                  "versionCode":  42,
                  "versionName":  "2.0.3-dev",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  14,
-                              "versionName":  "2.6.0",
+                              "versionCode":  15,
+                              "versionName":  "2.6.1",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "3fc2203398ceb4f7f5233de699900e11528b187e7eac18e336e9a6178df62211",
+                              "sha256":  "f3c4e3efbddce04c25a0c62b59f423e18eb6431d95c1a12446268de39ef464cf",
                               "sizeBytes":  13990342,
-                              "notes":  "Replace manual expiring Google Tasks/Gmail OAuth tokens with native Sign in with Google (Play Services AuthorizationClient, ephemeral in-memory tokens, auto-refresh, upstream revoke) and send Gemini API keys via x-goog-api-key header"
+                              "notes":  "Surface real Google Play Services auth error code/details when Sign in with Google returns RESULT_CANCELED after account selection"
                           }
                       ],
     "watchapps":  [
