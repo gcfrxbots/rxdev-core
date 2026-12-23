@@ -620,9 +620,8 @@ void compass_ui_fill_parchment(GContext *ctx, GRect r) {
   const uint8_t c_white = GColorWhite.argb;
   const uint8_t c_pyel  = GColorPastelYellow.argb;
   const uint8_t c_melon = GColorMelon.argb;
-  const uint8_t c_lgray = GColorLightGray.argb;
 
-  // Slightly darker warm 2x2 ordered dither approximating #EAD5BF (still zero yellow/green cast)
+  // Lighter warm 2x2 ordered dither approximating #FFEAD4 (higher contrast, zero yellow/green cast)
   for (int16_t y = y0; y < y1; y++) {
     uint8_t *row = &fb_data[y * stride];
     if ((y & 1) == 0) {
@@ -631,7 +630,7 @@ void compass_ui_fill_parchment(GContext *ctx, GRect r) {
       }
     } else {
       for (int16_t x = x0; x < x1; x++) {
-        row[x] = (x & 1) ? c_pyel : c_lgray;
+        row[x] = (x & 1) ? c_pyel : c_white;
       }
     }
   }

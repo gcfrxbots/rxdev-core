@@ -71,7 +71,7 @@
 #define MAX_ORACLE_ITEMS      10
 
 // Official RxDev Palette (ZERO yellow, ZERO green on Pebble 64-color!)
-#define COL_PARCHMENT   GColorFromRGB(0xEA, 0xD5, 0xBF) // Richer warm parchment (2x2 dithered on Pebble)
+#define COL_PARCHMENT   GColorFromRGB(0xFF, 0xEA, 0xD4) // Lighter warm parchment (2x2 dithered on Pebble)
 #define COL_CARD_BG     GColorWhite                     // Clean high-contrast card interior
 #define COL_CRIMSON     GColorDarkCandyAppleRed         // Vibrant matching crimson #AA0000 on Pebble 64-color
 #define COL_CRIMSON_LT  GColorDarkCandyAppleRed         // Identical red across compass, rail, XP, and accents
