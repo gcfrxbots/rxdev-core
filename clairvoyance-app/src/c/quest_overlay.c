@@ -840,12 +840,25 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
   // 3) Thicker XP bar with destination/status label inside (total header = 61px)
   draw_xp_bar(ctx, (int16_t)(top_y + COMPASS_H));
 
-  // 4) Single smooth, BORDERLESS crimson right side rail
-  int16_t rail_top = (int16_t)(top_y + HEADER_TOTAL);
-  if (rail_top < 0) rail_top = 0;
+  // 4) Single smooth, BORDERLESS crimson right side rail with organic tapered top
+  int16_t raw_rail_top = (int16_t)(top_y + HEADER_TOTAL);
   if (rail_x < EMERY_W) {
+    int16_t rail_w = (int16_t)(EMERY_W - rail_x);
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
-    graphics_fill_rect(ctx, GRect(rail_x, rail_top, EMERY_W - rail_x, EMERY_H - rail_top), 0, GCornerNone);
+    static const int8_t k_top_taper[12] = { 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6, 6 };
+    for (int16_t i = 0; i < 12; i++) {
+      int16_t ty = (int16_t)(raw_rail_top + i);
+      if (ty < 0 || ty >= EMERY_H) continue;
+      int16_t w = (k_top_taper[i] < rail_w) ? k_top_taper[i] : rail_w;
+      if (w > 0) {
+        graphics_fill_rect(ctx, GRect(EMERY_W - w, ty, w, 1), 0, GCornerNone);
+      }
+    }
+    int16_t straight_top = (int16_t)(raw_rail_top + 12);
+    if (straight_top < 0) straight_top = 0;
+    if (straight_top < EMERY_H) {
+      graphics_fill_rect(ctx, GRect(rail_x, straight_top, rail_w, EMERY_H - straight_top), 0, GCornerNone);
+    }
   }
 
   // 5) Borderless quests with thin 1px dividing lines + inline day dividers + smooth wave lumps

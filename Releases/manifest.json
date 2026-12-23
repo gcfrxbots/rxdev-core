@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T03:02:49Z",
+    "updatedAtUtc":  "2026-12-23T03:07:26Z",
     "core":  {
                  "versionCode":  43,
                  "versionName":  "2.0.3",
@@ -10,7 +10,7 @@
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
                  "sha256":  "d3049c1a4abab1436d8af3dd7423d02511bd6f14cfd5adc313b06eab3fc9236b",
                  "sizeBytes":  13692650,
-                 "notes":  "RxDev Core v2.0.3 production release"
+                 "notes":  "RxDev Core release"
              },
     "companionApps":  [
                           {
@@ -23,7 +23,7 @@
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
                               "sha256":  "b0c6842ffe27660d5823464861428ef1546b15d89ae4aceb54dd331fa53702fd",
                               "sizeBytes":  14006726,
-                              "notes":  "Put active quest first in bold red, add animated Up Next divider below it, and style non-active temp quests in distinct softer parchment-brass card"
+                              "notes":  "Clairvoyance Android release"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.6",
+                          "version":  "2.10.7",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "e2af0656eb8558acbcc355a4c10d3da2ccd166127ccfac93334a4a5f362c3c1c",
-                          "sizeBytes":  51802,
-                          "notes":  "Improve Quest Log readability: lighter parchment, darker location text, slightly larger fonts with 2-line titles, 2px thinner right rail, smaller lumps, and larger icons"
+                          "sha256":  "9779b66f2856df3d296e9b8cf8afdb56043c2034200c77b979e84fca9f06c9ec",
+                          "sizeBytes":  51894,
+                          "notes":  "Clairvoyance watchapp release"
                       }
                   ]
 }
