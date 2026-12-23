@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.verticalScroll
@@ -355,33 +356,40 @@ fun ClairvoyanceMainScreen(
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 92.dp, top = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.quests, key = { it.id }) { q ->
+                    itemsIndexed(state.quests, key = { _, q -> q.id }) { index, q ->
                         val isActive = q.id == state.settings.activeQuestId
-                        if (q.isTemporary) {
+                        val onCompleteAction = {
+                            if (repo.isUserAtQuest(q)) {
+                                repo.completeQuest(q)
+                            } else {
+                                confirmOffLocQuest = q
+                            }
+                        }
+                        if (isActive) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ActiveQuestRowCard(
+                                    quest = q,
+                                    onSelect = { editingQuest = q },
+                                    onComplete = onCompleteAction,
+                                )
+                                if (index == 0 && state.quests.size > 1) {
+                                    AnimatedActiveQuestDivider(animKey = q.id)
+                                }
+                            }
+                        } else if (q.isTemporary) {
                             TempQuestRowCard(
                                 quest = q,
                                 onSelect = { editingQuest = q },
-                                onComplete = {
-                                    if (repo.isUserAtQuest(q)) {
-                                        repo.completeQuest(q)
-                                    } else {
-                                        confirmOffLocQuest = q
-                                    }
-                                },
+                                onSetActive = { repo.setActiveQuest(q.id) },
+                                onComplete = onCompleteAction,
                             )
                         } else {
                             QuestRowCard(
                                 quest = q,
-                                isActive = isActive,
+                                isActive = false,
                                 onSelect = { editingQuest = q },
                                 onSetActive = { repo.setActiveQuest(q.id) },
-                                onComplete = {
-                                    if (repo.isUserAtQuest(q)) {
-                                        repo.completeQuest(q)
-                                    } else {
-                                        confirmOffLocQuest = q
-                                    }
-                                },
+                                onComplete = onCompleteAction,
                             )
                         }
                     }
@@ -1795,40 +1803,185 @@ private fun TempWaypointIcon(size: Dp, fill: Color, stroke: Color) {
 }
 
 @Composable
-private fun TempQuestRowCard(
+private fun ActiveQuestRowCard(
     quest: CvQuest,
     onSelect: () -> Unit,
     onComplete: () -> Unit,
 ) {
+    val xpText = if (quest.isTemporary) "+25 XP · Temporary" else "+${ClairvoyanceProtocol.xpForImportance(quest.importance)} XP · Active Quest"
     OblivionCard(
         containerColor = CvCrimson,
         borderColor = CvBrass,
-        innerBorderColor = CvBrass.copy(alpha = 0.55f),
+        innerBorderColor = CvBrass.copy(alpha = 0.6f),
+        borderWidth = 2.dp,
+        bevelDp = 7f,
+        onClick = onSelect,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SkyrimQuestMarker(size = 26.dp, fill = CvParchmentLight, stroke = CvObsidian)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${quest.dueLabel} · ${quest.location?.label ?: "Home"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CvBrass,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = quest.title,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    color = CvParchmentLight,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = xpText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CvParchment.copy(alpha = 0.9f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            OblivionButton(
+                onClick = onComplete,
+                containerColor = CvObsidian.copy(alpha = 0.35f),
+                contentColor = CvParchmentLight,
+                borderColor = CvBrass,
+                innerBorderColor = Color.Transparent,
+                bevelDp = 5f,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(Icons.Default.Check, contentDescription = "Complete Active Quest", tint = CvParchmentLight, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedActiveQuestDivider(animKey: String) {
+    val prog = remember(animKey) { Animatable(0f) }
+    LaunchedEffect(animKey) {
+        prog.animateTo(1f, animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing))
+    }
+    val p = prog.value
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Beat 1: crimson diamond seed pops in at left
+        val dScale = (p / 0.33f).coerceIn(0f, 1.12f).let { if (it > 1f) 1f + (1.12f - it) else it }
+        Canvas(modifier = Modifier.size(14.dp)) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = (size.minDimension / 2f) * dScale
+            if (r > 0.5f) {
+                val d = Path().apply {
+                    moveTo(cx, cy - r)
+                    lineTo(cx + r * 0.8f, cy)
+                    lineTo(cx, cy + r)
+                    lineTo(cx - r * 0.8f, cy)
+                    close()
+                }
+                drawPath(d, CvCrimson)
+            }
+        }
+        if (p > 0.5f) {
+            val slidePx = ((1f - ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)) * 10f)
+            Spacer(Modifier.width((6 + slidePx).dp))
+            Text(
+                text = "UP NEXT",
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 1.2.sp,
+                color = CvCrimson,
+            )
+            Spacer(Modifier.width(8.dp))
+        } else {
+            Spacer(Modifier.width(6.dp))
+        }
+        // Beat 2: dark-gold / brass horizontal line wipes cleanly rightward
+        val lineFrac = ((p - 0.25f) / 0.55f).coerceIn(0f, 1f)
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(8.dp),
+        ) {
+            val cy = size.height / 2f
+            if (lineFrac > 0f) {
+                drawLine(
+                    color = CvBrassDark,
+                    start = Offset(0f, cy),
+                    end = Offset(size.width * lineFrac, cy),
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TempQuestRowCard(
+    quest: CvQuest,
+    onSelect: () -> Unit,
+    onSetActive: () -> Unit,
+    onComplete: () -> Unit,
+) {
+    OblivionCard(
+        containerColor = Color(0xFFF3E6D4),
+        borderColor = CvBrassDark,
+        innerBorderColor = CvCrimson.copy(alpha = 0.45f),
         borderWidth = 1.5.dp,
         bevelDp = 6f,
         onClick = onSelect,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TempWaypointIcon(size = 22.dp, fill = CvBrass, stroke = CvObsidian)
-            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(30.dp)
+                    .background(CvCrimson.copy(alpha = 0.72f)),
+            )
+            Spacer(Modifier.width(7.dp))
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clickable { onSetActive() },
+                contentAlignment = Alignment.Center,
+            ) {
+                TempWaypointIcon(size = 20.dp, fill = CvCrimson, stroke = CvObsidian)
+            }
+            Spacer(Modifier.width(7.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = quest.title,
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
-                    color = CvParchmentLight,
+                    color = CvObsidian,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "+25 XP · Temporary · ${quest.location?.label ?: "Active Journey"}",
+                    text = "+25 XP · Temporary · ${quest.location?.label ?: "Waypoint"}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CvBrass,
+                    color = CvCrimson,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1837,14 +1990,14 @@ private fun TempQuestRowCard(
             Spacer(Modifier.width(6.dp))
             OblivionButton(
                 onClick = onComplete,
-                containerColor = CvObsidian.copy(alpha = 0.35f),
-                contentColor = CvParchmentLight,
-                borderColor = CvBrass,
+                containerColor = CvBrass.copy(alpha = 0.25f),
+                contentColor = CvObsidian,
+                borderColor = CvBrassDark,
                 innerBorderColor = Color.Transparent,
                 bevelDp = 4f,
                 modifier = Modifier.size(28.dp),
             ) {
-                Icon(Icons.Default.Check, contentDescription = "Complete Journey", tint = CvParchmentLight, modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.Check, contentDescription = "Complete Temporary Quest", tint = CvObsidian, modifier = Modifier.size(15.dp))
             }
         }
     }

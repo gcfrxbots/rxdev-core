@@ -871,14 +871,14 @@ class ClairvoyanceRepository(
     private fun sortQuests(list: List<CvQuest>, activeId: String?, sortMode: String): List<CvQuest> {
         return when (sortMode) {
             QuestSortMode.IMPORTANCE.name -> list.sortedWith(
-                compareByDescending<CvQuest> { it.isTemporary }
-                    .thenByDescending { it.id == activeId }
+                compareByDescending<CvQuest> { it.id == activeId }
+                    .thenByDescending { it.isTemporary }
                     .thenByDescending { it.importance }
                     .thenBy { it.dueEpochMs },
             )
             else -> list.sortedWith(
-                compareByDescending<CvQuest> { it.isTemporary }
-                    .thenByDescending { it.id == activeId }
+                compareByDescending<CvQuest> { it.id == activeId }
+                    .thenByDescending { it.isTemporary }
                     .thenBy { it.dueEpochMs }
                     .thenByDescending { it.importance },
             )
@@ -1950,6 +1950,7 @@ class ClairvoyanceRepository(
                 atLocation = isUserAtQuest(q),
                 isHome = q.location?.isHome == true,
                 isOverdue = q.dueEpochMs < System.currentTimeMillis(),
+                isTemporary = q.isTemporary,
             )
         }
         val settingsOk = b.sendWatchSettings(st.settings.copy(rangeMeters = st.rangeMeters))

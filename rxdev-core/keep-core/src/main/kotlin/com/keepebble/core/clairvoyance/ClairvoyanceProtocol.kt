@@ -77,6 +77,7 @@ object ClairvoyanceProtocol {
     const val QUEST_FLAG_AT_LOCATION: Int = 0x04
     const val QUEST_FLAG_IS_HOME: Int = 0x08
     const val QUEST_FLAG_OVERDUE: Int = 0x10
+    const val QUEST_FLAG_TEMP: Int = 0x20
 
     const val MAX_QUESTS_PROTOCOL = 24
     const val MAX_QUEST_TITLE_BYTES = 40
@@ -94,6 +95,7 @@ object ClairvoyanceProtocol {
         val atLocation: Boolean = true,
         val isHome: Boolean = false,
         val isOverdue: Boolean = false,
+        val isTemporary: Boolean = false,
     )
 
     data class XpLevelProgress(
@@ -162,7 +164,8 @@ object ClairvoyanceProtocol {
                 (if (q.hasLocation) QUEST_FLAG_HAS_LOC else 0) or
                 (if (q.atLocation) QUEST_FLAG_AT_LOCATION else 0) or
                 (if (q.isHome) QUEST_FLAG_IS_HOME else 0) or
-                (if (q.isOverdue) QUEST_FLAG_OVERDUE else 0)
+                (if (q.isOverdue) QUEST_FLAG_OVERDUE else 0) or
+                (if (q.isTemporary) QUEST_FLAG_TEMP else 0)
             val rec = ByteArray(5 + t.size + d.size + l.size)
             rec[0] = flags.toByte()
             rec[1] = q.importance.coerceIn(1, 5).toByte()

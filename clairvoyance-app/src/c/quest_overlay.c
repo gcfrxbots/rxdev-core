@@ -145,10 +145,21 @@ static void extract_day_bucket(const char *due, char *out, size_t out_sz) {
 
 static bool quest_has_divider_before(const ClairvoyanceState *st, uint8_t idx) {
   if (!st || idx == 0 || idx >= st->quest_count) return false;
+  if (idx == 1 && (st->quests[0].flags & QUEST_FLAG_ACTIVE)) return true;
   char d0[16], d1[16];
   extract_day_bucket(st->quests[idx - 1].due, d0, sizeof(d0));
   extract_day_bucket(st->quests[idx].due, d1, sizeof(d1));
   return strcmp(d0, d1) != 0;
+}
+
+static void divider_label_for_index(const ClairvoyanceState *st, uint8_t idx, char *out, size_t out_sz) {
+  if (!out || out_sz == 0) return;
+  if (st && idx == 1 && (st->quests[0].flags & QUEST_FLAG_ACTIVE)) {
+    strncpy(out, "Up Next", out_sz - 1);
+    out[out_sz - 1] = '\0';
+    return;
+  }
+  extract_day_bucket(st ? st->quests[idx].due : "", out, out_sz);
 }
 
 static int16_t quest_row_y(const ClairvoyanceState *st, uint8_t idx) {
@@ -840,12 +851,12 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       int16_t qy = (int16_t)(quest_row_y(st, i) - s_scroll_y + s_shutter_y);
       bool has_div = quest_has_divider_before(st, i);
 
-      // Inline animated day divider right above the quest (e.g. "Tomorrow")
+      // Inline animated divider right above the quest (e.g. "Up Next" below active quest, or "Tomorrow")
       if (has_div) {
         int16_t dy = (int16_t)(qy - DIV_H);
         if (dy + DIV_H >= 0 && dy < EMERY_H) {
           char bucket[16];
-          extract_day_bucket(st->quests[i].due, bucket, sizeof(bucket));
+          divider_label_for_index(st, i, bucket, sizeof(bucket));
           int16_t dtick = (s_inline_div_idx == (int8_t)i) ? s_inline_div_tick : 0;
           draw_inline_day_divider(ctx, dy, bucket, dtick);
         }
@@ -864,30 +875,82 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       const ClairvoyanceQuest *q = &st->quests[i];
       bool sel = (!s_shutter_open && (int)i == s_sel_idx);
       bool is_act = (q->flags & QUEST_FLAG_ACTIVE) != 0;
+      bool is_temp = (q->flags & QUEST_FLAG_TEMP) != 0;
 
-      // Slim left selection indicator pill (borderless!)
       int16_t row_dx = 0;
       int8_t row_bounce = 0;
 
-      if (sel) {
-        graphics_context_set_fill_color(ctx, is_act ? COL_CRIMSON_LT : COL_CRIMSON);
-        graphics_fill_rect(ctx, GRect(2 + row_dx, qy + 14, 3, ROW_H - 28), 1, GCornersAll);
+      if (is_act) {
+        // Active quest: bold solid crimson card at top (matching former temp quest style)
+        draw_oblivion_rect(ctx, GRect(6, qy + 2, RAIL_X - 20, ROW_H - 4), 4, COL_CRIMSON, COL_OBSIDIAN);
+        graphics_context_set_stroke_color(ctx, COL_BRONZE);
+        graphics_context_set_stroke_width(ctx, 1);
+        graphics_draw_line(ctx, GPoint(11, qy + 4), GPoint(RAIL_X - 20, qy + 4));
+        graphics_draw_line(ctx, GPoint(11, qy + ROW_H - 5), GPoint(RAIL_X - 20, qy + ROW_H - 5));
+        if (sel) {
+          graphics_context_set_fill_color(ctx, COL_CARD_BG);
+          graphics_fill_rect(ctx, GRect(2, qy + 14, 3, ROW_H - 28), 1, GCornersAll);
+        }
+
+        graphics_context_set_text_color(ctx, COL_SLATE_LT);
+        graphics_draw_text(ctx, q->due[0] ? q->due : "Active Quest", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(CARD_X + 2, qy + 6, CARD_W - 6, 15),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+        graphics_context_set_text_color(ctx, COL_CARD_BG);
+        graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(CARD_X + 2, qy + 20, CARD_W - 6, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+        graphics_context_set_text_color(ctx, COL_CARD_BG);
+        graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                           GRect(CARD_X + 2, qy + 41, CARD_W - 6, 15),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      } else if (is_temp) {
+        // Non-active temporary quest: distinct softer card (white interior + bronze trim)
+        draw_oblivion_rect(ctx, GRect(8, qy + 3, RAIL_X - 22, ROW_H - 6), 4, COL_CARD_BG, COL_BRONZE);
+        graphics_context_set_fill_color(ctx, sel ? COL_CRIMSON : COL_BRONZE);
+        graphics_fill_rect(ctx, GRect(11, qy + 10, 2, ROW_H - 20), 1, GCornersAll);
+        if (sel) {
+          graphics_context_set_fill_color(ctx, COL_CRIMSON);
+          graphics_fill_rect(ctx, GRect(2, qy + 14, 3, ROW_H - 28), 1, GCornersAll);
+        }
+
+        graphics_context_set_text_color(ctx, COL_BRONZE);
+        graphics_draw_text(ctx, q->due[0] ? q->due : "Temporary", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(CARD_X + 6, qy + 6, CARD_W - 10, 15),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+        graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+        graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(CARD_X + 6, qy + 20, CARD_W - 10, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+        graphics_context_set_text_color(ctx, COL_SLATE);
+        graphics_draw_text(ctx, q->loc[0] ? q->loc : "Waypoint", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                           GRect(CARD_X + 6, qy + 41, CARD_W - 10, 15),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      } else {
+        if (sel) {
+          graphics_context_set_fill_color(ctx, COL_CRIMSON);
+          graphics_fill_rect(ctx, GRect(2 + row_dx, qy + 14, 3, ROW_H - 28), 1, GCornersAll);
+        }
+
+        graphics_context_set_text_color(ctx, COL_BRONZE);
+        graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                           GRect(CARD_X + row_dx, qy + 4, CARD_W, 15),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+        graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+        graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                           GRect(CARD_X + row_dx, qy + 19, CARD_W, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+        graphics_context_set_text_color(ctx, COL_SLATE);
+        graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                           GRect(CARD_X + row_dx, qy + 41, CARD_W, 15),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
-
-      graphics_context_set_text_color(ctx, is_act ? COL_CRIMSON_LT : COL_BRONZE);
-      graphics_draw_text(ctx, q->due[0] ? q->due : "Today", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                         GRect(CARD_X + row_dx, qy + 4, CARD_W, 15),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-      graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-      graphics_draw_text(ctx, q->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(CARD_X + row_dx, qy + 19, CARD_W, 22),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-      graphics_context_set_text_color(ctx, COL_SLATE);
-      graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(CARD_X + row_dx, qy + 41, CARD_W, 15),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
       // Organically blended bell-curve wave lump on the slim crimson rail (5% parallax!)
       int16_t parallax = (int16_t)(-((s_scroll_y - (int16_t)(i * 8)) / 22));
@@ -1734,6 +1797,12 @@ static void win_load(Window *w) {
   layer_set_update_proc(s_layer, draw_overlay);
   layer_add_child(root, s_layer);
   compass_ui_init(s_layer);
+  const ClairvoyanceState *st = poi_store_get();
+  if (st->quest_count > 1 && (st->quests[0].flags & QUEST_FLAG_ACTIVE)) {
+    s_inline_div_idx = 1;
+    s_inline_div_tick = 1;
+    kick_anim();
+  }
 #ifdef PBL_PLATFORM_EMERY
   touch_service_subscribe(overlay_touch_handler, NULL);
 #endif

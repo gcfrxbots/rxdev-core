@@ -62,6 +62,7 @@
 #define QUEST_FLAG_AT_LOCATION 0x04
 #define QUEST_FLAG_IS_HOME     0x08
 #define QUEST_FLAG_OVERDUE     0x10
+#define QUEST_FLAG_TEMP        0x20
 
 #define MAX_QUESTS            24
 #define MAX_QUEST_TITLE_BYTES 40
