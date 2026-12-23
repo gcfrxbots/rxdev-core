@@ -25,7 +25,50 @@ object ClairvoyanceDeviceReaders {
         hasPerm(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
             hasPerm(context, Manifest.permission.ACCESS_COARSE_LOCATION)
 
-    fun readUpcomingCalendar(context: Context, daysAhead: Int = 14): List<CvQuest> {
+    data class DeviceCalendarInfo(
+        val id: Long,
+        val displayName: String,
+        val accountName: String,
+    )
+
+    private val reminderTitleRegex = Regex(
+        """^(\s*reminder\s*[:\-]|\s*remind(\s+me)?\b)|\[reminder]""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun isReminderLikeTitle(title: String): Boolean = reminderTitleRegex.containsMatchIn(title)
+
+    fun readAvailableCalendars(context: Context): List<DeviceCalendarInfo> {
+        if (!hasCalendarPerm(context)) return emptyList()
+        val out = mutableListOf<DeviceCalendarInfo>()
+        runCatching {
+            context.contentResolver.query(
+                CalendarContract.Calendars.CONTENT_URI,
+                arrayOf(
+                    CalendarContract.Calendars._ID,
+                    CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                    CalendarContract.Calendars.ACCOUNT_NAME,
+                ),
+                "${CalendarContract.Calendars.VISIBLE} = 1",
+                null,
+                "${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val name = c.getString(1)?.trim().orEmpty().ifBlank { "Calendar $id" }
+                    val acct = c.getString(2)?.trim().orEmpty()
+                    out.add(DeviceCalendarInfo(id = id, displayName = name, accountName = acct))
+                }
+            }
+        }
+        return out
+    }
+
+    fun readUpcomingCalendar(
+        context: Context,
+        daysAhead: Int = 14,
+        excludedCalendarIds: Set<Long> = emptySet(),
+    ): List<CvQuest> {
         if (!hasCalendarPerm(context)) return emptyList()
         val now = System.currentTimeMillis()
         val end = now + daysAhead * 24L * 60L * 60L * 1000L
@@ -39,6 +82,9 @@ object ClairvoyanceDeviceReaders {
             CalendarContract.Instances.DESCRIPTION,
             CalendarContract.Instances.BEGIN,
             CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.CALENDAR_ID,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
         )
         runCatching {
             context.contentResolver.query(
@@ -48,13 +94,23 @@ object ClairvoyanceDeviceReaders {
                 null,
                 "${CalendarContract.Instances.BEGIN} ASC",
             )?.use { c ->
-                while (c.moveToNext() && out.size < 30) {
+                while (c.moveToNext() && out.size < 40) {
                     val eid = c.getLong(0)
                     val title = c.getString(1)?.trim().orEmpty()
                     if (title.isEmpty()) continue
                     val desc = c.getString(2)?.trim().orEmpty()
                     val beginMs = c.getLong(3)
                     val locStr = c.getString(4)?.trim().orEmpty()
+                    val calId = c.getLong(5)
+                    if (calId in excludedCalendarIds) continue
+                    val allDay = c.getInt(6) == 1
+                    val calName = c.getString(7)?.trim().orEmpty()
+                    val entryType = when {
+                        calName.contains("reminder", ignoreCase = true) || isReminderLikeTitle(title) -> "reminder"
+                        calName.contains("task", ignoreCase = true) -> "task"
+                        allDay || calName.contains("holiday", ignoreCase = true) || calName.contains("birthday", ignoreCase = true) -> "all_day"
+                        else -> "event"
+                    }
                     val (dueLabel, _) = TodoIntegrationsClient.formatDueLabel(beginMs, now)
                     out.add(
                         CvQuest(
@@ -66,6 +122,8 @@ object ClairvoyanceDeviceReaders {
                             dueLabel = dueLabel,
                             importance = 3,
                             location = if (locStr.isNotBlank()) CvPlace(locStr.take(40), 0.0, 0.0) else null,
+                            entryType = entryType,
+                            calendarId = calId,
                         ),
                     )
                 }

@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T00:59:30Z",
+    "updatedAtUtc":  "2026-12-23T01:03:07Z",
     "core":  {
                  "versionCode":  43,
                  "versionName":  "2.0.3",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  16,
-                              "versionName":  "2.6.2",
+                              "versionCode":  17,
+                              "versionName":  "2.7.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "b6c05eb651d7da59b88304a5f89216dea62d8b80126d6767cdd36bd375cd304e",
+                              "sha256":  "af35382d49161e64f8394101a2d7b736c48e8d5d31f857af075521de16c67ec2",
                               "sizeBytes":  13990342,
-                              "notes":  "Clairvoyance Android v2.6.2: native Sign in with Google, Open APIs \u0026 Services link, live Test Integrations, watch sync \u0026 dynamic range"
+                              "notes":  "Add Import Filters (Tasks, Calendar Events, Reminders, All-Day \u0026 Holidays) and per-calendar toggles under Settings -\u003e Sources; disabling a source/type/calendar immediately removes its quests from the Quest Log and Pebble"
                           }
                       ],
     "watchapps":  [

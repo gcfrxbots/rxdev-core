@@ -374,6 +374,28 @@ class ClairvoyanceRepository(
         }
     }
 
+    /** Updates import source/type/calendar filters and immediately removes filtered-out quests. */
+    fun updateImportFilters(transform: (CvSettings) -> CvSettings) {
+        val prev = _uiState.value
+        val next = transform(prev.settings)
+        val filteredQuests = prev.quests.filter { isQuestAllowedByFilters(it, next) }
+        val activeStillValid = next.activeQuestId == null || filteredQuests.any { it.id == next.activeQuestId }
+        val finalSettings = if (activeStillValid) next else next.copy(activeQuestId = null)
+        _uiState.update {
+            it.copy(
+                settings = finalSettings,
+                quests = sortQuests(filteredQuests, finalSettings.activeQuestId, finalSettings.sortMode),
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            store.update { cur ->
+                val updated = transform(cur)
+                if (activeStillValid) updated else updated.copy(activeQuestId = null)
+            }
+            refreshAll(pushToWatch = watchActive)
+        }
+    }
+
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     private fun updateLastKnownLocation(): Location? {
@@ -427,7 +449,9 @@ class ClairvoyanceRepository(
 
         val fetchedExternal = coroutineScope {
             val calJob = async {
-                if (st.calendarEnabled) ClairvoyanceDeviceReaders.readUpcomingCalendar(appContext) else emptyList()
+                if (st.calendarEnabled) {
+                    ClairvoyanceDeviceReaders.readUpcomingCalendar(appContext, excludedCalendarIds = st.excludedCalendarIds)
+                } else emptyList()
             }
             val todoJob = async {
                 if (st.todoistEnabled && !todoistTok.isNullOrBlank()) {
@@ -443,6 +467,7 @@ class ClairvoyanceRepository(
                             dueEpochMs = dueMs,
                             dueLabel = TodoIntegrationsClient.formatDueLabel(dueMs, nowMs).first,
                             importance = 2,
+                            entryType = if (ClairvoyanceDeviceReaders.isReminderLikeTitle(item.title)) "reminder" else "task",
                         )
                     }
                 } else emptyList()
@@ -462,6 +487,7 @@ class ClairvoyanceRepository(
                             dueLabel = TodoIntegrationsClient.formatDueLabel(dueMs, nowMs).first,
                             importance = 2,
                             externalProjectId = item.externalProjectId,
+                            entryType = if (ClairvoyanceDeviceReaders.isReminderLikeTitle(item.title)) "reminder" else "task",
                         )
                     }
                 } else emptyList()
@@ -503,6 +529,7 @@ class ClairvoyanceRepository(
                                 dueLabel = TodoIntegrationsClient.formatDueLabel(dueMs, nowMs).first,
                                 importance = 2,
                                 externalListId = item.externalListId,
+                                entryType = if (ClairvoyanceDeviceReaders.isReminderLikeTitle(item.title)) "reminder" else "task",
                             )
                         }
                     }
@@ -570,7 +597,8 @@ class ClairvoyanceRepository(
         val combined = (mapsTempList + parkingTempList + currentSt.manualQuests + fetchedExternal)
             .filter {
                 !it.completed && !it.deleted &&
-                    (it.id == "temp_parked_car" || (it.id !in currentSt.deletedExternalIds && it.id !in currentSt.completedExternalIds))
+                    (it.id == "temp_parked_car" || (it.id !in currentSt.deletedExternalIds && it.id !in currentSt.completedExternalIds)) &&
+                    isQuestAllowedByFilters(it, currentSt)
             }
             .distinctBy { it.id }
             .map { q ->
@@ -593,6 +621,9 @@ class ClairvoyanceRepository(
             }
 
         val sorted = sortQuests(combined, currentSt.activeQuestId, currentSt.sortMode)
+        if (currentSt.activeQuestId != null && sorted.none { it.id == currentSt.activeQuestId }) {
+            currentSt = store.update { it.copy(activeQuestId = null) }
+        }
 
         // Fetch nearby POIs (cached & auto-scaled) if we have a GPS fix or Home location
         val loc = updateLastKnownLocation()
@@ -1843,6 +1874,28 @@ class ClairvoyanceRepository(
         const val RANGE_CHECK_INTERVAL_MS = 4_000L
         private const val OSM_CACHE_MAX_AGE_MS = 120_000L
         private const val OSM_REFETCH_MOVE_M = 150.0
+
+        fun isQuestAllowedByFilters(q: CvQuest, st: CvSettings): Boolean {
+            if (q.isTemporary || q.source == "manual" || q.source == "oracle" || q.source == "voice" || q.source == "temp") {
+                return true
+            }
+            when (q.source) {
+                "calendar" -> {
+                    if (!st.calendarEnabled) return false
+                    if (q.calendarId != null && q.calendarId in st.excludedCalendarIds) return false
+                }
+                "todoist" -> if (!st.todoistEnabled) return false
+                "ticktick" -> if (!st.ticktickEnabled) return false
+                "gtasks" -> if (!st.googleTasksEnabled) return false
+            }
+            return when (q.entryType) {
+                "task" -> st.importTasksEnabled
+                "event" -> st.importEventsEnabled
+                "reminder" -> st.importRemindersEnabled
+                "all_day" -> st.importAllDayEnabled
+                else -> true
+            }
+        }
 
         /**
          * Dynamically scales the compass range (150m..10mi) so normal POIs (excluding Home,

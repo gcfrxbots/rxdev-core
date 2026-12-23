@@ -118,6 +118,10 @@ internal fun ClairvoyanceSettingsScreen(
     var gmailOn by remember { mutableStateOf(state.settings.gmailContextEnabled) }
     var smsOn by remember { mutableStateOf(state.settings.smsContextEnabled) }
     var contactsOn by remember { mutableStateOf(state.settings.contactsContextEnabled) }
+    var importTasksOn by remember { mutableStateOf(state.settings.importTasksEnabled) }
+    var importEventsOn by remember { mutableStateOf(state.settings.importEventsEnabled) }
+    var importRemindersOn by remember { mutableStateOf(state.settings.importRemindersEnabled) }
+    var importAllDayOn by remember { mutableStateOf(state.settings.importAllDayEnabled) }
 
     LaunchedEffect(state.settings.googleTasksEnabled, state.settings.gmailContextEnabled) {
         gtasksOn = state.settings.googleTasksEnabled
@@ -850,21 +854,21 @@ internal fun ClairvoyanceSettingsScreen(
                             ToggleRow("Android Calendar (read-only)", calOn) {
                                 calOn = it
                                 if (it) onRequestPermission(Manifest.permission.READ_CALENDAR)
-                                repo.updateSettings { s -> s.copy(calendarEnabled = it) }
+                                repo.updateImportFilters { s -> s.copy(calendarEnabled = it) }
                             }
                             ToggleRow("Todoist Tasks", todoistOn) {
                                 todoistOn = it
-                                repo.updateSettings { s -> s.copy(todoistEnabled = it) }
+                                repo.updateImportFilters { s -> s.copy(todoistEnabled = it) }
                                 if (it && todoistInput.isBlank()) onShowTokenGuide(todoistGuide)
                             }
                             ToggleRow("TickTick Tasks", ticktickOn) {
                                 ticktickOn = it
-                                repo.updateSettings { s -> s.copy(ticktickEnabled = it) }
+                                repo.updateImportFilters { s -> s.copy(ticktickEnabled = it) }
                                 if (it && ticktickInput.isBlank()) onShowTokenGuide(ticktickGuide)
                             }
                             ToggleRow("Google Tasks", gtasksOn) {
                                 gtasksOn = it
-                                repo.updateSettings { s -> s.copy(googleTasksEnabled = it) }
+                                repo.updateImportFilters { s -> s.copy(googleTasksEnabled = it) }
                                 if (it && (!state.settings.googleSignedIn || GoogleAuthManager.SCOPE_TASKS !in state.settings.googleGrantedScopes)) {
                                     onStartGoogleSignIn(true, state.settings.gmailContextEnabled)
                                 }
@@ -885,6 +889,69 @@ internal fun ClairvoyanceSettingsScreen(
                                 contactsOn = it
                                 if (it) onRequestPermission(Manifest.permission.READ_CONTACTS)
                                 repo.updateSettings { s -> s.copy(contactsContextEnabled = it) }
+                            }
+                        }
+                    }
+
+                    // Import Entry-Type & Per-Calendar Filters
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("Import Filters", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            Text(
+                                text = "Choose which entry types are imported as quests. Disabling a type immediately removes matching quests from your Quest Log.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                            )
+                            HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                            ToggleRow("Tasks (Todoist / TickTick / Google)", importTasksOn) {
+                                importTasksOn = it
+                                repo.updateImportFilters { s -> s.copy(importTasksEnabled = it) }
+                            }
+                            ToggleRow("Calendar Events", importEventsOn) {
+                                importEventsOn = it
+                                repo.updateImportFilters { s -> s.copy(importEventsEnabled = it) }
+                            }
+                            ToggleRow("Reminders", importRemindersOn) {
+                                importRemindersOn = it
+                                repo.updateImportFilters { s -> s.copy(importRemindersEnabled = it) }
+                            }
+                            ToggleRow("All-Day & Holidays", importAllDayOn) {
+                                importAllDayOn = it
+                                repo.updateImportFilters { s -> s.copy(importAllDayEnabled = it) }
+                            }
+
+                            if (calOn && ClairvoyanceDeviceReaders.hasCalendarPerm(context)) {
+                                val calendars = remember(calOn) { ClairvoyanceDeviceReaders.readAvailableCalendars(context) }
+                                if (calendars.isNotEmpty()) {
+                                    HorizontalDivider(color = CvBrassDark.copy(alpha = 0.25f))
+                                    Text(
+                                        text = "Calendars to Import",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = CvObsidian,
+                                    )
+                                    calendars.forEach { cal ->
+                                        val isIncluded = cal.id !in state.settings.excludedCalendarIds
+                                        val label = if (cal.accountName.isNotBlank()) "${cal.displayName} (${cal.accountName})" else cal.displayName
+                                        ToggleRow(label, isIncluded) { checked ->
+                                            repo.updateImportFilters { s ->
+                                                val nextExcluded = if (checked) {
+                                                    s.excludedCalendarIds - cal.id
+                                                } else {
+                                                    s.excludedCalendarIds + cal.id
+                                                }
+                                                s.copy(excludedCalendarIds = nextExcluded)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

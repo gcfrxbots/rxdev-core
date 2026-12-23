@@ -32,6 +32,8 @@ data class CvQuest(
     val completed: Boolean = false,
     val deleted: Boolean = false,
     val isTemporary: Boolean = false,
+    val entryType: String = "task", // task, event, reminder, all_day, manual, oracle, voice, temp
+    val calendarId: Long? = null,
 )
 
 @Serializable
@@ -56,6 +58,11 @@ data class CvSettings(
     val todoistEnabled: Boolean = false,
     val ticktickEnabled: Boolean = false,
     val googleTasksEnabled: Boolean = false,
+    val importTasksEnabled: Boolean = true,
+    val importEventsEnabled: Boolean = true,
+    val importRemindersEnabled: Boolean = true,
+    val importAllDayEnabled: Boolean = true,
+    val excludedCalendarIds: Set<Long> = emptySet(),
     val gmailContextEnabled: Boolean = false,
     val smsContextEnabled: Boolean = false,
     val contactsContextEnabled: Boolean = false,
