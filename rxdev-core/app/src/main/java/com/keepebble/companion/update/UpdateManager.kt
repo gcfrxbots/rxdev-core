@@ -177,7 +177,25 @@ class UpdateManager(
         val url = UpdateRepositoryClient.manifestUrl(current.repo, current.branch)
         val result = client.fetchManifest(url)
 
-        result.onSuccess { manifest ->
+        val mergedResult = result.map { primary ->
+            var mergedWatch = primary.watchapps.associateBy { it.id }.toMutableMap()
+            var mergedCompanions = primary.companionApps.associateBy { it.id }.toMutableMap()
+            for (extRepo in EXTERNAL_REPOS) {
+                val extUrl = UpdateRepositoryClient.manifestUrl(extRepo, current.branch)
+                client.fetchManifest(extUrl).onSuccess { extManifest ->
+                    extManifest.watchapps.forEach { mergedWatch[it.id] = it }
+                    extManifest.companionApps.forEach { mergedCompanions[it.id] = it }
+                }.onFailure { extErr ->
+                    Log.w(TAG, "Optional external manifest fetch failed for $extUrl", extErr)
+                }
+            }
+            primary.copy(
+                watchapps = mergedWatch.values.toList(),
+                companionApps = mergedCompanions.values.toList(),
+            )
+        }
+
+        mergedResult.onSuccess { manifest ->
             val now = System.currentTimeMillis()
             saveCachedManifest(manifest)
             prefs.edit().putLong(KEY_LAST_CHECKED_MS, now).apply()
@@ -222,7 +240,7 @@ class UpdateManager(
             }
         }
 
-        return result
+        return mergedResult
     }
 
     suspend fun downloadAndInstallCoreUpdate(activityContext: Context): Result<Unit> = downloadMutex.withLock {
@@ -241,6 +259,7 @@ class UpdateManager(
         }
 
         val core = manifest.core
+            ?: return Result.failure(IllegalStateException("No RxDev Core release found in manifest"))
         val stateSnapshot = _uiState.value
         val isDowngrade = UpdateVersionComparator.isCoreDowngrade(
             installedVersionCode = stateSnapshot.installedCoreVersionCode,
@@ -465,8 +484,10 @@ class UpdateManager(
     }
 
     private fun buildManifestSignature(manifest: ReleaseManifest): String {
+        val corePart = manifest.core?.let { "${it.versionCode}:${it.versionName}" } ?: "none"
         val watchPart = manifest.watchapps.joinToString(",") { "${it.id}:${it.version}:${it.sha256.take(8)}" }
-        return "${manifest.core.versionCode}:${manifest.core.versionName}:$watchPart"
+        val compPart = manifest.companionApps.joinToString(",") { "${it.id}:${it.versionCode}:${it.sha256.take(8)}" }
+        return "$corePart|$watchPart|$compPart"
     }
 
     private fun recomputeFlags(state: UpdateUiState): UpdateUiState {
@@ -478,16 +499,20 @@ class UpdateManager(
                 totalAvailableUpdates = 0,
             )
         }
-        val coreUpdate = UpdateVersionComparator.isCoreUpdateAvailable(
-            installedVersionCode = state.installedCoreVersionCode,
-            installedVersionName = state.installedCoreVersionName,
-            remote = manifest.core,
-        )
-        val coreDowngrade = UpdateVersionComparator.isCoreDowngrade(
-            installedVersionCode = state.installedCoreVersionCode,
-            installedVersionName = state.installedCoreVersionName,
-            remote = manifest.core,
-        )
+        val coreUpdate = manifest.core?.let {
+            UpdateVersionComparator.isCoreUpdateAvailable(
+                installedVersionCode = state.installedCoreVersionCode,
+                installedVersionName = state.installedCoreVersionName,
+                remote = it,
+            )
+        } ?: false
+        val coreDowngrade = manifest.core?.let {
+            UpdateVersionComparator.isCoreDowngrade(
+                installedVersionCode = state.installedCoreVersionCode,
+                installedVersionName = state.installedCoreVersionName,
+                remote = it,
+            )
+        } ?: false
         val watchappUpdates = manifest.watchapps.count { remote ->
             val installed = state.installedWatchapps[remote.id]
             UpdateVersionComparator.isWatchappUpdateAvailable(
@@ -687,6 +712,7 @@ class UpdateManager(
 
     companion object {
         private const val TAG = "RxUpdateManager"
+        private val EXTERNAL_REPOS = listOf(UpdateRepositoryClient.CLAIRVOYANCE_REPO)
         private const val PREFS_NAME = "rxdev_update_prefs"
         private const val KEY_REPO = "repo"
         private const val KEY_BRANCH = "branch"

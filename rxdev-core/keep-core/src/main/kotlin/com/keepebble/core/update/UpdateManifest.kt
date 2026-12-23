@@ -19,7 +19,7 @@ data class ReleaseManifest(
     val repo: String,
     val branch: String = "main",
     val updatedAtUtc: String = "",
-    val core: CoreReleaseArtifact,
+    val core: CoreReleaseArtifact? = null,
     val watchapps: List<WatchappReleaseArtifact> = emptyList(),
     val companionApps: List<CompanionAppReleaseArtifact> = emptyList(),
 )
@@ -256,6 +256,7 @@ class UpdateRepositoryClient(
     companion object {
         const val DEFAULT_REPO = "gcfrxbots/rxdev-core"
         const val LEGACY_REPO = "gcfrxbots/rxdev-pebble-core"
+        const val CLAIRVOYANCE_REPO = "gcfrxbots/clairvoyance"
         const val DEFAULT_BRANCH = "main"
 
         fun manifestUrl(

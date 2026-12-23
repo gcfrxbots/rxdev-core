@@ -2,29 +2,18 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "main",
-    "updatedAtUtc":  "2026-12-23T21:24:24Z",
+    "updatedAtUtc":  "2026-12-23T21:32:57Z",
     "core":  {
-                 "versionCode":  44,
-                 "versionName":  "2.0.4",
+                 "versionCode":  45,
+                 "versionName":  "2.0.5",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/rxdev-core.apk",
-                 "sha256":  "06aed8acbef48c7a356451bdc9f56f10b8f9b77a97bcdf11e49d94ed3e119c7d",
+                 "sha256":  "ac2e7a9b22beaec179d9505a85edc61289b6f8d9b466952895ffc8dc1c7ec1a0",
                  "sizeBytes":  13709034,
                  "notes":  "RxDev Core release"
              },
     "companionApps":  [
-                          {
-                              "id":  "clairvoyance_android",
-                              "name":  "Clairvoyance",
-                              "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  33,
-                              "versionName":  "2.8.10",
-                              "file":  "clairvoyance.apk",
-                              "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/clairvoyance.apk",
-                              "sha256":  "8d93ae052f5fd3d040a225acc8d696dd174276027a3fdd296583dddfba8d36f0",
-                              "sizeBytes":  14137978,
-                              "notes":  "Clairvoyance Android release"
-                          }
+
                       ],
     "watchapps":  [
                       {
@@ -57,20 +46,6 @@
                           "sha256":  "871f3e2ff4144b5fd4803d01ac64f48bf18edd960edc90b3fc898f4fdb5306b8",
                           "sizeBytes":  14746,
                           "notes":  "Shutterbeam watchapp release"
-                      },
-                      {
-                          "id":  "clairvoyance",
-                          "name":  "Clairvoyance",
-                          "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.20",
-                          "platforms":  [
-                                            "emery"
-                                        ],
-                          "file":  "clairvoyance.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/clairvoyance.pbw",
-                          "sha256":  "75734181e5e02582d9ef42f79b25384f4551ccb64b90f739cffffdc07d472756",
-                          "sizeBytes":  59238,
-                          "notes":  "Clairvoyance watchapp release"
                       }
                   ]
 }

@@ -107,8 +107,8 @@ class UpdateManifestTest {
             val okResult = client.fetchManifest(server.url("/Releases/manifest.json").toString())
             assertTrue(okResult.isSuccess)
             val parsed = okResult.getOrThrow()
-            assertEquals(2, parsed.core.versionCode)
-            assertEquals("1.1.0", parsed.core.versionName)
+            assertEquals(2, parsed.core?.versionCode)
+            assertEquals("1.1.0", parsed.core?.versionName)
             assertEquals(1, parsed.watchapps.size)
             assertEquals("shutterbeam", parsed.watchapps.first().id)
 
@@ -157,6 +157,59 @@ class UpdateManifestTest {
             assertTrue(badRes.isFailure)
             assertFalse(badFile.exists())
             assertFalse(File(tempDir.toFile(), "updates/bad.pbw.tmp").exists())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `fetchManifest parses companion repo manifest without core field`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val manifestBody = """
+                {
+                  "schemaVersion": 1,
+                  "repo": "gcfrxbots/clairvoyance",
+                  "branch": "main",
+                  "updatedAtUtc": "2026-12-23T00:00:00Z",
+                  "companionApps": [
+                    {
+                      "id": "clairvoyance_android",
+                      "name": "Clairvoyance",
+                      "packageName": "com.rxdev.clairvoyance",
+                      "versionCode": 34,
+                      "versionName": "2.8.11",
+                      "file": "clairvoyance.apk",
+                      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/main/Releases/clairvoyance.apk",
+                      "sha256": "abcd",
+                      "sizeBytes": 1234
+                    }
+                  ],
+                  "watchapps": [
+                    {
+                      "id": "clairvoyance",
+                      "name": "Clairvoyance",
+                      "watchappUuid": "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
+                      "version": "2.10.21",
+                      "platforms": ["emery"],
+                      "file": "clairvoyance.pbw",
+                      "downloadUrl": "https://raw.githubusercontent.com/gcfrxbots/clairvoyance/main/Releases/clairvoyance.pbw",
+                      "sha256": "ef01",
+                      "sizeBytes": 567
+                    }
+                  ]
+                }
+            """.trimIndent()
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody(manifestBody))
+            val client = UpdateRepositoryClient()
+            val parsed = client.fetchManifest(server.url("/Releases/manifest.json").toString()).getOrThrow()
+            assertEquals(null, parsed.core)
+            assertEquals(1, parsed.companionApps.size)
+            assertEquals("clairvoyance_android", parsed.companionApps.first().id)
+            assertEquals(1, parsed.watchapps.size)
+            assertEquals("clairvoyance", parsed.watchapps.first().id)
         } finally {
             server.shutdown()
         }
