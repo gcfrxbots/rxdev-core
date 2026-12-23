@@ -64,6 +64,7 @@ static int16_t s_inline_div_tick = 0; // 0 = settled, 1..16 = animating
 // Oracle & Voice preview state
 static uint8_t s_oracle_sel = 0;
 static uint8_t s_oracle_anim_tick = 0;
+static uint8_t s_voice_btn_sel = 0;
 static bool s_top_bump_armed = false;
 static int16_t s_pending_dest_poi_idx = -1;
 #ifdef PBL_MICROPHONE
@@ -1407,7 +1408,20 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     graphics_draw_text(ctx, "OBELISK QUESTS", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(10, 6, EMERY_W - 20, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    if (st->oracle_count == 0) {
+    if (st->oracle_count == 0 && st->oracle_done) {
+      draw_oblivion_rect(ctx, GRect(16, 52, EMERY_W - 32, 146), 6, COL_CARD_BG, COL_BRONZE);
+      draw_diamond(ctx, EMERY_W / 2, 86, 10, 15, COL_CRIMSON, COL_OBSIDIAN, 2);
+      graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+      graphics_draw_text(ctx, st->oracle_empty_msg[0] ? st->oracle_empty_msg : "No new quests found",
+                         fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(22, 112, EMERY_W - 44, 48),
+                         GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+      graphics_context_set_text_color(ctx, COL_SLATE);
+      graphics_draw_text(ctx, "BACK to return",
+                         fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                         GRect(22, 166, EMERY_W - 44, 20),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    } else if (st->oracle_count == 0) {
       // Floating crimson Obelisk diamond with blinking eye-diamond, pulse ring & orbiting runes
       draw_oblivion_rect(ctx, GRect(16, 44, EMERY_W - 32, 166), 6, COL_CARD_BG, COL_BRONZE);
 
@@ -1526,32 +1540,85 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     return;
   }
 
-  if (s_mode == ModeVoicePreview && st->has_voice_preview) {
+  if (s_mode == ModeVoicePreview) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
-    graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 34), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 30), 0, GCornerNone);
     graphics_context_set_text_color(ctx, COL_CARD_BG);
-    graphics_draw_text(ctx, "ADD VOICE QUEST?", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(10, 8, EMERY_W - 20, 18),
+    graphics_draw_text(ctx, st->has_voice_preview ? "ADD VOICE QUEST?" : "VOICE QUEST",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(10, 6, EMERY_W - 20, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-    draw_oblivion_rect(ctx, GRect(10, 44, EMERY_W - 20, 118), 5, COL_CARD_BG, COL_SLATE_LT);
+    if (!st->has_voice_preview) {
+      draw_oblivion_rect(ctx, GRect(16, 44, EMERY_W - 32, 166), 6, COL_CARD_BG, COL_BRONZE);
+      const int16_t cx = EMERY_W / 2;
+      int32_t ang_bob = (TRIG_MAX_ANGLE * s_oracle_anim_tick) / 60;
+      int16_t bob = (int16_t)((sin_lookup(ang_bob) * 4) / TRIG_MAX_RATIO);
+      int16_t cy = (int16_t)(104 + bob);
+      int16_t pulse_p = (int16_t)(s_oracle_anim_tick % 30);
+      draw_diamond(ctx, cx, 104, (int16_t)(16 + (pulse_p * 18) / 30),
+                   (int16_t)(22 + (pulse_p * 14) / 30), GColorClear,
+                   (pulse_p < 18) ? COL_BRONZE : COL_SLATE_LT, 1);
+      draw_diamond(ctx, cx, cy, 13, 21, COL_CRIMSON, COL_OBSIDIAN, 2);
+      draw_diamond(ctx, cx, cy, 6, 7, COL_CARD_BG, COL_OBSIDIAN, 1);
+      graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
+      graphics_fill_circle(ctx, GPoint(cx, cy), 2);
+      static const char *k_dots[4] = {
+        "Creating Quest",
+        "Creating Quest.",
+        "Creating Quest..",
+        "Creating Quest..."
+      };
+      graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+      graphics_draw_text(ctx, k_dots[(s_oracle_anim_tick / 10) & 3],
+                         fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(18, 152, EMERY_W - 36, 24),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      graphics_context_set_text_color(ctx, COL_SLATE);
+      graphics_draw_text(ctx, "Sending to Obelisk...",
+                         fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                         GRect(18, 176, EMERY_W - 36, 18),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      return;
+    }
+
+    draw_oblivion_rect(ctx, GRect(10, 38, EMERY_W - 20, 110), 5, COL_CARD_BG, COL_BRONZE);
     graphics_context_set_text_color(ctx, COL_OBSIDIAN);
     graphics_draw_text(ctx, st->voice_preview.title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(16, 50, EMERY_W - 32, 56),
+                       GRect(16, 42, EMERY_W - 32, 48),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     graphics_context_set_text_color(ctx, COL_CRIMSON_LT);
     graphics_draw_text(ctx, st->voice_preview.due, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(16, 108, EMERY_W - 32, 24),
+                       GRect(16, 90, EMERY_W - 32, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     graphics_context_set_text_color(ctx, COL_SLATE);
-    graphics_draw_text(ctx, st->voice_preview.loc, fonts_get_system_font(FONT_KEY_GOTHIC_18),
-                       GRect(16, 132, EMERY_W - 32, 24),
+    graphics_draw_text(ctx, st->voice_preview.loc, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(16, 112, EMERY_W - 32, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    char vp_meta[32];
+    snprintf(vp_meta, sizeof(vp_meta), "+%u XP  ·  P%u",
+             (unsigned)(100 * st->voice_preview.importance * st->voice_preview.importance),
+             (unsigned)st->voice_preview.importance);
+    graphics_draw_text(ctx, vp_meta, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(16, 128, EMERY_W - 32, 16),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-    draw_oblivion_rect(ctx, GRect(16, 176, EMERY_W - 32, 36), 5, COL_CRIMSON, COL_OBSIDIAN);
-    graphics_context_set_text_color(ctx, COL_CARD_BG);
-    graphics_draw_text(ctx, "SEL: Confirm Add", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(16, 182, EMERY_W - 32, 24),
+    bool sel0 = (s_voice_btn_sel == 0);
+    draw_oblivion_rect(ctx, GRect(10, 156, EMERY_W - 20, 30), 4,
+                       sel0 ? COL_CRIMSON : COL_CARD_BG,
+                       sel0 ? COL_OBSIDIAN : COL_CRIMSON);
+    graphics_context_set_text_color(ctx, sel0 ? COL_CARD_BG : COL_CRIMSON);
+    graphics_draw_text(ctx, "Approve", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(10, 159, EMERY_W - 20, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    bool sel1 = (s_voice_btn_sel == 1);
+    draw_oblivion_rect(ctx, GRect(10, 190, EMERY_W - 20, 30), 4,
+                       sel1 ? COL_OBSIDIAN : COL_CARD_BG,
+                       sel1 ? COL_BRONZE : COL_OBSIDIAN);
+    graphics_context_set_text_color(ctx, sel1 ? COL_CARD_BG : COL_OBSIDIAN);
+    graphics_draw_text(ctx, "Reject", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(10, 193, EMERY_W - 20, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     return;
   }
@@ -1575,7 +1642,12 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
 static void dictation_cb(DictationSession *session, DictationSessionStatus status, char *transcription, void *ctx) {
   (void)session; (void)ctx;
   if (status == DictationSessionStatusSuccess && transcription && transcription[0]) {
+    poi_store_clear_voice_preview();
+    s_voice_btn_sel = 0;
+    s_oracle_anim_tick = 0;
+    s_mode = ModeVoicePreview;
     comm_send_voice_quest(transcription);
+    kick_anim();
   }
 }
 #endif
@@ -1664,6 +1736,11 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
     if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
+  if (s_mode == ModeVoicePreview) {
+    s_voice_btn_sel = 0;
+    if (s_layer) layer_mark_dirty(s_layer);
+    return;
+  }
   if (s_mode != ModeList) return;
   if (s_shutter_open) {
     s_shutter_sel = 0;
@@ -1704,6 +1781,11 @@ static void down_click(ClickRecognizerRef r, void *ctx) {
   }
   if (s_mode == ModeOracle) {
     if (s_oracle_sel + 1 < st->oracle_count) s_oracle_sel++;
+    if (s_layer) layer_mark_dirty(s_layer);
+    return;
+  }
+  if (s_mode == ModeVoicePreview) {
+    s_voice_btn_sel = 1;
     if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
@@ -1758,7 +1840,10 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
       }
     } else {
       if (s_detail_btn_sel == 0) {
-        comm_send_set_active_quest((uint8_t)s_sel_idx);
+        uint8_t idx = (uint8_t)s_sel_idx;
+        comm_send_set_active_quest(idx);
+        poi_store_set_active_quest(idx);
+        s_sel_idx = 0;
         vibes_short_pulse();
         close_detail_animated();
       } else {
@@ -1776,7 +1861,11 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
     return;
   }
   if (s_mode == ModeVoicePreview) {
-    comm_send_confirm_voice_quest();
+    if (!poi_store_get()->has_voice_preview) return;
+    if (s_voice_btn_sel == 0) {
+      comm_send_confirm_voice_quest();
+      vibes_short_pulse();
+    }
     poi_store_clear_voice_preview();
     s_mode = ModeList;
     if (s_layer) layer_mark_dirty(s_layer);
@@ -1786,6 +1875,8 @@ static void select_click(ClickRecognizerRef r, void *ctx) {
     s_shutter_open = false;
     s_top_bump_armed = false;
     if (s_shutter_sel == 0) {
+      poi_store_clear_oracle();
+      s_oracle_sel = 0;
       s_oracle_anim_tick = 0;
       s_mode = ModeOracle;
       comm_send_consult_oracle();
@@ -1806,7 +1897,10 @@ static void select_long_click(ClickRecognizerRef r, void *ctx) {
     if (selected_quest_is_active()) {
       complete_selected_quest(false);
     } else {
-      comm_send_set_active_quest((uint8_t)s_sel_idx);
+      uint8_t idx = (uint8_t)s_sel_idx;
+      comm_send_set_active_quest(idx);
+      poi_store_set_active_quest(idx);
+      s_sel_idx = 0;
       vibes_short_pulse();
       close_detail_animated();
     }
@@ -1817,6 +1911,12 @@ static void back_click(ClickRecognizerRef r, void *ctx) {
   (void)r; (void)ctx;
   if (s_mode == ModeDetail || s_mode == ModeConfirmOffLoc) {
     close_detail_animated();
+    return;
+  }
+  if (s_mode == ModeVoicePreview) {
+    poi_store_clear_voice_preview();
+    s_mode = ModeList;
+    if (s_layer) layer_mark_dirty(s_layer);
     return;
   }
   if (s_mode != ModeList) {
@@ -2005,6 +2105,16 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
       } else {
         s_mode = ModeDetail;
       }
+    } else if (s_mode == ModeVoicePreview && poi_store_get()->has_voice_preview) {
+      if (ev->y >= 156 && ev->y <= 186) {
+        comm_send_confirm_voice_quest();
+        vibes_short_pulse();
+        poi_store_clear_voice_preview();
+        s_mode = ModeList;
+      } else if (ev->y >= 190 && ev->y <= 220) {
+        poi_store_clear_voice_preview();
+        s_mode = ModeList;
+      }
     } else if (s_mode == ModeDetail) {
       int16_t sheet_top = (int16_t)(DETAIL_HDR_H - s_detail_scroll_y + 11);
       int16_t btn1_top = (int16_t)(sheet_top + 85);
@@ -2016,7 +2126,10 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         if (is_act) {
           complete_selected_quest(false);
         } else {
-          comm_send_set_active_quest((uint8_t)s_sel_idx);
+          uint8_t idx = (uint8_t)s_sel_idx;
+          comm_send_set_active_quest(idx);
+          poi_store_set_active_quest(idx);
+          s_sel_idx = 0;
           vibes_short_pulse();
           close_detail_animated();
         }
@@ -2032,6 +2145,8 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
         s_shutter_open = false;
         if (ev->y < sy0 + 45) {
+          poi_store_clear_oracle();
+          s_oracle_sel = 0;
           s_oracle_anim_tick = 0;
           s_mode = ModeOracle;
           comm_send_consult_oracle();
@@ -2136,6 +2251,7 @@ void quest_overlay_show_oracle(void) {
 }
 
 void quest_overlay_show_voice_preview(void) {
+  s_voice_btn_sel = 0;
   s_mode = ModeVoicePreview;
   if (s_layer) layer_mark_dirty(s_layer);
 }

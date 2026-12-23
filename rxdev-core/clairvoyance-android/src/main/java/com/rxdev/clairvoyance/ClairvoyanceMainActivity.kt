@@ -44,6 +44,7 @@ class ClairvoyanceMainActivity : ComponentActivity() {
         permLauncher.launch(perms.toTypedArray())
 
         val arrivalQuestId = intent?.getStringExtra(ArrivalCheckWorker.EXTRA_COMPLETE_PROMPT_QUEST_ID)
+        val openObelisk = intent?.getBooleanExtra(AutoObeliskWorker.EXTRA_OPEN_OBELISK_SUGGESTIONS, false) == true
 
         setContent {
             ClairvoyanceTheme {
@@ -51,6 +52,7 @@ class ClairvoyanceMainActivity : ComponentActivity() {
                 ClairvoyanceMainScreen(
                     state = state,
                     arrivalPromptQuestId = arrivalQuestId,
+                    openObeliskOnLaunch = openObelisk,
                     repo = app.repository,
                     onRequestPermission = { p -> permLauncher.launch(arrayOf(p)) },
                     onStartGoogleSignIn = { includeTasks, includeGmail ->

@@ -96,6 +96,8 @@ data class CvSettings(
     val gmailContextEnabled: Boolean = false,
     val smsContextEnabled: Boolean = false,
     val contactsContextEnabled: Boolean = false,
+    val autoObeliskEnabled: Boolean = false,
+    val autoObeliskIntervalHours: Int = 6,
     val mapsHistoryHintEnabled: Boolean = true,
     val arrivalNotifyEnabled: Boolean = true,
     val keepBacklightOnWatch: Boolean = true,

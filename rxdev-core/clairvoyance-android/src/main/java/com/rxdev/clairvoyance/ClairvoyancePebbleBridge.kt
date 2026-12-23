@@ -86,7 +86,7 @@ class ClairvoyancePebbleBridge(
                 if (idx == 0xFF) {
                     repo.clearActiveQuest()
                 } else {
-                    repo.uiState.value.quests.getOrNull(idx)?.let { repo.setActiveQuest(it.id) }
+                    repo.setActiveQuestFromWatch(idx)
                 }
             }
             ClairvoyanceProtocol.MSG_W2P_COMPLETE_QUEST -> {
@@ -197,25 +197,37 @@ class ClairvoyancePebbleBridge(
     }
 
     suspend fun sendOracleItem(idx: Int, sug: CvOracleSuggestion) {
+        val locLabel = if (sug.location == null || sug.location.isHome) "Home" else sug.location.label.ifBlank { "Home" }
         send(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_ORACLE_ITEM),
-                ClairvoyanceProtocol.KEY_QUEST_INDEX to PebbleDictionaryItem.UInt8(idx.coerceIn(0, 255).toUByte()),
+                ClairvoyanceProtocol.KEY_QUEST_INDEX to PebbleDictionaryItem.UInt8(idx.coerceIn(0, 254).toUByte()),
                 ClairvoyanceProtocol.KEY_TEXT to PebbleDictionaryItem.Text(sug.title.take(40)),
                 ClairvoyanceProtocol.KEY_QUEST_DUE to PebbleDictionaryItem.Text(sug.dueLabel.take(18)),
-                ClairvoyanceProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text((sug.location?.label ?: "Home").take(24)),
+                ClairvoyanceProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text(locLabel.take(24)),
                 ClairvoyanceProtocol.KEY_QUEST_IMPORTANCE to PebbleDictionaryItem.UInt8(sug.importance.coerceIn(1, 5).toUByte()),
             ),
         )
     }
 
+    suspend fun sendOracleEmpty(message: String) {
+        send(
+            mapOf(
+                ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_ORACLE_ITEM),
+                ClairvoyanceProtocol.KEY_QUEST_INDEX to PebbleDictionaryItem.UInt8(0xFFu),
+                ClairvoyanceProtocol.KEY_TEXT to PebbleDictionaryItem.Text(message.take(40)),
+            ),
+        )
+    }
+
     suspend fun sendVoicePreview(sug: CvOracleSuggestion) {
+        val locLabel = if (sug.location == null || sug.location.isHome) "Home" else sug.location.label.ifBlank { "Home" }
         send(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_VOICE_PREVIEW),
                 ClairvoyanceProtocol.KEY_TEXT to PebbleDictionaryItem.Text(sug.title.take(40)),
                 ClairvoyanceProtocol.KEY_QUEST_DUE to PebbleDictionaryItem.Text(sug.dueLabel.take(18)),
-                ClairvoyanceProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text((sug.location?.label ?: "Home").take(24)),
+                ClairvoyanceProtocol.KEY_QUEST_LOC to PebbleDictionaryItem.Text(locLabel.take(24)),
                 ClairvoyanceProtocol.KEY_QUEST_IMPORTANCE to PebbleDictionaryItem.UInt8(sug.importance.coerceIn(1, 5).toUByte()),
             ),
         )

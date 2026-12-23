@@ -21,6 +21,7 @@ static OutboxItem s_queue[OUTBOX_CAP];
 static uint8_t s_q_count = 0;
 static bool s_in_flight = false;
 static AppTimer *s_retry_timer = NULL;
+static char s_voice_payload[128];
 
 static int32_t tuple_to_i32(const Tuple *t) {
   if (!t) return 0;
@@ -84,6 +85,8 @@ static void dispatch_next(void) {
              head->msg_type == MSG_W2P_COMPLETE_QUEST ||
              head->msg_type == MSG_W2P_ACCEPT_ORACLE) {
     dict_write_uint8(iter, KEY_QUEST_INDEX, (uint8_t)head->arg);
+  } else if (head->msg_type == MSG_W2P_VOICE_QUEST) {
+    dict_write_cstring(iter, KEY_TEXT, s_voice_payload);
   }
   s_in_flight = true;
   if (app_message_outbox_send() != APP_MSG_OK) {
@@ -244,12 +247,17 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       Tuple *t_t = dict_find(iter, KEY_TEXT);
       Tuple *d_t = dict_find(iter, KEY_QUEST_DUE);
       Tuple *l_t = dict_find(iter, KEY_QUEST_LOC);
-      poi_store_set_oracle_item(
-          idx_t ? (uint8_t)tuple_to_i32(idx_t) : 0,
-          imp_t ? (uint8_t)tuple_to_i32(imp_t) : 2,
-          t_t ? t_t->value->cstring : "",
-          d_t ? d_t->value->cstring : "",
-          l_t ? l_t->value->cstring : "Home");
+      uint8_t idx = idx_t ? (uint8_t)tuple_to_i32(idx_t) : 0;
+      if (idx == 0xFF) {
+        poi_store_set_oracle_empty(t_t ? t_t->value->cstring : "No new quests found");
+      } else {
+        poi_store_set_oracle_item(
+            idx,
+            imp_t ? (uint8_t)tuple_to_i32(imp_t) : 2,
+            t_t ? t_t->value->cstring : "",
+            d_t ? d_t->value->cstring : "",
+            l_t ? l_t->value->cstring : "Home");
+      }
       if (s_oracle_cb) s_oracle_cb();
       break;
     }
@@ -390,12 +398,9 @@ void comm_send_accept_oracle(uint8_t oracle_index) {
 
 void comm_send_voice_quest(const char *text) {
   if (!text || !text[0]) return;
-  DictionaryIterator *iter = NULL;
-  if (app_message_outbox_begin(&iter) == APP_MSG_OK && iter) {
-    dict_write_uint8(iter, KEY_MSG_TYPE, MSG_W2P_VOICE_QUEST);
-    dict_write_cstring(iter, KEY_TEXT, text);
-    app_message_outbox_send();
-  }
+  strncpy(s_voice_payload, text, sizeof(s_voice_payload) - 1);
+  s_voice_payload[sizeof(s_voice_payload) - 1] = '\0';
+  enqueue_msg(MSG_W2P_VOICE_QUEST, 0, 3);
 }
 
 void comm_send_confirm_voice_quest(void) {

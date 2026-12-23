@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
 
@@ -1111,6 +1113,30 @@ class ClairvoyanceRepository(
         }
     }
 
+    fun setActiveQuestFromWatch(idx: Int) {
+        scope.launch(Dispatchers.IO) {
+            if (_uiState.value.quests.isEmpty()) {
+                refreshAll(pushToWatch = false)
+            }
+            val quest = _uiState.value.quests.getOrNull(idx) ?: return@launch
+            val next = store.update { it.copy(activeQuestId = quest.id, lastNotifiedQuestId = null) }
+            _uiState.update {
+                it.copy(
+                    settings = next,
+                    quests = sortQuests(it.quests, quest.id, next.sortMode),
+                )
+            }
+            refreshAll(pushToWatch = true, forcePushToWatch = true)
+        }
+    }
+
+    fun setAutoObelisk(enabled: Boolean, intervalHours: Int) {
+        val hrs = if (intervalHours in AutoObeliskWorker.ALLOWED_HOURS) intervalHours else 6
+        val next = store.update { it.copy(autoObeliskEnabled = enabled, autoObeliskIntervalHours = hrs) }
+        _uiState.update { it.copy(settings = next) }
+        AutoObeliskWorker.scheduleOrCancel(appContext, enabled, hrs)
+    }
+
     fun clearActiveQuest() {
         val next = store.update { it.copy(activeQuestId = null, lastNotifiedQuestId = null) }
         _uiState.update {
@@ -1377,155 +1403,194 @@ class ClairvoyanceRepository(
         }
     }
 
-    fun consultOracle(pushToWatch: Boolean = false) {
-        _uiState.update { it.copy(oracleLoading = true, oracleStatusText = null, errorText = null) }
-        scope.launch(Dispatchers.IO) {
-            val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI)
-            if (key.isNullOrBlank()) {
-                val msg = "Add your Gemini API key in Settings → Keys."
-                _uiState.update { it.copy(oracleLoading = false, oracleStatusText = msg, errorText = msg) }
-                return@launch
-            }
-            val st = store.load()
-            val sms = getCachedSmsSnippets(st, forceFull = false)
-            val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
-            val (gmail, gmailErr) = getCachedGmailSnippets(st, forceRefresh = false)
-            val calTitles = if (st.calendarEnabled) {
-                val existingCal = _uiState.value.quests.filter { it.source == "calendar" }.map { "${it.title} (${it.dueLabel})" }
-                if (existingCal.isNotEmpty()) {
-                    existingCal
-                } else {
-                    ClairvoyanceDeviceReaders.readUpcomingCalendar(appContext, excludedCalendarIds = st.excludedCalendarIds)
-                        .map { "${it.title} (${it.dueLabel})" }
-                }
-            } else emptyList()
-            val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
-            val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
-            val learned = st.preferredCategoryPlaces.values.map { it.label }
-
-            val scanSummary = "Scanned ${sms.size} text(s) (21d), ${gmail.size} email(s), ${calTitles.size} calendar event(s)."
-            if (sms.isEmpty() && gmail.isEmpty() && calTitles.isEmpty()) {
-                val reason = when {
-                    gmailErr != null -> gmailErr.message ?: "Gmail error"
-                    !st.smsContextEnabled && !st.gmailContextEnabled && !st.calendarEnabled ->
-                        "All Obelisk sources are turned off. Enable SMS, Gmail, or Calendar in Settings → Sources."
-                    st.smsContextEnabled && !ClairvoyanceDeviceReaders.hasSmsPerm(appContext) ->
-                        "SMS Context is on, but READ_SMS permission is not granted."
-                    st.gmailContextEnabled && !st.googleSignedIn ->
-                        "Gmail Obelisk is on, but Google Account is not signed in (Settings → Keys)."
-                    else ->
-                        "$scanSummary No recent texts, emails, or events found to analyze."
-                }
-                _uiState.update { it.copy(oracleLoading = false, oracleStatusText = reason, errorText = reason) }
-                return@launch
-            }
-
-            // Build complete history of dismissed / previously handled Obelisk suggestions
-            // (including legacy key-only entries) so Gemini won't suggest paraphrased repeats.
-            val historyKeys = st.dismissedOracleHistory.map { it.key }.toSet()
-            val legacyEntries = st.dismissedOracleKeys
-                .filterNot { it in historyKeys }
-                .map { DismissedOracleEntry(key = it, title = it) }
-            val allDismissed = (st.dismissedOracleHistory + st.completedQuestHistory + legacyEntries)
-                .distinctBy { it.key }
-            val dismissedForPrompt = allDismissed
-                .take(200)
-                .map { entry ->
-                    if (entry.reason.isNotBlank()) "${entry.title} (${entry.reason.take(90)})" else entry.title
-                }
-            val existingQuestList = _uiState.value.quests
-
-            val res = geminiClient.recommendQuests(
-                apiKey = key,
-                existingTitles = existingQuestList.map { it.title },
-                smsSnippets = sms,
-                gmailSnippets = gmail,
-                calendarTitles = calTitles,
-                contactAddresses = contacts,
-                homeLabel = st.homeLocation?.label,
-                nearLat = nearLat,
-                nearLon = nearLon,
-                learnedPlaceLabels = learned,
-                dismissedItems = dismissedForPrompt,
-            )
-            if (res.isFailure) {
-                val errMsg = res.exceptionOrNull()?.message ?: "Gemini Obelisk request failed"
-                _uiState.update { it.copy(oracleLoading = false, oracleStatusText = "$scanSummary $errMsg", errorText = errMsg) }
-                return@launch
-            }
-            val now = System.currentTimeMillis()
-            val rawRecs = res.getOrDefault(emptyList()).take(8)
-            val keptForBatch = mutableListOf<Pair<String, String>>()
-            var filteredCount = 0
-            val items = rawRecs.mapNotNull { rec ->
-                val k = rec.title.lowercase().trim()
-                val isDismissed = k in st.dismissedOracleKeys ||
-                    allDismissed.any { entry ->
-                        GeminiLocationClient.isSimilarToDismissed(
-                            candidateTitle = rec.title,
-                            candidateReason = rec.reason,
-                            dismissedTitle = entry.title,
-                            dismissedReason = entry.reason,
-                        )
-                    } ||
-                    existingQuestList.any { q ->
-                        GeminiLocationClient.isSimilarToDismissed(
-                            candidateTitle = rec.title,
-                            candidateReason = rec.reason,
-                            dismissedTitle = q.title,
-                            dismissedReason = q.notes,
-                        )
-                    } ||
-                    keptForBatch.any { (prevTitle, prevReason) ->
-                        GeminiLocationClient.isSimilarToDismissed(
-                            candidateTitle = rec.title,
-                            candidateReason = rec.reason,
-                            dismissedTitle = prevTitle,
-                            dismissedReason = prevReason,
-                        )
-                    }
-                if (isDismissed) {
-                    filteredCount++
-                    return@mapNotNull null
-                }
-                keptForBatch.add(rec.title to rec.reason)
-                val catKey = rec.locationCategory.trim().lowercase()
-                val saved = if (catKey.isNotBlank()) st.preferredCategoryPlaces[catKey] else null
-                val loc = when {
-                    saved != null -> saved
-                    rec.needsLocationPrompt -> null
-                    rec.kind == GeminiLocationClient.InferredKind.HOME -> st.homeLocation
-                    else -> rec.queries.firstOrNull()?.let { resolvePlace(it, nearLat, nearLon) }?.copy(label = rec.locationLabel.ifBlank { rec.queries.first() })
-                }
-                val dueMs = rec.dueEpochMs ?: (now + 86_400_000L)
-                CvOracleSuggestion(
-                    key = k,
-                    title = rec.title,
-                    reason = rec.reason,
-                    dueLabel = rec.dueLabel.ifBlank { TodoIntegrationsClient.formatDueLabel(dueMs, now).first },
-                    dueEpochMs = dueMs,
-                    importance = rec.importance.coerceIn(1, 5),
-                    location = loc,
-                    locationCategory = catKey,
-                    needsLocationPrompt = rec.needsLocationPrompt && saved == null,
-                    locationPromptQuestion = rec.locationPromptQuestion,
-                )
-            }
-            val finalStatus = when {
-                items.isNotEmpty() && filteredCount > 0 ->
-                    "$scanSummary Filtered $filteredCount duplicate/dismissed."
-                items.isNotEmpty() -> scanSummary
-                rawRecs.isNotEmpty() -> "$scanSummary All ${rawRecs.size} found quest(s) were already accepted or dismissed."
-                else -> "$scanSummary Gemini found no new actionable tasks in these messages."
-            }
-            _uiState.update { it.copy(oracleSuggestions = items, oracleLoading = false, oracleStatusText = finalStatus) }
-            if (pushToWatch && watchActive) {
-                items.take(5).forEachIndexed { i, s -> bridge?.sendOracleItem(i, s) }
-            }
+    suspend fun pushOracleSuggestionsToWatch(items: List<CvOracleSuggestion>) {
+        val b = bridge ?: return
+        if (items.isEmpty()) {
+            b.sendOracleEmpty("No new quests found")
+            return
+        }
+        items.take(5).forEachIndexed { i, s ->
+            b.sendOracleItem(i, s)
+            if (i + 1 < items.size.coerceAtMost(5)) delay(45L)
         }
     }
 
-    fun acceptOracleSuggestion(sug: CvOracleSuggestion) {
+    fun consultOracle(pushToWatch: Boolean = false) {
+        _uiState.update { it.copy(oracleLoading = true, oracleStatusText = null, errorText = null) }
+        scope.launch(Dispatchers.IO) {
+            executeOracleScan(pushToWatch = pushToWatch)
+        }
+    }
+
+    suspend fun runAutoObeliskCheck(): List<CvOracleSuggestion> {
+        return executeOracleScan(pushToWatch = false)
+    }
+
+    private suspend fun executeOracleScan(pushToWatch: Boolean): List<CvOracleSuggestion> {
+        val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI)
+        if (key.isNullOrBlank()) {
+            val msg = "Add your Gemini API key in Settings → Keys."
+            _uiState.update { it.copy(oracleLoading = false, oracleStatusText = msg, errorText = msg) }
+            if (pushToWatch) bridge?.sendOracleEmpty("Add Gemini key in app")
+            return emptyList()
+        }
+        val st = store.load()
+        val sms = getCachedSmsSnippets(st, forceFull = false)
+        val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
+        val (gmail, gmailErr) = getCachedGmailSnippets(st, forceRefresh = false)
+        val calTitles = if (st.calendarEnabled) {
+            val existingCal = _uiState.value.quests.filter { it.source == "calendar" }.map { "${it.title} (${it.dueLabel})" }
+            if (existingCal.isNotEmpty()) {
+                existingCal
+            } else {
+                ClairvoyanceDeviceReaders.readUpcomingCalendar(appContext, excludedCalendarIds = st.excludedCalendarIds)
+                    .map { "${it.title} (${it.dueLabel})" }
+            }
+        } else emptyList()
+        val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
+        val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
+        val learned = st.preferredCategoryPlaces.values.map { it.label }
+
+        val scanSummary = "Scanned ${sms.size} text(s) (21d), ${gmail.size} email(s), ${calTitles.size} calendar event(s)."
+        if (sms.isEmpty() && gmail.isEmpty() && calTitles.isEmpty()) {
+            val reason = when {
+                gmailErr != null -> gmailErr.message ?: "Gmail error"
+                !st.smsContextEnabled && !st.gmailContextEnabled && !st.calendarEnabled ->
+                    "All Obelisk sources are turned off. Enable SMS, Gmail, or Calendar in Settings → Sources."
+                st.smsContextEnabled && !ClairvoyanceDeviceReaders.hasSmsPerm(appContext) ->
+                    "SMS Context is on, but READ_SMS permission is not granted."
+                st.gmailContextEnabled && !st.googleSignedIn ->
+                    "Gmail Obelisk is on, but Google Account is not signed in (Settings → Keys)."
+                else ->
+                    "$scanSummary No recent texts, emails, or events found to analyze."
+            }
+            _uiState.update { it.copy(oracleLoading = false, oracleStatusText = reason, errorText = reason) }
+            if (pushToWatch) bridge?.sendOracleEmpty("No sources to scan")
+            return emptyList()
+        }
+
+        // Build complete history of dismissed / previously handled Obelisk suggestions
+        // (including legacy key-only entries) so Gemini won't suggest paraphrased repeats.
+        val historyKeys = st.dismissedOracleHistory.map { it.key }.toSet()
+        val legacyEntries = st.dismissedOracleKeys
+            .filterNot { it in historyKeys }
+            .map { DismissedOracleEntry(key = it, title = it) }
+        val allDismissed = (st.dismissedOracleHistory + st.completedQuestHistory + legacyEntries)
+            .distinctBy { it.key }
+        val dismissedForPrompt = allDismissed
+            .take(200)
+            .map { entry ->
+                if (entry.reason.isNotBlank()) "${entry.title} (${entry.reason.take(90)})" else entry.title
+            }
+        val existingQuestList = _uiState.value.quests
+
+        val res = geminiClient.recommendQuests(
+            apiKey = key,
+            existingTitles = existingQuestList.map { it.title },
+            smsSnippets = sms,
+            gmailSnippets = gmail,
+            calendarTitles = calTitles,
+            contactAddresses = contacts,
+            homeLabel = st.homeLocation?.label,
+            nearLat = nearLat,
+            nearLon = nearLon,
+            learnedPlaceLabels = learned,
+            dismissedItems = dismissedForPrompt,
+        )
+        if (res.isFailure) {
+            val errMsg = res.exceptionOrNull()?.message ?: "Gemini Obelisk request failed"
+            _uiState.update { it.copy(oracleLoading = false, oracleStatusText = "$scanSummary $errMsg", errorText = errMsg) }
+            if (pushToWatch) bridge?.sendOracleEmpty("Obelisk error")
+            return emptyList()
+        }
+        val now = System.currentTimeMillis()
+        val rawRecs = res.getOrDefault(emptyList()).take(8)
+        val keptForBatch = mutableListOf<Pair<String, String>>()
+        val keptRecs = mutableListOf<GeminiLocationClient.RecommendedQuest>()
+        var filteredCount = 0
+        for (rec in rawRecs) {
+            val k = rec.title.lowercase().trim()
+            val isDismissed = k in st.dismissedOracleKeys ||
+                allDismissed.any { entry ->
+                    GeminiLocationClient.isSimilarToDismissed(
+                        candidateTitle = rec.title,
+                        candidateReason = rec.reason,
+                        dismissedTitle = entry.title,
+                        dismissedReason = entry.reason,
+                    )
+                } ||
+                existingQuestList.any { q ->
+                    GeminiLocationClient.isSimilarToDismissed(
+                        candidateTitle = rec.title,
+                        candidateReason = rec.reason,
+                        dismissedTitle = q.title,
+                        dismissedReason = q.notes,
+                    )
+                } ||
+                keptForBatch.any { (prevTitle, prevReason) ->
+                    GeminiLocationClient.isSimilarToDismissed(
+                        candidateTitle = rec.title,
+                        candidateReason = rec.reason,
+                        dismissedTitle = prevTitle,
+                        dismissedReason = prevReason,
+                    )
+                }
+            if (isDismissed) {
+                filteredCount++
+            } else {
+                keptForBatch.add(rec.title to rec.reason)
+                keptRecs.add(rec)
+            }
+        }
+
+        // Resolve place geocoding concurrently with a 5s timeout each so Nominatim never stalls Obelisk!
+        val items = coroutineScope {
+            keptRecs.map { rec ->
+                async {
+                    val k = rec.title.lowercase().trim()
+                    val catKey = rec.locationCategory.trim().lowercase()
+                    val saved = if (catKey.isNotBlank()) st.preferredCategoryPlaces[catKey] else null
+                    val loc = when {
+                        saved != null -> saved
+                        rec.needsLocationPrompt -> null
+                        rec.kind == GeminiLocationClient.InferredKind.HOME -> st.homeLocation
+                        else -> rec.queries.firstOrNull()?.let { q ->
+                            withTimeoutOrNull(5_000L) { resolvePlace(q, nearLat, nearLon) }
+                                ?.copy(label = rec.locationLabel.ifBlank { q })
+                        }
+                    }
+                    val dueMs = rec.dueEpochMs ?: (now + 86_400_000L)
+                    CvOracleSuggestion(
+                        key = k,
+                        title = rec.title,
+                        reason = rec.reason,
+                        dueLabel = rec.dueLabel.ifBlank { TodoIntegrationsClient.formatDueLabel(dueMs, now).first },
+                        dueEpochMs = dueMs,
+                        importance = rec.importance.coerceIn(1, 5),
+                        location = loc,
+                        locationCategory = catKey,
+                        needsLocationPrompt = rec.needsLocationPrompt && saved == null,
+                        locationPromptQuestion = rec.locationPromptQuestion,
+                    )
+                }
+            }.awaitAll()
+        }
+
+        val finalStatus = when {
+            items.isNotEmpty() && filteredCount > 0 ->
+                "$scanSummary Filtered $filteredCount duplicate/dismissed."
+            items.isNotEmpty() -> scanSummary
+            rawRecs.isNotEmpty() -> "$scanSummary All ${rawRecs.size} found quest(s) were already accepted or dismissed."
+            else -> "$scanSummary Gemini found no new actionable tasks in these messages."
+        }
+        _uiState.update { it.copy(oracleSuggestions = items, oracleLoading = false, oracleStatusText = finalStatus) }
+        if (pushToWatch) {
+            pushOracleSuggestionsToWatch(items)
+        }
+        return items
+    }
+
+    fun acceptOracleSuggestion(sug: CvOracleSuggestion, forcePushToWatch: Boolean = false) {
         val st = store.load()
         val catKey = sug.locationCategory.lowercase().trim()
         val saved = if (catKey.isNotBlank()) st.preferredCategoryPlaces[catKey] else null
@@ -1566,7 +1631,7 @@ class ClairvoyanceRepository(
                 } else it.pendingPlacePrompt,
             )
         }
-        scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
+        scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive || forcePushToWatch, forcePushToWatch = forcePushToWatch) }
     }
 
     fun consultObeliskExistingQuests() {
@@ -1831,23 +1896,43 @@ class ClairvoyanceRepository(
 
     fun parseVoiceQuestForWatch(dictatedText: String) {
         scope.launch(Dispatchers.IO) {
+            val clean = dictatedText.trim()
+            if (clean.isEmpty()) return@launch
             val st = store.load()
             val key = store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
             val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
             val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
-            val res = geminiClient.parseVoiceQuest(
-                apiKey = key,
-                dictatedText = dictatedText,
-                homeLabel = st.homeLocation?.label,
-                nearLat = nearLat,
-                nearLon = nearLon,
-                learnedPlaceLabels = st.preferredCategoryPlaces.values.map { it.label },
+            val res = withTimeoutOrNull(15_000L) {
+                geminiClient.parseVoiceQuest(
+                    apiKey = key,
+                    dictatedText = clean,
+                    homeLabel = st.homeLocation?.label,
+                    nearLat = nearLat,
+                    nearLon = nearLon,
+                    learnedPlaceLabels = st.preferredCategoryPlaces.values.map { it.label },
+                )
+            }
+            val rec = res?.getOrNull() ?: GeminiLocationClient.RecommendedQuest(
+                title = clean.take(48),
+                reason = "Added by voice",
+                dueLabel = "Tomorrow",
+                dueEpochMs = System.currentTimeMillis() + 86_400_000L,
+                kind = GeminiLocationClient.InferredKind.HOME,
+                locationLabel = "Home",
+                queries = emptyList(),
+                importance = 2,
             )
-            val rec = res.getOrNull() ?: return@launch
             val dueMs = rec.dueEpochMs ?: (System.currentTimeMillis() + 86_400_000L)
             val catKey = rec.locationCategory.lowercase().trim()
             val loc = st.preferredCategoryPlaces[catKey]
-                ?: if (rec.kind == GeminiLocationClient.InferredKind.HOME) st.homeLocation else rec.queries.firstOrNull()?.let { resolvePlace(it, nearLat, nearLon) }
+                ?: if (rec.kind == GeminiLocationClient.InferredKind.HOME) {
+                    st.homeLocation
+                } else {
+                    rec.queries.firstOrNull()?.let { q ->
+                        withTimeoutOrNull(5_000L) { resolvePlace(q, nearLat, nearLon) }
+                            ?.copy(label = rec.locationLabel.ifBlank { q })
+                    }
+                }
             val preview = CvOracleSuggestion(
                 key = rec.title.lowercase().trim(),
                 title = rec.title,
@@ -1868,7 +1953,7 @@ class ClairvoyanceRepository(
     fun confirmVoiceQuest() {
         val preview = _uiState.value.pendingVoicePreview ?: return
         _uiState.update { it.copy(pendingVoicePreview = null) }
-        acceptOracleSuggestion(preview)
+        acceptOracleSuggestion(preview, forcePushToWatch = true)
     }
 
     fun setHomeFromCurrentLocation() {

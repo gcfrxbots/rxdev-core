@@ -122,6 +122,8 @@ internal fun ClairvoyanceSettingsScreen(
     var gmailOn by remember { mutableStateOf(state.settings.gmailContextEnabled) }
     var smsOn by remember { mutableStateOf(state.settings.smsContextEnabled) }
     var contactsOn by remember { mutableStateOf(state.settings.contactsContextEnabled) }
+    var autoObeliskOn by remember { mutableStateOf(state.settings.autoObeliskEnabled) }
+    var autoObeliskHours by remember { mutableIntStateOf(state.settings.autoObeliskIntervalHours) }
     var importTasksOn by remember { mutableStateOf(state.settings.importTasksEnabled) }
     var importEventsOn by remember { mutableStateOf(state.settings.importEventsEnabled) }
     var importRemindersOn by remember { mutableStateOf(state.settings.importRemindersEnabled) }
@@ -981,6 +983,64 @@ internal fun ClairvoyanceSettingsScreen(
                                 contactsOn = it
                                 if (it) onRequestPermission(Manifest.permission.READ_CONTACTS)
                                 repo.updateSettings { s -> s.copy(contactsContextEnabled = it) }
+                            }
+                        }
+                    }
+
+                    // Automatic Background Obelisk Quest Checking
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Automatic Obelisk", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
+                            Text(
+                                text = "Periodically scan your enabled sources in the background and send a quiet notification (and watch popup if connected) when new quests are found.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                            )
+                            ToggleRow("Obelisk finds quests automatically", autoObeliskOn) {
+                                autoObeliskOn = it
+                                repo.setAutoObelisk(it, autoObeliskHours)
+                            }
+                            if (autoObeliskOn) {
+                                Text(
+                                    text = "Check frequency",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CvObsidian,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    AutoObeliskWorker.ALLOWED_HOURS.forEach { hrs ->
+                                        val selected = autoObeliskHours == hrs
+                                        OblivionButton(
+                                            onClick = {
+                                                autoObeliskHours = hrs
+                                                repo.setAutoObelisk(true, hrs)
+                                            },
+                                            containerColor = if (selected) CvCrimson else CvParchment,
+                                            contentColor = if (selected) CvParchmentLight else CvObsidian,
+                                            borderColor = if (selected) CvObsidian else CvBrassDark,
+                                            innerBorderColor = if (selected) CvBrass else Color.Transparent,
+                                            bevelDp = 5f,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text(
+                                                text = "${hrs}h",
+                                                fontFamily = FontFamily.Serif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(vertical = 7.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -230,6 +230,21 @@ void poi_store_remove_quest(uint8_t idx) {
   persist_cached_quests();
 }
 
+void poi_store_set_active_quest(uint8_t idx) {
+  if (idx >= s_state.quest_count) return;
+  for (uint8_t i = 0; i < s_state.quest_count; i++) {
+    s_state.quests[i].flags &= (uint8_t)~QUEST_FLAG_ACTIVE;
+  }
+  ClairvoyanceQuest picked = s_state.quests[idx];
+  picked.flags |= QUEST_FLAG_ACTIVE;
+  for (uint8_t i = idx; i > 0; i--) {
+    s_state.quests[i] = s_state.quests[i - 1];
+  }
+  s_state.quests[0] = picked;
+  s_state.quest_gen++;
+  persist_cached_quests();
+}
+
 void poi_store_clear_active_quest(void) {
   bool changed = false;
   for (uint8_t i = 0; i < s_state.quest_count; i++) {
@@ -250,8 +265,25 @@ void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next)
   s_state.xp_for_next = xp_for_next > 0 ? xp_for_next : 500;
 }
 
+void poi_store_clear_oracle(void) {
+  s_state.oracle_count = 0;
+  s_state.oracle_done = false;
+  s_state.oracle_empty_msg[0] = '\0';
+}
+
+void poi_store_set_oracle_empty(const char *msg) {
+  s_state.oracle_count = 0;
+  s_state.oracle_done = true;
+  strncpy(s_state.oracle_empty_msg, (msg && msg[0]) ? msg : "No new quests found",
+          sizeof(s_state.oracle_empty_msg) - 1);
+  s_state.oracle_empty_msg[sizeof(s_state.oracle_empty_msg) - 1] = '\0';
+}
+
 void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *title, const char *due, const char *loc) {
-  if (idx == 0) s_state.oracle_count = 0;
+  if (idx == 0) {
+    s_state.oracle_count = 0;
+    s_state.oracle_done = true;
+  }
   if (s_state.oracle_count >= MAX_ORACLE_ITEMS || !title || !title[0]) return;
   OracleSuggestion *o = &s_state.oracle[s_state.oracle_count++];
   o->index = idx;

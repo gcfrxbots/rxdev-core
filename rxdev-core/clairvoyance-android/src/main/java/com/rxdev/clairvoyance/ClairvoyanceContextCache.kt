@@ -94,6 +94,6 @@ class ClairvoyanceContextCache(context: Context) {
         private const val KEY_SMS_CACHE = "sms_cache_json"
         private const val KEY_GMAIL_CACHE = "gmail_cache_json"
         const val SMS_FULL_REFRESH_TTL_MS = 24L * 60L * 60L * 1000L
-        const val GMAIL_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+        const val GMAIL_CACHE_TTL_MS = 10L * 60L * 1000L
     }
 }

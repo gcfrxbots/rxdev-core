@@ -141,6 +141,7 @@ internal data class TokenGuide(
 fun ClairvoyanceMainScreen(
     state: CvUiState,
     arrivalPromptQuestId: String?,
+    openObeliskOnLaunch: Boolean = false,
     repo: ClairvoyanceRepository,
     onRequestPermission: (String) -> Unit,
     onStartGoogleSignIn: (includeTasks: Boolean?, includeGmail: Boolean?) -> Unit = { _, _ -> },
@@ -150,7 +151,7 @@ fun ClairvoyanceMainScreen(
     var showNewQuestScroll by remember { mutableStateOf(false) }
     var showObeliskMenuScroll by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
-    var showOracleDialog by remember { mutableStateOf(false) }
+    var showOracleDialog by remember { mutableStateOf(openObeliskOnLaunch) }
     var showRefinementsDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeTokenGuide by remember { mutableStateOf<TokenGuide?>(null) }
