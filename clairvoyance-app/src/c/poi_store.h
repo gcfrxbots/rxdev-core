@@ -36,6 +36,7 @@ typedef struct {
   uint8_t poi_count;
   ClairvoyanceQuest quests[MAX_QUESTS];
   uint8_t quest_count;
+  uint32_t quest_gen;
   OracleSuggestion oracle[MAX_ORACLE_ITEMS];
   uint8_t oracle_count;
   bool has_voice_preview;

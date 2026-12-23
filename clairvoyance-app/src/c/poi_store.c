@@ -64,6 +64,7 @@ void poi_store_init(void) {
 
   // Restore last-synced quests immediately on launch (never show fake placeholder quests).
   load_cached_quests();
+  s_state.quest_gen = 1;
 }
 
 ClairvoyanceState *poi_store_get(void) {
@@ -211,6 +212,7 @@ void poi_store_unpack_quests(const uint8_t *data, uint16_t len, bool append) {
     parsed++;
   }
   s_state.quest_count = parsed;
+  s_state.quest_gen++;
   persist_cached_quests();
 }
 
@@ -220,6 +222,7 @@ void poi_store_remove_quest(uint8_t idx) {
     s_state.quests[i] = s_state.quests[i + 1];
   }
   s_state.quest_count--;
+  s_state.quest_gen++;
   persist_cached_quests();
 }
 

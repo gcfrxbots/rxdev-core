@@ -117,7 +117,7 @@ static int16_t lerp16(int16_t a, int16_t b, int16_t pct) {
 
 static int16_t smooth_step(int16_t diff) {
   if (diff == 0) return 0;
-  int16_t step = (int16_t)((diff * 3) / 8);
+  int16_t step = (int16_t)((diff * 4) / 9);
   if (step == 0) step = (diff > 0) ? 1 : -1;
   return step;
 }
@@ -217,63 +217,79 @@ static bool split_title_lines(const char *title, int16_t max_w,
   return (l2[0] != '\0');
 }
 
-static void draw_quest_title_tight(GContext *ctx, const char *title, int16_t x, int16_t y,
-                                   int16_t w, bool two_line) {
+// Cached quest layout so scrolling/rendering does ZERO text measurement per frame!
+static uint32_t s_layout_gen = 0;
+static uint8_t s_layout_count = 0;
+static int16_t s_row_y[MAX_QUESTS];
+static int16_t s_row_h[MAX_QUESTS];
+static bool s_row_has_div[MAX_QUESTS];
+static bool s_row_two_line[MAX_QUESTS];
+static char s_row_l1[MAX_QUESTS][48];
+static char s_row_l2[MAX_QUESTS][48];
+static int16_t s_total_content_h = 0;
+
+static void ensure_quest_layout_cache(const ClairvoyanceState *st) {
+  if (!st) return;
+  if (s_layout_gen == st->quest_gen && s_layout_count == st->quest_count) return;
+  s_layout_gen = st->quest_gen;
+  s_layout_count = st->quest_count;
+
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
-  if (!two_line) {
-    graphics_draw_text(ctx, title, font, GRect(x, y, w, 28),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    return;
+  int16_t y = (int16_t)(HEADER_TOTAL + 4);
+  for (uint8_t i = 0; i < st->quest_count && i < MAX_QUESTS; i++) {
+    bool has_div = quest_has_divider_before(st, i);
+    s_row_has_div[i] = has_div;
+    if (has_div) {
+      y = (int16_t)(y + DIV_H);
+    }
+    s_row_y[i] = y;
+    const ClairvoyanceQuest *q = &st->quests[i];
+    bool is_act = (q->flags & QUEST_FLAG_ACTIVE) != 0;
+    bool is_temp = (q->flags & QUEST_FLAG_TEMP) != 0;
+    int16_t title_w = is_act ? (CARD_W - 6) : (is_temp ? (CARD_W - 10) : CARD_W);
+    GSize sz = graphics_text_layout_get_content_size(
+        q->title, font, GRect(0, 0, title_w, 64), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+    bool two = (sz.h > 28);
+    s_row_two_line[i] = two;
+    s_row_h[i] = two ? ROW_H_2LINE : ROW_H;
+    if (two) {
+      split_title_lines(q->title, title_w, s_row_l1[i], sizeof(s_row_l1[i]), s_row_l2[i], sizeof(s_row_l2[i]));
+    } else {
+      strncpy(s_row_l1[i], q->title, sizeof(s_row_l1[i]) - 1);
+      s_row_l1[i][sizeof(s_row_l1[i]) - 1] = '\0';
+      s_row_l2[i][0] = '\0';
+    }
+    y = (int16_t)(y + s_row_h[i]);
   }
-  char l1[48], l2[48];
-  bool split = split_title_lines(title, w, l1, sizeof(l1), l2, sizeof(l2));
-  graphics_draw_text(ctx, l1, font, GRect(x, y, w, 28),
+  s_total_content_h = (int16_t)(y + 12);
+}
+
+static void draw_cached_title(GContext *ctx, uint8_t idx, int16_t x, int16_t y, int16_t w) {
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  graphics_draw_text(ctx, s_row_l1[idx], font, GRect(x, y, w, 28),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  if (split && l2[0]) {
-    graphics_draw_text(ctx, l2, font, GRect(x, (int16_t)(y + 20), w, 28),
+  if (s_row_two_line[idx] && s_row_l2[idx][0]) {
+    graphics_draw_text(ctx, s_row_l2[idx], font, GRect(x, (int16_t)(y + 20), w, 28),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 }
 
 static int16_t quest_row_height(const ClairvoyanceState *st, uint8_t idx) {
+  ensure_quest_layout_cache(st);
   if (!st || idx >= st->quest_count) return ROW_H;
-  const ClairvoyanceQuest *q = &st->quests[idx];
-  bool is_act = (q->flags & QUEST_FLAG_ACTIVE) != 0;
-  bool is_temp = (q->flags & QUEST_FLAG_TEMP) != 0;
-  int16_t title_w = is_act ? (CARD_W - 6) : (is_temp ? (CARD_W - 10) : CARD_W);
-  GSize sz = graphics_text_layout_get_content_size(
-      q->title,
-      fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-      GRect(0, 0, title_w, 64),
-      GTextOverflowModeWordWrap,
-      GTextAlignmentLeft);
-  return (sz.h > 28) ? ROW_H_2LINE : ROW_H;
+  return s_row_h[idx];
 }
 
 static int16_t quest_row_y(const ClairvoyanceState *st, uint8_t idx) {
-  int16_t y = (int16_t)(HEADER_TOTAL + 4);
-  for (uint8_t i = 0; i <= idx && i < st->quest_count; i++) {
-    if (quest_has_divider_before(st, i)) {
-      y = (int16_t)(y + DIV_H);
-    }
-    if (i < idx) {
-      y = (int16_t)(y + quest_row_height(st, i));
-    }
-  }
-  return y;
+  ensure_quest_layout_cache(st);
+  if (!st || idx >= st->quest_count) return (int16_t)(HEADER_TOTAL + 4);
+  return s_row_y[idx];
 }
 
 static int16_t max_scroll_px(void) {
   const ClairvoyanceState *st = poi_store_get();
-  int16_t total_h = (int16_t)(HEADER_TOTAL + 4);
-  for (uint8_t i = 0; i < st->quest_count; i++) {
-    if (quest_has_divider_before(st, i)) {
-      total_h = (int16_t)(total_h + DIV_H);
-    }
-    total_h = (int16_t)(total_h + quest_row_height(st, i));
-  }
-  total_h = (int16_t)(total_h + 12);
-  int16_t m = (int16_t)(total_h - EMERY_H);
+  ensure_quest_layout_cache(st);
+  int16_t m = (int16_t)(s_total_content_h - EMERY_H);
   return (m > 0) ? m : 0;
 }
 
@@ -416,15 +432,14 @@ static void draw_importance_icon(GContext *ctx, int16_t cx, int16_t cy, uint8_t 
   }
 }
 
-// Soft-tipped crimson diamond fused cleanly into the 6px right rail
+// Enlarged soft-tipped crimson diamond (~20% taller, ~10% wider) fused into the 6px right rail
 static void draw_smooth_rail_lump_at(GContext *ctx, int16_t rail_x, int16_t cy, int16_t extra_pop) {
-  static const int8_t k_diamond[15] = {
-    12, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 1
+  static const int8_t k_diamond[18] = {
+    14, 14, 13, 12, 11, 10, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 1
   };
-  if (rail_x >= EMERY_W + 12) return;
-  graphics_context_set_stroke_color(ctx, COL_CRIMSON);
-  graphics_context_set_stroke_width(ctx, 1);
-  for (int16_t dy = -14; dy <= 14; dy++) {
+  if (rail_x >= EMERY_W + 14) return;
+  graphics_context_set_fill_color(ctx, COL_CRIMSON);
+  for (int16_t dy = -17; dy <= 17; dy++) {
     int16_t py = (int16_t)(cy + dy);
     if (py < 0 || py >= EMERY_H) continue;
     int16_t ady = (dy < 0) ? -dy : dy;
@@ -435,7 +450,7 @@ static void draw_smooth_rail_lump_at(GContext *ctx, int16_t rail_x, int16_t cy, 
     if (w <= 0) continue;
     int16_t x0 = (int16_t)(rail_x - w);
     if (x0 < EMERY_W) {
-      graphics_draw_line(ctx, GPoint(x0, py), GPoint(EMERY_W - 1, py));
+      graphics_fill_rect(ctx, GRect(x0, py, (int16_t)(EMERY_W - x0), 1), 0, GCornerNone);
     }
   }
 }
@@ -970,7 +985,8 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
     }
   }
 
-  // 5) Borderless quests with thin 1px dividing lines + inline day dividers + smooth wave lumps
+  // 5) Borderless quests with thin 1px dividing lines + inline day dividers + enlarged diamonds
+  ensure_quest_layout_cache(st);
   if (st->quest_count == 0) {
     int16_t ey = (int16_t)(top_y + HEADER_TOTAL + 20);
     if (ey < EMERY_H) {
@@ -986,8 +1002,8 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
   } else {
     int8_t bounce = current_icon_bounce();
     for (uint8_t i = 0; i < st->quest_count; i++) {
-      int16_t qy = (int16_t)(quest_row_y(st, i) - s_scroll_y + s_shutter_y);
-      bool has_div = quest_has_divider_before(st, i);
+      int16_t qy = (int16_t)(s_row_y[i] - s_scroll_y + s_shutter_y);
+      bool has_div = s_row_has_div[i];
 
       // Inline animated divider right above the quest (e.g. "Up Next" below active quest, or "Tomorrow")
       if (has_div) {
@@ -1008,8 +1024,8 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
         }
       }
 
-      int16_t rh = quest_row_height(st, i);
-      bool two_line = (rh > ROW_H);
+      int16_t rh = s_row_h[i];
+      bool two_line = s_row_two_line[i];
       int16_t loc_y = (int16_t)(two_line ? (qy + 66) : (qy + 44));
 
       if (qy + rh < 0 || qy > EMERY_H) continue;
@@ -1024,11 +1040,11 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
 
       if (is_act) {
         // Active quest: bold solid crimson card at top
-        draw_oblivion_rect(ctx, GRect(6, qy + 1, RAIL_X - 20, rh - 2), 4, COL_CRIMSON, COL_OBSIDIAN);
+        draw_oblivion_rect(ctx, GRect(6, qy + 1, RAIL_X - 22, rh - 2), 4, COL_CRIMSON, COL_OBSIDIAN);
         graphics_context_set_stroke_color(ctx, COL_BRONZE);
         graphics_context_set_stroke_width(ctx, 1);
-        graphics_draw_line(ctx, GPoint(11, qy + 3), GPoint(RAIL_X - 20, qy + 3));
-        graphics_draw_line(ctx, GPoint(11, qy + rh - 4), GPoint(RAIL_X - 20, qy + rh - 4));
+        graphics_draw_line(ctx, GPoint(11, qy + 3), GPoint(RAIL_X - 22, qy + 3));
+        graphics_draw_line(ctx, GPoint(11, qy + rh - 4), GPoint(RAIL_X - 22, qy + rh - 4));
         if (sel) {
           graphics_context_set_fill_color(ctx, COL_CARD_BG);
           graphics_fill_rect(ctx, GRect(2, qy + 14, 3, rh - 28), 1, GCornersAll);
@@ -1040,7 +1056,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         graphics_context_set_text_color(ctx, COL_CARD_BG);
-        draw_quest_title_tight(ctx, q->title, (int16_t)(CARD_X + 2), (int16_t)(qy + 18), (int16_t)(CARD_W - 6), two_line);
+        draw_cached_title(ctx, i, (int16_t)(CARD_X + 2), (int16_t)(qy + 18), (int16_t)(CARD_W - 6));
 
         graphics_context_set_text_color(ctx, COL_CARD_BG);
         graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18),
@@ -1048,7 +1064,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       } else if (is_temp) {
         // Non-active temporary quest: distinct softer card (white interior + bronze trim)
-        draw_oblivion_rect(ctx, GRect(8, qy + 2, RAIL_X - 22, rh - 4), 4, COL_CARD_BG, COL_BRONZE);
+        draw_oblivion_rect(ctx, GRect(8, qy + 2, RAIL_X - 24, rh - 4), 4, COL_CARD_BG, COL_BRONZE);
         graphics_context_set_fill_color(ctx, sel ? COL_CRIMSON : COL_BRONZE);
         graphics_fill_rect(ctx, GRect(11, qy + 10, 2, rh - 20), 1, GCornersAll);
         if (sel) {
@@ -1062,7 +1078,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-        draw_quest_title_tight(ctx, q->title, (int16_t)(CARD_X + 6), (int16_t)(qy + 18), (int16_t)(CARD_W - 10), two_line);
+        draw_cached_title(ctx, i, (int16_t)(CARD_X + 6), (int16_t)(qy + 18), (int16_t)(CARD_W - 10));
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
         graphics_draw_text(ctx, q->loc[0] ? q->loc : "Waypoint", fonts_get_system_font(FONT_KEY_GOTHIC_18),
@@ -1080,7 +1096,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-        draw_quest_title_tight(ctx, q->title, (int16_t)(CARD_X + row_dx), (int16_t)(qy + 18), CARD_W, two_line);
+        draw_cached_title(ctx, i, (int16_t)(CARD_X + row_dx), (int16_t)(qy + 18), CARD_W);
 
         graphics_context_set_text_color(ctx, COL_OBSIDIAN);
         graphics_draw_text(ctx, q->loc[0] ? q->loc : "Home", fonts_get_system_font(FONT_KEY_GOTHIC_18),
@@ -1088,13 +1104,13 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       }
 
-      // Soft-tipped crimson diamond strictly vertically centered on the quest row
+      // Enlarged soft-tipped crimson diamond strictly vertically centered on the quest row
       int16_t cy = (int16_t)(qy + rh / 2);
       int16_t pop = sel ? 2 : 0;
 
       draw_smooth_rail_lump_at(ctx, rail_x, cy, pop);
 
-      int16_t icx = (int16_t)(rail_x - 3 - (sel ? 1 : 0));
+      int16_t icx = (int16_t)(rail_x - 4 - (sel ? 1 : 0));
       int16_t ib = (sel ? bounce : 0) + row_bounce;
       if (icx < EMERY_W + 6) {
         if (is_act) {

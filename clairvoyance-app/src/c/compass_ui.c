@@ -621,16 +621,25 @@ void compass_ui_fill_parchment(GContext *ctx, GRect r) {
   const uint8_t c_pyel  = GColorPastelYellow.argb;
   const uint8_t c_melon = GColorMelon.argb;
 
-  // Lighter warm 2x2 ordered dither approximating #FFEAD4 (higher contrast, zero yellow/green cast)
-  for (int16_t y = y0; y < y1; y++) {
-    uint8_t *row = &fb_data[y * stride];
-    if ((y & 1) == 0) {
-      for (int16_t x = x0; x < x1; x++) {
-        row[x] = (x & 1) ? c_melon : c_white;
+  // Fast 32-bit word writes for warm 2x2 ordered dither approximating #FFEAD4
+  const uint32_t pat_even = (uint32_t)c_white | ((uint32_t)c_melon << 8) | ((uint32_t)c_white << 16) | ((uint32_t)c_melon << 24);
+  const uint32_t pat_odd  = (uint32_t)c_white | ((uint32_t)c_pyel  << 8) | ((uint32_t)c_white << 16) | ((uint32_t)c_pyel  << 24);
+  const bool aligned_full = (x0 == 0 && x1 == EMERY_W && (stride & 3) == 0);
+  if (aligned_full) {
+    const int16_t words = EMERY_W >> 2;
+    for (int16_t y = y0; y < y1; y++) {
+      uint32_t *wrow = (uint32_t *)&fb_data[y * stride];
+      const uint32_t pat = ((y & 1) == 0) ? pat_even : pat_odd;
+      for (int16_t w = 0; w < words; w++) {
+        wrow[w] = pat;
       }
-    } else {
+    }
+  } else {
+    for (int16_t y = y0; y < y1; y++) {
+      uint8_t *row = &fb_data[y * stride];
+      const uint8_t alt = ((y & 1) == 0) ? c_melon : c_pyel;
       for (int16_t x = x0; x < x1; x++) {
-        row[x] = (x & 1) ? c_pyel : c_white;
+        row[x] = (x & 1) ? alt : c_white;
       }
     }
   }
@@ -655,7 +664,9 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   GColor rail_dark = COL_OBSIDIAN;
   GColor rail_light = COL_SLATE;
 
-  compass_ui_fill_parchment(ctx, GRect(0, clip_y0, EMERY_W, clip_y1 - clip_y0));
+  if (!band_mode) {
+    compass_ui_fill_parchment(ctx, GRect(0, clip_y0, EMERY_W, clip_y1 - clip_y0));
+  }
 
   // Subtle top & bottom ornate divider bars & framing hairlines (full-screen mode only)
   if (!band_mode) {

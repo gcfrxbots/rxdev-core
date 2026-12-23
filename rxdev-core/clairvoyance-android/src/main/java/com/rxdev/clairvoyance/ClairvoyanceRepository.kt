@@ -664,7 +664,12 @@ class ClairvoyanceRepository(
             emptyList()
         }
 
-        val parkingTempList = if (currentSt.hasSavedParking) {
+        val liveLoc = updateLastKnownLocation()
+        val parkingHiddenNearHome = isParkingSuppressedNearHome(currentSt, liveLoc?.latitude, liveLoc?.longitude)
+        if (parkingHiddenNearHome && currentSt.activeQuestId == "temp_parked_car") {
+            currentSt = store.update { it.copy(activeQuestId = null) }
+        }
+        val parkingTempList = if (currentSt.hasSavedParking && !parkingHiddenNearHome) {
             listOf(
                 CvQuest(
                     id = "temp_parked_car",
@@ -820,32 +825,8 @@ class ClairvoyanceRepository(
         val relCandidates = ClairvoyanceProtocol.recalculateRelative(candidates, anchorLat, anchorLon)
         val activeQ = quests.firstOrNull { it.id == settings.activeQuestId }
         val activeLoc = activeQ?.location?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
-        val matched = if (activeLoc != null) {
-            relCandidates.firstOrNull { p ->
-                ClairvoyanceProtocol.haversineMeters(p.lat, p.lon, activeLoc.lat, activeLoc.lon) <= 65.0 ||
-                    p.name.equals(activeLoc.label, ignoreCase = true)
-            }
-        } else null
-        val destPoi = if (activeLoc != null) {
-            if (matched != null) {
-                matched.copy(isDestination = true)
-            } else {
-                ClairvoyanceProtocol.NearbyPoi(
-                    id = "quest_${activeQ.id}",
-                    name = activeLoc.label.ifBlank { activeQ.title },
-                    lat = activeLoc.lat,
-                    lon = activeLoc.lon,
-                    iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER,
-                    bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
-                    distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
-                    priorityRank = 0,
-                    category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
-                    isDestination = true,
-                )
-            }
-        } else null
-
-        val parkingPoi = if (settings.hasSavedParking) {
+        val parkingVisible = settings.hasSavedParking && !isParkingSuppressedNearHome(settings, anchorLat, anchorLon)
+        val baseParkingPoi = if (parkingVisible) {
             val pLat = settings.savedParkingLat!!
             val pLon = settings.savedParkingLon!!
             ClairvoyanceProtocol.NearbyPoi(
@@ -861,6 +842,39 @@ class ClairvoyanceRepository(
                 isParking = true,
             )
         } else null
+
+        val activeIsParking = baseParkingPoi != null && (
+            activeQ?.id == "temp_parked_car" ||
+                (activeLoc != null && ClairvoyanceProtocol.haversineMeters(
+                    activeLoc.lat, activeLoc.lon, baseParkingPoi.lat, baseParkingPoi.lon,
+                ) <= 25.0)
+            )
+
+        val matched = if (!activeIsParking && activeLoc != null) {
+            relCandidates.firstOrNull { p ->
+                ClairvoyanceProtocol.haversineMeters(p.lat, p.lon, activeLoc.lat, activeLoc.lon) <= 65.0 ||
+                    p.name.equals(activeLoc.label, ignoreCase = true)
+            }
+        } else null
+        val destPoi = when {
+            activeIsParking -> baseParkingPoi.copy(isDestination = true)
+            activeLoc != null && matched != null -> matched.copy(isDestination = true)
+            activeLoc != null -> ClairvoyanceProtocol.NearbyPoi(
+                id = "quest_${activeQ.id}",
+                name = activeLoc.label.ifBlank { activeQ.title },
+                lat = activeLoc.lat,
+                lon = activeLoc.lon,
+                iconId = ClairvoyanceProtocol.ICON_QUEST_MARKER,
+                bearingDeg = ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                distanceMeters = ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, activeLoc.lat, activeLoc.lon).toInt(),
+                priorityRank = 0,
+                category = ClairvoyanceProtocol.PoiCategory.CIVIC_OTHER,
+                isDestination = true,
+            )
+            else -> null
+        }
+
+        val parkingPoi = if (activeIsParking) null else baseParkingPoi
 
         val homePoi = settings.homeLocation?.takeIf { it.lat != 0.0 || it.lon != 0.0 }?.let { h ->
             ClairvoyanceProtocol.NearbyPoi(
@@ -2396,9 +2410,28 @@ class ClairvoyanceRepository(
         const val MIN_COMPASS_POIS = 8
         const val MIN_RANGE_METERS = 150
         const val MAX_RANGE_METERS = 16094 // 10.0 miles
+        const val HOME_PARKING_HIDE_METERS = 402.34 // 0.25 miles
         const val RANGE_CHECK_INTERVAL_MS = 4_000L
         private const val OSM_CACHE_MAX_AGE_MS = 120_000L
         private const val OSM_REFETCH_MOVE_M = 150.0
+
+        fun isParkingSuppressedNearHome(st: CvSettings, userLat: Double?, userLon: Double?): Boolean {
+            val home = st.homeLocation ?: return false
+            if (home.lat == 0.0 && home.lon == 0.0) return false
+            if (userLat != null && userLon != null &&
+                ClairvoyanceProtocol.haversineMeters(userLat, userLon, home.lat, home.lon) <= HOME_PARKING_HIDE_METERS
+            ) {
+                return true
+            }
+            val pLat = st.savedParkingLat
+            val pLon = st.savedParkingLon
+            if (pLat != null && pLon != null &&
+                ClairvoyanceProtocol.haversineMeters(pLat, pLon, home.lat, home.lon) <= HOME_PARKING_HIDE_METERS
+            ) {
+                return true
+            }
+            return false
+        }
 
         fun isQuestAllowedByFilters(q: CvQuest, st: CvSettings): Boolean {
             if (q.isTemporary || q.source == "manual" || q.source == "oracle" || q.source == "voice" || q.source == "temp") {

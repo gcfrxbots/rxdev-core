@@ -6,6 +6,11 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -228,7 +233,7 @@ fun ClairvoyanceMainScreen(
                         modifier = Modifier.size(36.dp),
                     ) {
                         if (state.syncing || state.oracleLoading || state.refinementsLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CvBrass)
+                            DiamondRefreshAnimation(size = 22.dp, color = CvParchment, accent = CvBrass)
                         } else {
                             RpgObeliskIcon(size = 22.dp, color = CvParchment, accent = CvBrass)
                         }
@@ -372,8 +377,8 @@ fun ClairvoyanceMainScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ActiveQuestRowCard(
                                     quest = q,
-                                    onSelect = { editingQuest = q },
-                                    onComplete = onCompleteAction,
+                                    onSelect = { repo.setActiveQuest(q.id) },
+                                    onEdit = { editingQuest = q },
                                 )
                                 if (index == 0 && state.quests.size > 1) {
                                     AnimatedActiveQuestDivider(animKey = q.id)
@@ -382,17 +387,15 @@ fun ClairvoyanceMainScreen(
                         } else if (q.isTemporary) {
                             TempQuestRowCard(
                                 quest = q,
-                                onSelect = { editingQuest = q },
                                 onSetActive = { repo.setActiveQuest(q.id) },
-                                onComplete = onCompleteAction,
+                                onEdit = { editingQuest = q },
                             )
                         } else {
                             QuestRowCard(
                                 quest = q,
                                 isActive = false,
-                                onSelect = { editingQuest = q },
                                 onSetActive = { repo.setActiveQuest(q.id) },
-                                onComplete = onCompleteAction,
+                                onEdit = { editingQuest = q },
                             )
                         }
                     }
@@ -772,6 +775,35 @@ fun ClairvoyanceMainScreen(
                         steps = 3,
                         colors = SliderDefaults.colors(thumbColor = CvCrimson, activeTrackColor = CvCrimson),
                     )
+                    OblivionButton(
+                        onClick = {
+                            if (repo.isUserAtQuest(q)) {
+                                repo.completeQuest(q)
+                            } else {
+                                confirmOffLocQuest = q
+                            }
+                            editingQuest = null
+                        },
+                        containerColor = CvSage,
+                        contentColor = Color.White,
+                        borderColor = CvObsidian,
+                        innerBorderColor = CvBrass.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Complete Quest (+${if (q.isTemporary) 25 else ClairvoyanceProtocol.xpForImportance(q.importance)} XP)",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
                     TextButton(
                         onClick = {
                             repo.deleteQuest(q)
@@ -1910,6 +1942,78 @@ private fun XpBarDivider(
 }
 
 @Composable
+private fun DiamondRefreshAnimation(size: Dp, color: Color, accent: Color) {
+    val inf = rememberInfiniteTransition(label = "diamondRefresh")
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "phase",
+    )
+    Canvas(modifier = Modifier.size(size)) {
+        val u = 1.dp.toPx()
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val bob = sin(phase * 2f * PI).toFloat() * 1.6f * u
+        val spinW = (abs(cos(phase * 2f * PI).toFloat()).coerceAtLeast(0.28f)) * 6.5f * u
+        val halfH = 7.6f * u
+
+        val d = Path().apply {
+            moveTo(cx, cy - halfH + bob)
+            lineTo(cx + spinW, cy + bob)
+            lineTo(cx, cy + halfH + bob)
+            lineTo(cx - spinW, cy + bob)
+            close()
+        }
+        drawPath(d, color = accent.copy(alpha = 0.35f))
+        drawPath(d, color = color, style = Stroke(width = 1.5f * u, join = StrokeJoin.Round))
+
+        // Orbiting glint dot circling the spinning diamond
+        val ang = phase * 2f * PI
+        val gx = cx + (cos(ang).toFloat() * 8.6f * u)
+        val gy = cy + (sin(ang).toFloat() * 4.5f * u)
+        drawCircle(color = accent, radius = 1.7f * u, center = Offset(gx, gy))
+    }
+}
+
+@Composable
+private fun RpgQuillIcon(size: Dp, color: Color) {
+    Canvas(modifier = Modifier.size(size)) {
+        val u = 1.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        // Curved feather body from bottom-left nib up to top-right tip
+        val feather = Path().apply {
+            moveTo(w * 0.22f, h * 0.78f)
+            cubicTo(w * 0.22f, h * 0.38f, w * 0.48f, h * 0.14f, w * 0.84f, h * 0.14f)
+            cubicTo(w * 0.84f, h * 0.42f, w * 0.64f, h * 0.68f, w * 0.28f, h * 0.72f)
+            close()
+        }
+        drawPath(feather, color = color.copy(alpha = 0.22f))
+        drawPath(feather, color = color, style = Stroke(width = 1.35f * u, join = StrokeJoin.Round, cap = StrokeCap.Round))
+        // Quill shaft & nib tip
+        drawLine(
+            color = color,
+            start = Offset(w * 0.14f, h * 0.86f),
+            end = Offset(w * 0.78f, h * 0.20f),
+            strokeWidth = 1.45f * u,
+            cap = StrokeCap.Round,
+        )
+        // Small feather notch
+        drawLine(
+            color = color,
+            start = Offset(w * 0.56f, h * 0.42f),
+            end = Offset(w * 0.68f, h * 0.46f),
+            strokeWidth = 1.1f * u,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
 private fun RpgObeliskIcon(size: Dp, color: Color, accent: Color) {
     Canvas(modifier = Modifier.size(size)) {
         val u = 1.dp.toPx()
@@ -2077,7 +2181,7 @@ private fun TempWaypointIcon(size: Dp, fill: Color, stroke: Color) {
 private fun ActiveQuestRowCard(
     quest: CvQuest,
     onSelect: () -> Unit,
-    onComplete: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     val xpText = if (quest.isTemporary) "+25 XP · Temporary" else "+${ClairvoyanceProtocol.xpForImportance(quest.importance)} XP · Active Quest"
     OblivionCard(
@@ -2123,7 +2227,7 @@ private fun ActiveQuestRowCard(
             }
             Spacer(Modifier.width(8.dp))
             OblivionButton(
-                onClick = onComplete,
+                onClick = onEdit,
                 containerColor = CvObsidian.copy(alpha = 0.35f),
                 contentColor = CvParchmentLight,
                 borderColor = CvBrass,
@@ -2131,7 +2235,7 @@ private fun ActiveQuestRowCard(
                 bevelDp = 5f,
                 modifier = Modifier.size(34.dp),
             ) {
-                Icon(Icons.Default.Check, contentDescription = "Complete Active Quest", tint = CvParchmentLight, modifier = Modifier.size(18.dp))
+                RpgQuillIcon(size = 19.dp, color = CvParchmentLight)
             }
         }
     }
@@ -2206,9 +2310,8 @@ private fun AnimatedActiveQuestDivider(animKey: String) {
 @Composable
 private fun TempQuestRowCard(
     quest: CvQuest,
-    onSelect: () -> Unit,
     onSetActive: () -> Unit,
-    onComplete: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     OblivionCard(
         containerColor = Color(0xFFF3E6D4),
@@ -2216,7 +2319,7 @@ private fun TempQuestRowCard(
         innerBorderColor = CvCrimson.copy(alpha = 0.45f),
         borderWidth = 1.5.dp,
         bevelDp = 6f,
-        onClick = onSelect,
+        onClick = onSetActive,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -2231,9 +2334,7 @@ private fun TempQuestRowCard(
             )
             Spacer(Modifier.width(7.dp))
             Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clickable { onSetActive() },
+                modifier = Modifier.size(28.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 TempWaypointIcon(size = 20.dp, fill = CvCrimson, stroke = CvObsidian)
@@ -2260,7 +2361,7 @@ private fun TempQuestRowCard(
             }
             Spacer(Modifier.width(6.dp))
             OblivionButton(
-                onClick = onComplete,
+                onClick = onEdit,
                 containerColor = CvBrass.copy(alpha = 0.25f),
                 contentColor = CvObsidian,
                 borderColor = CvBrassDark,
@@ -2268,7 +2369,7 @@ private fun TempQuestRowCard(
                 bevelDp = 4f,
                 modifier = Modifier.size(28.dp),
             ) {
-                Icon(Icons.Default.Check, contentDescription = "Complete Temporary Quest", tint = CvObsidian, modifier = Modifier.size(15.dp))
+                RpgQuillIcon(size = 16.dp, color = CvObsidian)
             }
         }
     }
@@ -2278,16 +2379,16 @@ private fun TempQuestRowCard(
 private fun QuestRowCard(
     quest: CvQuest,
     isActive: Boolean,
-    onSelect: () -> Unit,
     onSetActive: () -> Unit,
-    onComplete: () -> Unit,
+    onEdit: () -> Unit,
 ) {
-    val isSynced = quest.source in setOf("calendar", "todoist", "ticktick", "gtasks")
+    val isSynced = quest.source in setOf("calendar", "todoist", "ticktick", "gtasks", "keep")
     val sourceLabel = when (quest.source) {
         "calendar" -> "Calendar"
         "todoist" -> "Todoist"
         "ticktick" -> "TickTick"
         "gtasks" -> "Google Tasks"
+        "keep" -> "Keep"
         "oracle" -> "Obelisk"
         "voice" -> "Voice"
         else -> null
@@ -2314,7 +2415,7 @@ private fun QuestRowCard(
             else -> 1.5.dp
         },
         bevelDp = 7f,
-        onClick = onSelect,
+        onClick = onSetActive,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -2322,9 +2423,7 @@ private fun QuestRowCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clickable { onSetActive() },
+                modifier = Modifier.size(34.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (isActive) {
@@ -2369,15 +2468,15 @@ private fun QuestRowCard(
             }
             Spacer(Modifier.width(8.dp))
             OblivionButton(
-                onClick = onComplete,
-                containerColor = CvSage.copy(alpha = 0.22f),
+                onClick = onEdit,
+                containerColor = CvBrass.copy(alpha = 0.22f),
                 contentColor = CvObsidian,
-                borderColor = CvSage,
+                borderColor = CvBrassDark,
                 innerBorderColor = Color.Transparent,
                 bevelDp = 5f,
                 modifier = Modifier.size(34.dp),
             ) {
-                Icon(Icons.Default.Check, contentDescription = "Complete Quest", tint = CvObsidian, modifier = Modifier.size(18.dp))
+                RpgQuillIcon(size = 19.dp, color = CvObsidian)
             }
         }
     }
