@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T00:51:51Z",
+    "updatedAtUtc":  "2026-12-23T00:54:54Z",
     "core":  {
                  "versionCode":  42,
                  "versionName":  "2.0.3-dev",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  15,
-                              "versionName":  "2.6.1",
+                              "versionCode":  16,
+                              "versionName":  "2.6.2",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "f3c4e3efbddce04c25a0c62b59f423e18eb6431d95c1a12446268de39ef464cf",
+                              "sha256":  "b6c05eb651d7da59b88304a5f89216dea62d8b80126d6767cdd36bd375cd304e",
                               "sizeBytes":  13990342,
-                              "notes":  "Surface real Google Play Services auth error code/details when Sign in with Google returns RESULT_CANCELED after account selection"
+                              "notes":  "Add direct Open APIs \u0026 Services button in Google Sign-In Setup dialog"
                           }
                       ],
     "watchapps":  [

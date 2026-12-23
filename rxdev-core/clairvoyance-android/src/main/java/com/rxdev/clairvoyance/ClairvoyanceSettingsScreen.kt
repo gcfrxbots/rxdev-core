@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -1218,6 +1220,20 @@ internal fun ClairvoyanceSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Copy SHA-1", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                    }
+                    OblivionButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/apis/credentials")),
+                                )
+                            }
+                        },
+                        containerColor = CvCrimson,
+                        contentColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open APIs & Services", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
                     }
                 }
             },
