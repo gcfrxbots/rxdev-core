@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T01:28:30Z",
+    "updatedAtUtc":  "2026-12-23T01:36:43Z",
     "core":  {
                  "versionCode":  43,
                  "versionName":  "2.0.3",
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.1",
+                          "version":  "2.10.2",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "321bdd585d83a974489b1aaec3cd7a5d4785f542e690a704986791beeb5ea47c",
-                          "sizeBytes":  47822,
-                          "notes":  "Clairvoyance watchapp release"
+                          "sha256":  "2adf1979c808292fc5e1fb2e06d2d7beecbb41aaaa3c39f2d0688b12bc5faca1",
+                          "sizeBytes":  49206,
+                          "notes":  "Refine RPG EXP bar: thinner beveled dark-gold frame, diamond end-finials, quarter notches, softer warm-grey track, and level-brightened translucent crimson fill"
                       }
                   ]
 }

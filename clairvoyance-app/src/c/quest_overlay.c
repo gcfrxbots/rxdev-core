@@ -10,8 +10,8 @@
 #define EMERY_W       200
 #define EMERY_H       228
 #define COMPASS_H     44
-#define XP_BAR_H      17
-#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 61px ultra-compact top header
+#define XP_BAR_H      14
+#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 58px compact top header
 #define RAIL_W        8
 #define RAIL_X        (EMERY_W - RAIL_W)     // 192
 #define CARD_X        10
@@ -537,32 +537,181 @@ static void kick_anim(void) {
   }
 }
 
-// Thicker XP divider bar with lighter gray track and destination/status text inside
+static inline void fb_put_rgb_dither(uint8_t *fb_data, uint16_t stride,
+                                     int16_t x, int16_t y,
+                                     int16_t r, int16_t g, int16_t b) {
+  static const uint8_t k_bayer4[16] = {
+     0,  8,  2, 10,
+    12,  4, 14,  6,
+     3, 11,  1,  9,
+    15,  7, 13,  5,
+  };
+  if (x < 0 || x >= EMERY_W || y < 0 || y >= EMERY_H) return;
+  if (r < 0) r = 0; else if (r > 255) r = 255;
+  if (g < 0) g = 0; else if (g > 255) g = 255;
+  if (b < 0) b = 0; else if (b > 255) b = 255;
+  int16_t th = (int16_t)((k_bayer4[((y & 3) << 2) | (x & 3)] * 85) >> 4);
+  uint8_t qr = (uint8_t)((r + th) / 85); if (qr > 3) qr = 3;
+  uint8_t qg = (uint8_t)((g + th) / 85); if (qg > 3) qg = 3;
+  uint8_t qb = (uint8_t)((b + th) / 85); if (qb > 3) qb = 3;
+  fb_data[y * stride + x] = (uint8_t)(0xC0 | (qr << 4) | (qg << 2) | qb);
+}
+
+static void fb_draw_xp_finial_diamond(uint8_t *fb_data, uint16_t stride,
+                                      int16_t cx, int16_t cy) {
+  // Warm dark gold outline #9E6822 & antique brass center #D49E4C
+  for (int16_t dy = -3; dy <= 3; dy++) {
+    int16_t ady = (dy < 0) ? -dy : dy;
+    for (int16_t dx = -3; dx <= 3; dx++) {
+      int16_t adx = (dx < 0) ? -dx : dx;
+      int16_t dist = (int16_t)(adx + ady);
+      if (dist > 3) continue;
+      if (dist == 3) {
+        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 158, 104, 34);
+      } else {
+        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 212, 158, 76);
+      }
+    }
+  }
+}
+
+// Slimmer RPG-styled beveled XP bar with dark-gold stroke, diamond finials, quarter notches,
+// warm stone-grey track, and translucent crimson fill that brightens with XP level.
 static void draw_xp_bar(GContext *ctx, int16_t y) {
   const ClairvoyanceState *st = poi_store_get();
   if (y + XP_BAR_H <= 0 || y >= EMERY_H) return;
 
-  graphics_context_set_fill_color(ctx, COL_SLATE);
-  graphics_fill_rect(ctx, GRect(0, y, EMERY_W, XP_BAR_H), 0, GCornerNone);
-
-  uint32_t next = st->xp_for_next > 0 ? st->xp_for_next : 500;
-  int16_t fill_w = (int16_t)(((uint32_t)st->xp_in_level * EMERY_W) / next);
-  if (fill_w > EMERY_W) fill_w = EMERY_W;
-  if (fill_w > 0) {
-    graphics_context_set_fill_color(ctx, COL_CRIMSON);
-    graphics_fill_rect(ctx, GRect(0, y, fill_w, XP_BAR_H), 0, GCornerNone);
-  }
-
-  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(0, y + XP_BAR_H - 1), GPoint(EMERY_W - 1, y + XP_BAR_H - 1));
-
   char label[40];
   compass_ui_get_band_label(label, sizeof(label));
-  if (label[0] != '\0') {
+  bool has_label = (label[0] != '\0');
+
+  const int16_t bar_x = 10;
+  const int16_t bar_w = EMERY_W - 20; // 180
+  const int16_t bar_x1 = (int16_t)(bar_x + bar_w - 1); // 189
+  const int16_t bar_y = (int16_t)(y + 1);
+  const int16_t bar_h = 12;
+  const int16_t bar_y1 = (int16_t)(bar_y + bar_h - 1); // bar_y + 11
+  const int16_t inner_x0 = (int16_t)(bar_x + 1); // 11
+  const int16_t inner_w = (int16_t)(bar_w - 2);  // 178
+
+  uint32_t next = st->xp_for_next > 0 ? st->xp_for_next : 500;
+  int16_t fill_w = (int16_t)(((uint32_t)st->xp_in_level * (uint32_t)inner_w) / next);
+  if (fill_w < 0) fill_w = 0;
+  if (fill_w > inner_w) fill_w = inner_w;
+
+  // Level-scaled translucent crimson blended over warm muted stone-grey track (108, 98, 94)
+  int16_t lvl = (st->xp_level >= 1) ? st->xp_level : 1;
+  int16_t lvl_t = (lvl >= 10) ? 100 : (int16_t)(((lvl - 1) * 100) / 9);
+  int16_t alpha_pct = (int16_t)(46 + (lvl_t * 48) / 100); // 46% Lv1 -> 94% Lv10+
+  int16_t src_r = (int16_t)(164 + (lvl_t * 68) / 100);
+  int16_t src_g = (int16_t)(46 + (lvl_t * 14) / 100);
+  int16_t src_b = (int16_t)(44 + (lvl_t * 8) / 100);
+
+  const int16_t trk_r = 108, trk_g = 98, trk_b = 94;
+  const int16_t fill_r = (int16_t)((trk_r * (100 - alpha_pct) + src_r * alpha_pct) / 100);
+  const int16_t fill_g = (int16_t)((trk_g * (100 - alpha_pct) + src_g * alpha_pct) / 100);
+  const int16_t fill_b = (int16_t)((trk_b * (100 - alpha_pct) + src_b * alpha_pct) / 100);
+
+  const int16_t gold_r = 158, gold_g = 104, gold_b = 34;   // #9E6822 dark gold (R > G > B)
+  const int16_t brass_r = 212, brass_g = 158, brass_b = 76; // #D49E4C antique brass highlight
+
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (fb) {
+    uint8_t *fb_data = gbitmap_get_data(fb);
+    uint16_t stride = gbitmap_get_bytes_per_row(fb);
+
+    // Flanking filigree spines + diamond end-finials
+    int16_t spine_y = (int16_t)(bar_y + bar_h / 2);
+    for (int16_t x = 1; x <= 9; x++) {
+      fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_r, gold_g, gold_b);
+    }
+    for (int16_t x = 190; x <= 198; x++) {
+      fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_r, gold_g, gold_b);
+    }
+    fb_draw_xp_finial_diamond(fb_data, stride, 5, spine_y);
+    fb_draw_xp_finial_diamond(fb_data, stride, 194, spine_y);
+
+    // Beveled interior fill (warm stone-grey track + level-scaled translucent crimson fill)
+    for (int16_t py = (int16_t)(bar_y + 1); py <= (int16_t)(bar_y1 - 1); py++) {
+      bool bevel_row = (py == bar_y + 1 || py == bar_y1 - 1);
+      int16_t x_start = bevel_row ? (int16_t)(bar_x + 2) : inner_x0;
+      int16_t x_end = bevel_row ? (int16_t)(bar_x1 - 2) : (int16_t)(bar_x1 - 1);
+      for (int16_t px = x_start; px <= x_end; px++) {
+        int16_t rel_x = (int16_t)(px - inner_x0);
+        if (rel_x < fill_w) {
+          int16_t rr = fill_r, gg = fill_g, bb = fill_b;
+          if (py == bar_y + 1) {
+            rr += 22; gg += 16; bb += 10; // Subtle top sheen on filled bar
+          }
+          if (fill_w > 1 && fill_w < inner_w && rel_x == fill_w - 1) {
+            rr += 26; gg += 18; bb += 10; // Bright leading-edge tip highlight
+          }
+          fb_put_rgb_dither(fb_data, stride, px, py, rr, gg, bb);
+        } else if (py == bar_y + 1) {
+          fb_put_rgb_dither(fb_data, stride, px, py, 90, 81, 78); // Recessed top track shadow
+        } else {
+          fb_put_rgb_dither(fb_data, stride, px, py, trk_r, trk_g, trk_b);
+        }
+      }
+    }
+
+    // Quarter-bar RPG segmentation ticks (25%, 50%, 75%)
+    static const int16_t k_ticks[3] = { 55, 100, 145 };
+    for (int i = 0; i < 3; i++) {
+      int16_t tx = k_ticks[i];
+      if (has_label) {
+        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y + 1), gold_r, gold_g, gold_b);
+        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y + 2), gold_r, gold_g, gold_b);
+        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y1 - 2), gold_r, gold_g, gold_b);
+        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y1 - 1), gold_r, gold_g, gold_b);
+      } else {
+        for (int16_t py = (int16_t)(bar_y + 1); py <= (int16_t)(bar_y1 - 1); py++) {
+          fb_put_rgb_dither(fb_data, stride, tx, py, gold_r, gold_g, gold_b);
+        }
+      }
+    }
+
+    // 2px chamfered Oblivion dark-gold border + antique brass upper bevel highlights
+    for (int16_t px = (int16_t)(bar_x + 2); px <= (int16_t)(bar_x1 - 2); px++) {
+      fb_put_rgb_dither(fb_data, stride, px, bar_y, gold_r, gold_g, gold_b);
+      fb_put_rgb_dither(fb_data, stride, px, bar_y1, gold_r, gold_g, gold_b);
+    }
+    for (int16_t py = (int16_t)(bar_y + 2); py <= (int16_t)(bar_y1 - 2); py++) {
+      fb_put_rgb_dither(fb_data, stride, bar_x, py, gold_r, gold_g, gold_b);
+      fb_put_rgb_dither(fb_data, stride, bar_x1, py, gold_r, gold_g, gold_b);
+    }
+    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x + 1), (int16_t)(bar_y + 1), brass_r, brass_g, brass_b);
+    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), (int16_t)(bar_y + 1), brass_r, brass_g, brass_b);
+    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x + 1), (int16_t)(bar_y1 - 1), gold_r, gold_g, gold_b);
+    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), (int16_t)(bar_y1 - 1), gold_r, gold_g, gold_b);
+
+    // Subtle brass center pips on border when bar has no label
+    if (!has_label) {
+      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y, brass_r, brass_g, brass_b);
+      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y1, brass_r, brass_g, brass_b);
+    }
+
+    graphics_release_frame_buffer(ctx, fb);
+  } else {
+    graphics_context_set_fill_color(ctx, COL_SLATE);
+    graphics_fill_rect(ctx, GRect(bar_x, bar_y, bar_w, bar_h), 2, GCornersAll);
+    if (fill_w > 0) {
+      graphics_context_set_fill_color(ctx, COL_CRIMSON);
+      graphics_fill_rect(ctx, GRect(inner_x0, bar_y + 1, fill_w, bar_h - 2), 1, GCornersAll);
+    }
+    graphics_context_set_stroke_color(ctx, COL_BRONZE);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_round_rect(ctx, GRect(bar_x, bar_y, bar_w, bar_h), 2);
+  }
+
+  if (has_label) {
+    graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(bar_x + 5, bar_y - 3, bar_w - 10, 15),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_context_set_text_color(ctx, COL_CARD_BG);
     graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(6, y - 1, EMERY_W - 12, XP_BAR_H),
+                       GRect(bar_x + 4, bar_y - 4, bar_w - 10, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
