@@ -271,4 +271,105 @@ class GeminiLocationClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun isSimilarToDismissed_catchesRewordingsAndAllowsDistinctQuests() {
+        // Reworded duplicates should match
+        assertTrue(
+            GeminiLocationClient.isSimilarToDismissed(
+                candidateTitle = "Pick up cheese at Food Lion",
+                candidateReason = "Text from Sarah: grab cheese",
+                dismissedTitle = "Buy cheese",
+                dismissedReason = "Sarah asked for cheese",
+            ),
+        )
+        assertTrue(
+            GeminiLocationClient.isSimilarToDismissed(
+                candidateTitle = "Grab some cheese",
+                candidateReason = "",
+                dismissedTitle = "Buy cheese",
+                dismissedReason = "",
+            ),
+        )
+        assertTrue(
+            GeminiLocationClient.isSimilarToDismissed(
+                candidateTitle = "Book dentist checkup",
+                candidateReason = "",
+                dismissedTitle = "Schedule dentist appointment",
+                dismissedReason = "",
+            ),
+        )
+        assertTrue(
+            GeminiLocationClient.isSimilarToDismissed(
+                candidateTitle = "Stop by pharmacy for meds",
+                candidateReason = "Email from CVS Pharmacy: prescription ready for pickup",
+                dismissedTitle = "Pick up CVS order",
+                dismissedReason = "CVS Pharmacy email: your prescription is ready",
+            ),
+        )
+
+        // Genuinely distinct quests must NOT match
+        assertTrue(
+            !GeminiLocationClient.isSimilarToDismissed(
+                candidateTitle = "Buy milk",
+                candidateReason = "Text from Sarah: we need milk",
+                dismissedTitle = "Buy cheese",
+                dismissedReason = "Text from Mom: grab cheese",
+            ),
+        )
+        assertTrue(
+            !GeminiLocationClient.isSimilarToDismissed(
+                candidateTitle = "Pay water bill",
+                candidateReason = "Utility email",
+                dismissedTitle = "Pay electric bill",
+                dismissedReason = "Power company email",
+            ),
+        )
+        assertTrue(
+            !GeminiLocationClient.isSimilarToDismissed(
+                candidateTitle = "Email Dad",
+                candidateReason = "Follow up on weekend",
+                dismissedTitle = "Call Mom",
+                dismissedReason = "Birthday check-in",
+            ),
+        )
+    }
+
+    @Test
+    fun recommendQuests_sendsDismissedItemsAndMoreThan25Sms() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val testClient = GeminiLocationClient(
+                interactionsUrl = server.url("/v1beta/interactions").toString(),
+                geminiBaseUrl = server.url("/v1beta/models/gemini-3.5-flash-lite:generateContent").toString(),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"steps":[{"type":"model_output","content":[{"type":"text","text":"[]"}]}]}""",
+                ),
+            )
+            val manySms = (1..45).map { "[Dec 10] Alex: message number $it" }
+            val dismissed = listOf("Buy cheese (Text from Sarah: grab cheese)")
+            val res = testClient.recommendQuests(
+                apiKey = "test_key",
+                existingTitles = listOf("Walk dog"),
+                smsSnippets = manySms,
+                gmailSnippets = emptyList(),
+                calendarTitles = emptyList(),
+                contactAddresses = emptyList(),
+                homeLabel = "Home",
+                nearLat = 37.5,
+                nearLon = -77.4,
+                learnedPlaceLabels = emptyList(),
+                dismissedItems = dismissed,
+            )
+            assertTrue(res.isSuccess)
+            val sentBody = server.takeRequest().body.readUtf8()
+            assertTrue(sentBody.contains("message number 45"))
+            assertTrue(sentBody.contains("Buy cheese (Text from Sarah: grab cheese)"))
+        } finally {
+            server.shutdown()
+        }
+    }
 }

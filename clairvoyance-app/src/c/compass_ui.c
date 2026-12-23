@@ -645,15 +645,15 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
 
   const int16_t clip_y0 = band_mode ? ((top_y < 0) ? 0 : top_y) : 0;
   const int16_t clip_y1 = band_mode ? (((top_y + band_h) > EMERY_H) ? EMERY_H : (top_y + band_h)) : EMERY_H;
-  const int16_t compass_y = band_mode ? (int16_t)(top_y + 31) : COMPASS_Y;
-  const int16_t rail_half_h = band_mode ? 11 : 28;
+  const int16_t compass_y = band_mode ? (int16_t)(top_y + 35) : COMPASS_Y;
+  const int16_t rail_half_h = band_mode ? 12 : 28;
 
-  // Classic Clairvoyance palette tuned to darker warm parchment (ZERO yellow, ZERO green!)
+  // Classic Clairvoyance palette tuned for crisp high-contrast visibility (ZERO yellow, ZERO green!)
   GColor ink = COL_OBSIDIAN;
   GColor accent_north = COL_CRIMSON;
   GColor accent_bronze = COL_BRONZE;
-  GColor rail_dark = COL_SLATE;
-  GColor rail_light = COL_SLATE_LT;
+  GColor rail_dark = COL_OBSIDIAN;
+  GColor rail_light = COL_SLATE;
 
   compass_ui_fill_parchment(ctx, GRect(0, clip_y0, EMERY_W, clip_y1 - clip_y0));
 
@@ -674,20 +674,28 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
   }
 
   if (compass_y >= clip_y0 && compass_y < clip_y1) {
-    graphics_context_set_stroke_color(ctx, compass_ui_is_paused() ? COL_CRIMSON : rail_dark);
+    graphics_context_set_stroke_color(ctx, compass_ui_is_paused() ? COL_CRIMSON : ink);
     graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_line(ctx, GPoint(10, compass_y), GPoint(EMERY_W - 10, compass_y));
+    graphics_draw_line(ctx, GPoint(8, compass_y), GPoint(EMERY_W - 8, compass_y));
 
+    graphics_context_set_fill_color(ctx, ink);
+    graphics_fill_rect(ctx, GRect(5, compass_y - 3, 5, 6), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(EMERY_W - 10, compass_y - 3, 5, 6), 0, GCornerNone);
     graphics_context_set_fill_color(ctx, accent_bronze);
-    graphics_fill_rect(ctx, GRect(7, compass_y - 2, 4, 4), 0, GCornerNone);
-    graphics_fill_rect(ctx, GRect(EMERY_W - 11, compass_y - 2, 4, 4), 0, GCornerNone);
-    graphics_fill_rect(ctx, GRect(CENTER_X - 1, compass_y - 5, 3, 11), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(6, compass_y - 2, 3, 4), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(EMERY_W - 9, compass_y - 2, 3, 4), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, accent_north);
+    graphics_fill_rect(ctx, GRect(CENTER_X - 2, compass_y - 4, 5, 11), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, ink);
+    graphics_fill_rect(ctx, GRect(CENTER_X - 1, compass_y - 3, 3, 9), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, accent_bronze);
+    graphics_fill_rect(ctx, GRect(CENTER_X, compass_y - 2, 1, 7), 0, GCornerNone);
   }
 
-  // Draw compact cardinal & intercardinal markers across zoomed-in +/-34 deg span (3.0 px/deg)
+  // Draw crisp high-contrast cardinal & intercardinal markers across +/-45 deg FOV
   static const char *labels[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
   GFont major_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-  GFont minor_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  GFont minor_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   for (int i = 0; i < 8; i++) {
     int32_t marker_tenth = i * 450;
     int32_t delta = shortest_arc_tenth(marker_tenth, s_display_heading_tenth);
@@ -698,20 +706,20 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     bool is_major = ((i & 1) == 0);
 
     int16_t tick_top = band_mode
-        ? (int16_t)(compass_y - (is_major ? 11 : 8))
+        ? (int16_t)(compass_y - (is_major ? 10 : 7))
         : (int16_t)(compass_y - (is_major ? (rail_half_h + 3) : rail_half_h));
-    int16_t tick_bot = (int16_t)(compass_y - 2);
+    int16_t tick_bot = (int16_t)(compass_y - 1);
     if (tick_bot > clip_y0 && tick_top < clip_y1) {
       int16_t ty0 = (tick_top < clip_y0) ? clip_y0 : tick_top;
       int16_t ty1 = (tick_bot >= clip_y1) ? (clip_y1 - 1) : tick_bot;
       graphics_context_set_stroke_color(ctx, is_north ? accent_north : (is_major ? ink : rail_light));
-      graphics_context_set_stroke_width(ctx, is_north ? 2 : 1);
+      graphics_context_set_stroke_width(ctx, (is_north || is_major) ? 2 : 1);
       graphics_draw_line(ctx, GPoint(mx, ty0), GPoint(mx, ty1));
     }
 
     int16_t lbl_y = band_mode ? (int16_t)(compass_y - 23) : (int16_t)(COMPASS_Y - 50);
     if (lbl_y >= clip_y0 && lbl_y + 14 <= clip_y1) {
-      GColor label_color = is_north ? accent_north : (is_major ? ink : rail_dark);
+      GColor label_color = is_north ? accent_north : ink;
       graphics_context_set_text_color(ctx, label_color);
       graphics_draw_text(ctx, labels[i], is_major ? major_font : minor_font,
                          GRect(mx - 18, lbl_y, 36, 16),
@@ -743,22 +751,22 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       if (poi->dist_m <= effective_range) {
         int32_t closeness_pct = 100 - ((int32_t)poi->dist_m * 100) / effective_range;
         base_sz = (int16_t)(26 + (closeness_pct * 26) / 100);
-        base_op = (uint8_t)(50 + (closeness_pct * 50) / 100);
+        base_op = (uint8_t)(65 + (closeness_pct * 35) / 100);
       } else {
         int32_t fade_span = effective_range / 4;
         if (fade_span < 50) fade_span = 50;
         int32_t over = (int32_t)poi->dist_m - effective_range;
         if (over >= fade_span) continue;
         base_sz = (int16_t)(26 - (over * 16) / fade_span);
-        base_op = (uint8_t)(50 - (over * 40) / fade_span);
-        if (base_sz < 10 || base_op < 12) continue;
+        base_op = (uint8_t)(65 - (over * 50) / fade_span);
+        if (base_sz < 10 || base_op < 15) continue;
       }
     }
 
     if (band_mode) {
-      base_sz = (int16_t)((base_sz * 4) / 5);
-      if (base_sz < 18) base_sz = 18;
-      if (base_sz > 30) base_sz = 30;
+      base_sz = (int16_t)((base_sz * 5) / 6);
+      if (base_sz < 20) base_sz = 20;
+      if (base_sz > 32) base_sz = 32;
     }
 
     s_circle[circle_count++] = (CirclePoi){
@@ -999,18 +1007,10 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
       graphics_draw_line(ctx, GPoint(focused_x - 8, focused_y + half), GPoint(focused_x + 8, focused_y + half));
     }
 
-    char dist_buf[20];
-    format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
-    graphics_context_set_text_color(ctx, ink);
-    if (band_mode) {
-      // Larger readable distance tucked neatly near top edge
-      int16_t dist_y = (int16_t)(top_y + 2);
-      if (dist_y >= clip_y0 && dist_y + 13 <= clip_y1) {
-        graphics_draw_text(ctx, dist_buf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                           GRect(8, dist_y, EMERY_W - 16, 16),
-                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-      }
-    } else {
+    if (!band_mode) {
+      char dist_buf[20];
+      format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
+      graphics_context_set_text_color(ctx, ink);
       graphics_draw_text(ctx, dist_buf, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
                          GRect(8, 20, EMERY_W - 16, 30),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -1091,6 +1091,33 @@ void compass_ui_draw(Layer *layer, GContext *ctx) {
 
 void compass_ui_draw_band(Layer *layer, GContext *ctx, int16_t top_y, int16_t band_h) {
   compass_ui_draw_internal(layer, ctx, true, top_y, band_h);
+}
+
+// Drawn after the top 2px bar & rounded pull-down tab so distance reads cleanly over the tab.
+void compass_ui_draw_band_distance(GContext *ctx, int16_t top_y, int16_t band_h) {
+  if (top_y + band_h <= 0 || top_y >= EMERY_H) return;
+  ClairvoyanceState *st = poi_store_get();
+  if (s_focused_poi_idx < 0 || s_focused_poi_idx >= st->poi_count) return;
+  const ClairvoyancePoi *focused = &st->pois[s_focused_poi_idx];
+  char dist_buf[20];
+  format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
+
+  int16_t dist_y = (int16_t)(top_y - 3);
+  if (dist_y + 18 <= 0 || dist_y >= EMERY_H) return;
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  // Crisp parchment outline halo so obsidian glyphs remain high-contrast over the top crimson tab
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(ctx, dist_buf, font, GRect(7, dist_y, EMERY_W - 16, 20),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, dist_buf, font, GRect(9, dist_y, EMERY_W - 16, 20),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, dist_buf, font, GRect(8, dist_y - 1, EMERY_W - 16, 20),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, dist_buf, font, GRect(8, dist_y + 1, EMERY_W - 16, 20),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+  graphics_draw_text(ctx, dist_buf, font, GRect(8, dist_y, EMERY_W - 16, 20),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
 void compass_ui_trigger_pause(void) {

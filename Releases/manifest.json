@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T03:07:26Z",
+    "updatedAtUtc":  "2026-12-23T03:20:56Z",
     "core":  {
                  "versionCode":  43,
                  "versionName":  "2.0.3",
@@ -17,12 +17,12 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  21,
-                              "versionName":  "2.7.4",
+                              "versionCode":  22,
+                              "versionName":  "2.7.5",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "b0c6842ffe27660d5823464861428ef1546b15d89ae4aceb54dd331fa53702fd",
-                              "sizeBytes":  14006726,
+                              "sha256":  "10b294f1e974ec9ab6a652b64929428df47c9fced7e0c02f0339d1f5cb8a49ec",
+                              "sizeBytes":  14023114,
                               "notes":  "Clairvoyance Android release"
                           }
                       ],
@@ -62,14 +62,14 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.7",
+                          "version":  "2.10.8",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "9779b66f2856df3d296e9b8cf8afdb56043c2034200c77b979e84fca9f06c9ec",
-                          "sizeBytes":  51894,
+                          "sha256":  "e72baa76ab2077f57189a1906f2203e7921b85e8d907639b000f23997a00b66d",
+                          "sizeBytes":  52450,
                           "notes":  "Clairvoyance watchapp release"
                       }
                   ]

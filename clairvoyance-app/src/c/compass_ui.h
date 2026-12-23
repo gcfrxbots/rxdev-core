@@ -32,5 +32,6 @@ bool compass_ui_is_paused(void);
 int16_t compass_ui_hit_test_poi(int16_t tap_x);
 void compass_ui_draw(Layer *layer, GContext *ctx);
 void compass_ui_draw_band(Layer *layer, GContext *ctx, int16_t top_y, int16_t band_h);
+void compass_ui_draw_band_distance(GContext *ctx, int16_t top_y, int16_t band_h);
 void compass_ui_get_band_label(char *buf, size_t buf_sz);
 void compass_ui_fill_parchment(GContext *ctx, GRect r);

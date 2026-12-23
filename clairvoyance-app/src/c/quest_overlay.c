@@ -9,9 +9,9 @@
 
 #define EMERY_W       200
 #define EMERY_H       228
-#define COMPASS_H     48
+#define COMPASS_H     53
 #define XP_BAR_H      14
-#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 62px compact top header
+#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 67px compact top header
 #define RAIL_W        6
 #define RAIL_X        (EMERY_W - RAIL_W)     // 194
 #define CARD_X        10
@@ -82,6 +82,7 @@ static bool s_touch_active = false;
 static bool s_touch_in_compass = false;
 static bool s_touch_dragging = false;
 static bool s_touch_started_at_home = false;
+static bool s_touch_hit_top_this_gesture = false;
 static bool s_touch_started_shutter_open = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
@@ -634,15 +635,15 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   if (fill_w < 0) fill_w = 0;
   if (fill_w > inner_w) fill_w = inner_w;
 
-  // Level-scaled translucent crimson blended over warm muted stone-grey track (108, 98, 94)
+  // Level-scaled crimson blended over dark charcoal-stone track (42, 34, 34) for strong text contrast
   int16_t lvl = (st->xp_level >= 1) ? st->xp_level : 1;
   int16_t lvl_t = (lvl >= 10) ? 100 : (int16_t)(((lvl - 1) * 100) / 9);
-  int16_t alpha_pct = (int16_t)(46 + (lvl_t * 48) / 100); // 46% Lv1 -> 94% Lv10+
-  int16_t src_r = (int16_t)(164 + (lvl_t * 68) / 100);
-  int16_t src_g = (int16_t)(46 + (lvl_t * 14) / 100);
-  int16_t src_b = (int16_t)(44 + (lvl_t * 8) / 100);
+  int16_t alpha_pct = (int16_t)(58 + (lvl_t * 36) / 100); // 58% Lv1 -> 94% Lv10+
+  int16_t src_r = (int16_t)(160 + (lvl_t * 60) / 100);
+  int16_t src_g = (int16_t)(22 + (lvl_t * 16) / 100);
+  int16_t src_b = (int16_t)(22 + (lvl_t * 12) / 100);
 
-  const int16_t trk_r = 108, trk_g = 98, trk_b = 94;
+  const int16_t trk_r = 42, trk_g = 34, trk_b = 34;
   const int16_t fill_r = (int16_t)((trk_r * (100 - alpha_pct) + src_r * alpha_pct) / 100);
   const int16_t fill_g = (int16_t)((trk_g * (100 - alpha_pct) + src_g * alpha_pct) / 100);
   const int16_t fill_b = (int16_t)((trk_b * (100 - alpha_pct) + src_b * alpha_pct) / 100);
@@ -683,7 +684,7 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
           }
           fb_put_rgb_dither(fb_data, stride, px, py, rr, gg, bb);
         } else if (py == bar_y + 1) {
-          fb_put_rgb_dither(fb_data, stride, px, py, 90, 81, 78); // Recessed top track shadow
+          fb_put_rgb_dither(fb_data, stride, px, py, 28, 22, 22); // Recessed dark top track shadow
         } else {
           fb_put_rgb_dither(fb_data, stride, px, py, trk_r, trk_g, trk_b);
         }
@@ -740,13 +741,19 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   }
 
   if (has_label) {
-    graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(bar_x + 5, bar_y - 3, bar_w - 10, 15),
+    GFont lbl_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+    // Crisp dark outline + pure white bold label for maximum legibility on dark XP bar
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 4, bar_y - 4, bar_w - 10, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    graphics_context_set_text_color(ctx, COL_CARD_BG);
-    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(bar_x + 4, bar_y - 4, bar_w - 10, 15),
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 6, bar_y - 4, bar_w - 10, 15),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 5, bar_w - 10, 15),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 3, bar_w - 10, 15),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 4, bar_w - 10, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
@@ -836,6 +843,8 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
       graphics_fill_rect(ctx, GRect(tab_x, top_y + 2, tab_w, tab_h), 3, GCornersBottom);
     }
   }
+  // Draw distance text after top bar/tab so it can overlap the rounded rectangle cleanly
+  compass_ui_draw_band_distance(ctx, top_y, COMPASS_H);
 
   // 3) Thicker XP bar with destination/status label inside (total header = 61px)
   draw_xp_bar(ctx, (int16_t)(top_y + COMPASS_H));
@@ -1501,17 +1510,14 @@ static void up_click(ClickRecognizerRef r, void *ctx) {
   if (s_shutter_open) {
     s_shutter_sel = 0;
   } else if (s_sel_idx > 0) {
+    // One-scroll buffer: reaching the top quest stays silent; next UP vibrates; UP after that opens shade.
     s_sel_idx--;
     s_bounce_step = 5;
     maybe_trigger_inline_divider(s_sel_idx);
-    if (s_sel_idx == 0) {
-      s_top_bump_armed = true;
-      vibes_short_pulse();
-    }
+    s_top_bump_armed = false;
   } else if (s_scroll_y > 2 || s_target_scroll_y > 0) {
     s_target_scroll_y = 0;
-    s_top_bump_armed = true;
-    vibes_short_pulse();
+    s_top_bump_armed = false;
   } else if (!s_top_bump_armed) {
     s_top_bump_armed = true;
     vibes_short_pulse();
@@ -1673,6 +1679,7 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
     s_touch_dragging = false;
     s_touch_started_shutter_open = (s_mode == ModeList && s_shutter_open);
     s_touch_started_at_home = (s_mode == ModeList && !s_shutter_open && s_scroll_y <= 2 && s_target_scroll_y == 0);
+    s_touch_hit_top_this_gesture = false;
     s_touch_start_x = ev->x;
     s_touch_start_y = ev->y;
     s_touch_prev_x = ev->x;
@@ -1702,7 +1709,7 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
             kick_anim();
           }
         }
-      } else if (s_touch_start_y <= 36 && dy > 16 && ady > adx) {
+      } else if (s_touch_started_at_home && s_touch_start_y <= 56 && dy > 16 && ady > adx && !s_touch_hit_top_this_gesture) {
         s_touch_in_compass = false;
         s_shutter_open = true;
         s_shutter_sel = 0;
@@ -1714,13 +1721,20 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
         compass_ui_touch_pan_by(step_x);
       } else {
         int16_t next = (int16_t)(s_touch_start_scroll - dy);
-        if (next < 0) {
-          if (s_touch_started_at_home && next < -16) {
+        if (next <= 0) {
+          if (s_touch_started_at_home && !s_touch_hit_top_this_gesture && next < -16) {
+            // Fresh swipe down from top opens the shade
             s_shutter_open = true;
             s_shutter_sel = 0;
             s_top_bump_armed = false;
             kick_anim();
           } else {
+            // Scrolling up into top stops & vibrates; user must lift and swipe from top to open shade
+            if (!s_touch_hit_top_this_gesture && s_touch_start_scroll > 2) {
+              s_touch_hit_top_this_gesture = true;
+              s_top_bump_armed = true;
+              vibes_short_pulse();
+            }
             s_sel_idx = 0;
           }
           next = 0;
@@ -1749,6 +1763,7 @@ static void overlay_touch_handler(const TouchEvent *ev, void *ctx) {
     s_touch_dragging = false;
     s_touch_in_compass = false;
     s_touch_started_at_home = false;
+    s_touch_hit_top_this_gesture = false;
     s_touch_started_shutter_open = false;
     if (was_compass) {
       compass_ui_touch_pan_end();

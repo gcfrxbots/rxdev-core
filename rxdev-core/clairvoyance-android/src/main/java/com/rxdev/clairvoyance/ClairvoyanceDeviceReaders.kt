@@ -132,39 +132,215 @@ object ClairvoyanceDeviceReaders {
         return out
     }
 
-    fun readRecentSavedContactSms(context: Context, daysBack: Int = 14, maxMessages: Int = 30): List<String> {
+    private data class RawMessageEntry(
+        val dateMs: Long,
+        val senderKey: String,
+        val formatted: String,
+        val fromSavedContact: Boolean,
+        val isSent: Boolean,
+    )
+
+    private val spamHints = Regex(
+        "(unsubscribe|promo|otp|verification code|your code is|security code|one[- ]time|2fa|bank alert|shipped|delivery update|out for delivery|reply stop|txt stop|text stop|msg&data rates|automsg|do not reply|noreply)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun readRecentSavedContactSms(
+        context: Context,
+        daysBack: Int = 21,
+        maxMessages: Int = 250,
+    ): List<String> {
         if (!hasSmsPerm(context)) return emptyList()
-        val cutoff = System.currentTimeMillis() - daysBack * 24L * 60L * 60L * 1000L
+        val cutoffMs = System.currentTimeMillis() - daysBack * 24L * 60L * 60L * 1000L
+        val cutoffSec = cutoffMs / 1000L
         val fmt = SimpleDateFormat("MMM d", Locale.US)
-        val spamHints = Regex("(unsubscribe|promo|otp|verification code|your code is|bank alert|shipped|delivery update|reply stop)", RegexOption.IGNORE_CASE)
         val hasContacts = hasContactsPerm(context)
-        val contactMatched = mutableListOf<String>()
-        val personalFallback = mutableListOf<String>()
+        val contactCache = mutableMapOf<String, String?>()
+
+        fun resolveContact(addr: String): String? {
+            if (!hasContacts || addr.isBlank() || addr.equals("insert-address-token", ignoreCase = true)) {
+                return null
+            }
+            val digits = addr.filter { it.isDigit() }
+            val cacheKey = if (digits.length >= 7) digits.takeLast(10) else addr.lowercase(Locale.US)
+            if (contactCache.containsKey(cacheKey)) return contactCache[cacheKey]
+            val found = lookupContactName(context, addr)
+            contactCache[cacheKey] = found
+            return found
+        }
+
+        val contactMatched = mutableListOf<RawMessageEntry>()
+        val personalFallback = mutableListOf<RawMessageEntry>()
+        val seen = HashSet<String>()
+
+        fun considerMessage(addrRaw: String, bodyRaw: String, dateMs: Long, isSent: Boolean) {
+            if (dateMs < cutoffMs) return
+            val addr = addrRaw.trim()
+            val body = bodyRaw.replace(Regex("\\s+"), " ").trim()
+            if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) return
+            if (body.length < 4 || spamHints.containsMatchIn(body)) return
+
+            val contactName = resolveContact(addr)
+            val isPersonal = isPersonalPhoneNumber(addr)
+            if (contactName == null && !isPersonal) return
+
+            val digits = addr.filter { it.isDigit() }
+            val senderKey = if (digits.length >= 7) digits.takeLast(10) else addr.lowercase(Locale.US)
+            val dedupeKey = "${dateMs / 60_000L}|$isSent|$senderKey|${body.take(48).lowercase(Locale.US)}"
+            if (!seen.add(dedupeKey)) return
+
+            val label = contactName ?: addr
+            val line = if (isSent) {
+                "[${fmt.format(Date(dateMs))}] Me (to $label): ${body.take(240)}"
+            } else {
+                "[${fmt.format(Date(dateMs))}] $label: ${body.take(240)}"
+            }
+            val entry = RawMessageEntry(
+                dateMs = dateMs,
+                senderKey = senderKey,
+                formatted = line,
+                fromSavedContact = contactName != null,
+                isSent = isSent,
+            )
+            if (contactName != null) {
+                if (contactMatched.size < maxMessages * 2) contactMatched.add(entry)
+            } else {
+                if (personalFallback.size < maxMessages) personalFallback.add(entry)
+            }
+        }
+
+        // 1) Read SMS inbox & sent messages from the past `daysBack` days (no tiny 250-row cutoff).
         runCatching {
+            val smsUri = Telephony.Sms.CONTENT_URI
             context.contentResolver.query(
-                Telephony.Sms.Inbox.CONTENT_URI,
-                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
-                "${Telephony.Sms.DATE} >= ?",
-                arrayOf(cutoff.toString()),
+                smsUri,
+                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE),
+                "${Telephony.Sms.DATE} >= ? AND ${Telephony.Sms.TYPE} IN (?, ?)",
+                arrayOf(
+                    cutoffMs.toString(),
+                    Telephony.Sms.MESSAGE_TYPE_INBOX.toString(),
+                    Telephony.Sms.MESSAGE_TYPE_SENT.toString(),
+                ),
                 "${Telephony.Sms.DATE} DESC",
             )?.use { c ->
                 var scanned = 0
-                while (c.moveToNext() && contactMatched.size < maxMessages && scanned < 250) {
+                while (c.moveToNext() && scanned < 5000) {
                     scanned++
-                    val addr = c.getString(0)?.trim().orEmpty()
-                    val body = c.getString(1)?.trim().orEmpty()
+                    val addr = c.getString(0).orEmpty()
+                    val body = c.getString(1).orEmpty()
                     val dateMs = c.getLong(2)
+                    val type = c.getInt(3)
+                    considerMessage(
+                        addrRaw = addr,
+                        bodyRaw = body,
+                        dateMs = dateMs,
+                        isSent = (type == Telephony.Sms.MESSAGE_TYPE_SENT),
+                    )
+                }
+            }
+        }
+
+        // 2) Read MMS / RCS text messages from the past `daysBack` days (date is stored in seconds).
+        runCatching {
+            val mmsUri = Telephony.Mms.CONTENT_URI
+            context.contentResolver.query(
+                mmsUri,
+                arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX),
+                "${Telephony.Mms.DATE} >= ? AND ${Telephony.Mms.MESSAGE_BOX} IN (?, ?)",
+                arrayOf(
+                    cutoffSec.toString(),
+                    Telephony.Mms.MESSAGE_BOX_INBOX.toString(),
+                    Telephony.Mms.MESSAGE_BOX_SENT.toString(),
+                ),
+                "${Telephony.Mms.DATE} DESC",
+            )?.use { c ->
+                var scanned = 0
+                while (c.moveToNext() && scanned < 2000) {
+                    scanned++
+                    val mmsId = c.getLong(0)
+                    val dateMs = c.getLong(1) * 1000L
+                    val msgBox = c.getInt(2)
+                    val isSent = (msgBox == Telephony.Mms.MESSAGE_BOX_SENT)
+                    val body = readMmsPlainText(context, mmsId)
                     if (body.length < 4 || spamHints.containsMatchIn(body)) continue
-                    val contactName = if (hasContacts) lookupContactName(context, addr) else null
-                    if (contactName != null) {
-                        contactMatched.add("[${fmt.format(Date(dateMs))}] $contactName: ${body.take(180)}")
-                    } else if (personalFallback.size < maxMessages && isPersonalPhoneNumber(addr)) {
-                        personalFallback.add("[${fmt.format(Date(dateMs))}] $addr: ${body.take(180)}")
+                    val addrs = readMmsAddresses(context, mmsId, isSent)
+                    val bestAddr = if (isSent && hasContacts) {
+                        addrs.firstOrNull { resolveContact(it) != null } ?: addrs.firstOrNull().orEmpty()
+                    } else {
+                        addrs.firstOrNull().orEmpty()
+                    }
+                    considerMessage(
+                        addrRaw = bestAddr,
+                        bodyRaw = body,
+                        dateMs = dateMs,
+                        isSent = isSent,
+                    )
+                }
+            }
+        }
+
+        val chosen = if (contactMatched.isNotEmpty()) contactMatched else personalFallback
+        return chosen
+            .sortedByDescending { it.dateMs }
+            .take(maxMessages)
+            .map { it.formatted }
+    }
+
+    private fun readMmsAddresses(context: Context, mmsId: Long, isSent: Boolean): List<String> {
+        val targetType = if (isSent) 151 else 137 // PduHeaders.TO = 151, FROM = 137
+        val uri = Uri.parse("content://mms/$mmsId/addr")
+        val out = mutableListOf<String>()
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE),
+                "${Telephony.Mms.Addr.TYPE} = ?",
+                arrayOf(targetType.toString()),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val addr = c.getString(0)?.trim().orEmpty()
+                    if (addr.isNotEmpty() && !addr.equals("insert-address-token", ignoreCase = true)) {
+                        out.add(addr)
                     }
                 }
             }
         }
-        return if (contactMatched.isNotEmpty()) contactMatched else personalFallback
+        return out
+    }
+
+    private fun readMmsPlainText(context: Context, mmsId: Long): String {
+        val uri = Uri.parse("content://mms/$mmsId/part")
+        val sb = StringBuilder()
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(Telephony.Mms.Part._ID, Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.TEXT, Telephony.Mms.Part._DATA),
+                "${Telephony.Mms.Part.CONTENT_TYPE} = ?",
+                arrayOf("text/plain"),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val partId = c.getString(0)
+                    val inlineText = c.getString(2)
+                    val dataPath = c.getString(3)
+                    val chunk = if (!dataPath.isNullOrBlank() && !partId.isNullOrBlank()) {
+                        runCatching {
+                            context.contentResolver.openInputStream(Uri.parse("content://mms/part/$partId"))
+                                ?.bufferedReader(Charsets.UTF_8)
+                                ?.use { it.readText() }
+                        }.getOrNull().orEmpty()
+                    } else {
+                        inlineText.orEmpty()
+                    }
+                    if (chunk.isNotBlank()) {
+                        if (sb.isNotEmpty()) sb.append(' ')
+                        sb.append(chunk.trim())
+                    }
+                }
+            }
+        }
+        return sb.toString()
     }
 
     private fun isPersonalPhoneNumber(addr: String): Boolean {

@@ -1131,13 +1131,15 @@ class ClairvoyanceRepository(
                 return@launch
             }
             val st = store.load()
-            val sms = if (st.smsContextEnabled) ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext) else emptyList()
+            val sms = if (st.smsContextEnabled) {
+                ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext, daysBack = 21, maxMessages = 250)
+            } else emptyList()
             val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
             val gmailRes = if (st.gmailContextEnabled && st.googleSignedIn) {
                 withGoogleAutoRefresh(
                     requiredScope = GoogleAuthManager.SCOPE_GMAIL_READONLY,
                     st = st,
-                    call = { tok -> geminiClient.fetchRecentGmailSnippetsResult(tok, maxMessages = 15) },
+                    call = { tok -> geminiClient.fetchRecentGmailSnippetsResult(tok, maxMessages = 20) },
                     isAuthFailure = { err -> isGoogleAuthError(err) },
                 )
             } else null
@@ -1156,7 +1158,7 @@ class ClairvoyanceRepository(
             val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
             val learned = st.preferredCategoryPlaces.values.map { it.label }
 
-            val scanSummary = "Scanned ${sms.size} SMS, ${gmail.size} email(s), ${calTitles.size} calendar event(s)."
+            val scanSummary = "Scanned ${sms.size} text(s) (21d), ${gmail.size} email(s), ${calTitles.size} calendar event(s)."
             if (sms.isEmpty() && gmail.isEmpty() && calTitles.isEmpty()) {
                 val reason = when {
                     gmailErr != null -> gmailErr.message ?: "Gmail error"
@@ -1173,9 +1175,23 @@ class ClairvoyanceRepository(
                 return@launch
             }
 
+            // Build complete history of dismissed / previously handled Obelisk suggestions
+            // (including legacy key-only entries) so Gemini won't suggest paraphrased repeats.
+            val historyKeys = st.dismissedOracleHistory.map { it.key }.toSet()
+            val legacyEntries = st.dismissedOracleKeys
+                .filterNot { it in historyKeys }
+                .map { DismissedOracleEntry(key = it, title = it) }
+            val allDismissed = st.dismissedOracleHistory + legacyEntries
+            val dismissedForPrompt = allDismissed
+                .take(200)
+                .map { entry ->
+                    if (entry.reason.isNotBlank()) "${entry.title} (${entry.reason.take(90)})" else entry.title
+                }
+            val existingQuestList = _uiState.value.quests
+
             val res = geminiClient.recommendQuests(
                 apiKey = key,
-                existingTitles = _uiState.value.quests.map { it.title },
+                existingTitles = existingQuestList.map { it.title },
                 smsSnippets = sms,
                 gmailSnippets = gmail,
                 calendarTitles = calTitles,
@@ -1184,6 +1200,7 @@ class ClairvoyanceRepository(
                 nearLat = nearLat,
                 nearLon = nearLon,
                 learnedPlaceLabels = learned,
+                dismissedItems = dismissedForPrompt,
             )
             if (res.isFailure) {
                 val errMsg = res.exceptionOrNull()?.message ?: "Gemini Obelisk request failed"
@@ -1192,9 +1209,40 @@ class ClairvoyanceRepository(
             }
             val now = System.currentTimeMillis()
             val rawRecs = res.getOrDefault(emptyList()).take(10)
+            val keptForBatch = mutableListOf<Pair<String, String>>()
+            var filteredCount = 0
             val items = rawRecs.mapNotNull { rec ->
                 val k = rec.title.lowercase().trim()
-                if (k in st.dismissedOracleKeys) return@mapNotNull null
+                val isDismissed = k in st.dismissedOracleKeys ||
+                    allDismissed.any { entry ->
+                        GeminiLocationClient.isSimilarToDismissed(
+                            candidateTitle = rec.title,
+                            candidateReason = rec.reason,
+                            dismissedTitle = entry.title,
+                            dismissedReason = entry.reason,
+                        )
+                    } ||
+                    existingQuestList.any { q ->
+                        GeminiLocationClient.isSimilarToDismissed(
+                            candidateTitle = rec.title,
+                            candidateReason = rec.reason,
+                            dismissedTitle = q.title,
+                            dismissedReason = q.notes,
+                        )
+                    } ||
+                    keptForBatch.any { (prevTitle, prevReason) ->
+                        GeminiLocationClient.isSimilarToDismissed(
+                            candidateTitle = rec.title,
+                            candidateReason = rec.reason,
+                            dismissedTitle = prevTitle,
+                            dismissedReason = prevReason,
+                        )
+                    }
+                if (isDismissed) {
+                    filteredCount++
+                    return@mapNotNull null
+                }
+                keptForBatch.add(rec.title to rec.reason)
                 val catKey = rec.locationCategory.trim().lowercase()
                 val saved = if (catKey.isNotBlank()) st.preferredCategoryPlaces[catKey] else null
                 val loc = when {
@@ -1218,6 +1266,8 @@ class ClairvoyanceRepository(
                 )
             }
             val finalStatus = when {
+                items.isNotEmpty() && filteredCount > 0 ->
+                    "$scanSummary Filtered $filteredCount duplicate/dismissed."
                 items.isNotEmpty() -> scanSummary
                 rawRecs.isNotEmpty() -> "$scanSummary All ${rawRecs.size} found quest(s) were already accepted or dismissed."
                 else -> "$scanSummary Gemini found no new actionable tasks in these messages."
@@ -1246,10 +1296,19 @@ class ClairvoyanceRepository(
             location = saved ?: if (promptNeeded) null else sug.location,
             locationCategory = catKey,
         )
+        val entry = DismissedOracleEntry(
+            key = sug.key,
+            title = sug.title,
+            reason = sug.reason,
+            locationLabel = sug.location?.label.orEmpty(),
+            dismissedAtMs = System.currentTimeMillis(),
+        )
         val next = store.update { cur ->
+            val nextHistory = (listOf(entry) + cur.dismissedOracleHistory.filterNot { it.key == sug.key }).take(250)
             cur.copy(
                 manualQuests = listOf(q) + cur.manualQuests,
                 dismissedOracleKeys = cur.dismissedOracleKeys + sug.key,
+                dismissedOracleHistory = nextHistory,
             )
         }
         _uiState.update {
@@ -1265,7 +1324,20 @@ class ClairvoyanceRepository(
     }
 
     fun dismissOracleSuggestion(sug: CvOracleSuggestion) {
-        val next = store.update { it.copy(dismissedOracleKeys = it.dismissedOracleKeys + sug.key) }
+        val entry = DismissedOracleEntry(
+            key = sug.key,
+            title = sug.title,
+            reason = sug.reason,
+            locationLabel = sug.location?.label.orEmpty(),
+            dismissedAtMs = System.currentTimeMillis(),
+        )
+        val next = store.update { cur ->
+            val nextHistory = (listOf(entry) + cur.dismissedOracleHistory.filterNot { it.key == sug.key }).take(250)
+            cur.copy(
+                dismissedOracleKeys = cur.dismissedOracleKeys + sug.key,
+                dismissedOracleHistory = nextHistory,
+            )
+        }
         _uiState.update {
             it.copy(settings = next, oracleSuggestions = it.oracleSuggestions.filterNot { o -> o.key == sug.key })
         }
@@ -1734,7 +1806,7 @@ class ClairvoyanceRepository(
                                 !ClairvoyanceDeviceReaders.hasContactsPerm(appContext) -> IntegrationTestStatus.FAIL to "Missing READ_CONTACTS permission"
                                 else -> {
                                     val msgs = ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext)
-                                    IntegrationTestStatus.OK to "Read ${msgs.size} saved-contact SMS"
+                                    IntegrationTestStatus.OK to "Read ${msgs.size} text(s) (21d)"
                                 }
                             }
                         },

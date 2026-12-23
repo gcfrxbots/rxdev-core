@@ -37,6 +37,15 @@ data class CvQuest(
 )
 
 @Serializable
+data class DismissedOracleEntry(
+    val key: String,
+    val title: String,
+    val reason: String = "",
+    val locationLabel: String = "",
+    val dismissedAtMs: Long = 0L,
+)
+
+@Serializable
 data class CvOracleSuggestion(
     val key: String,
     val title: String,
@@ -95,6 +104,7 @@ data class CvSettings(
     val deletedExternalIds: Set<String> = emptySet(),
     val completedExternalIds: Set<String> = emptySet(),
     val dismissedOracleKeys: Set<String> = emptySet(),
+    val dismissedOracleHistory: List<DismissedOracleEntry> = emptyList(),
     val lastNotifiedQuestId: String? = null,
     val mapsNavActive: Boolean = false,
     val mapsNavName: String = "",

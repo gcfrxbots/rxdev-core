@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 class GeminiLocationClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build(),
     private val interactionsUrl: String = "https://generativelanguage.googleapis.com/v1beta/interactions",
     private val geminiBaseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
@@ -279,6 +279,7 @@ class GeminiLocationClient(
         nearLat: Double?,
         nearLon: Double?,
         learnedPlaceLabels: List<String>,
+        dismissedItems: List<String> = emptyList(),
     ): Result<List<RecommendedQuest>> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Missing Gemini API key"))
@@ -311,11 +312,12 @@ class GeminiLocationClient(
             Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
             Home label: ${homeLabel ?: "Home"}
             Known user places: ${learnedPlaceLabels.distinct().take(15).joinToString(", ")}
-            Already on list (do NOT duplicate): ${existingTitles.take(25).joinToString(" | ")}
-            Recent SMS texts: ${JSONArrayString(smsSnippets.take(25))}
-            Recent Gmail emails: ${JSONArrayString(gmailSnippets.take(15))}
-            Upcoming Calendar: ${JSONArrayString(calendarTitles.take(15))}
-            Contacts with addresses: ${JSONArrayString(contactAddresses.take(15))}
+            Already on list (do NOT duplicate or paraphrase): ${existingTitles.take(80).joinToString(" | ")}
+            DISMISSED / PREVIOUSLY HANDLED QUESTS (STRICT — NEVER suggest these again, nor any reworded/paraphrased version of the same underlying task, errand, appointment, or message!): ${JSONArrayString(dismissedItems.take(200))}
+            Recent text messages (past 2-3 weeks): ${JSONArrayString(smsSnippets.take(250))}
+            Recent Gmail emails: ${JSONArrayString(gmailSnippets.take(20))}
+            Upcoming Calendar: ${JSONArrayString(calendarTitles.take(20))}
+            Contacts with addresses: ${JSONArrayString(contactAddresses.take(20))}
 
             Return ONLY a JSON array of up to 10 objects:
             [
@@ -720,7 +722,7 @@ class GeminiLocationClient(
             ""
         }
         val smsInfo = if (smsSnippets.isNotEmpty()) {
-            "Recent text messages (use if a task mentions a person/plan discussed by text): ${JSONArrayString(smsSnippets.take(20))}"
+            "Recent text messages (use if a task mentions a person/plan discussed by text): ${JSONArrayString(smsSnippets.take(150))}"
         } else {
             ""
         }
@@ -1038,6 +1040,124 @@ class GeminiLocationClient(
             "the", "and", "for", "with", "from", "that", "this", "your", "have",
             "about", "into", "pick", "take", "make", "get", "buy", "goto", "need",
         )
+
+        private val DEDUPE_FILLER_WORDS = setOf(
+            "the", "a", "an", "at", "to", "for", "from", "on", "in", "of", "by", "with",
+            "and", "or", "my", "your", "our", "their", "his", "her", "is", "are", "be",
+            "it", "that", "this", "some", "any", "up", "out", "go", "get", "buy", "pick",
+            "grab", "take", "run", "need", "please", "make", "sure", "just", "also",
+            "should", "could", "would", "can", "will", "today", "tomorrow", "tonight",
+            "soon", "later", "asap", "now", "back", "over", "about", "into", "store",
+            "shop", "place", "local", "remind", "reminder", "task", "quest", "remember",
+            "text", "sms", "email", "gmail", "message", "msg", "sent", "asked", "ask",
+            "says", "said", "want", "wants", "hey", "hi", "hello", "thanks", "note",
+            "notes", "regarding", "re", "purchase", "order", "fetch", "bring",
+        )
+
+        private val GENERIC_SINGLE_VERBS = setOf(
+            "call", "pay", "send", "book", "schedule", "visit", "meet", "fix",
+            "clean", "wash", "drop", "check", "reply", "cancel", "return", "submit",
+        )
+
+        private fun normalizeRawPhrase(text: String): String =
+            text.lowercase()
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+        private fun simpleStem(word: String): String {
+            var w = word
+            if (w.length > 5 && w.endsWith("ies")) {
+                w = w.dropLast(3) + "y"
+            } else if (w.length > 5 && w.endsWith("ing")) {
+                w = w.dropLast(3)
+            } else if (w.length > 4 && w.endsWith("ed")) {
+                w = w.dropLast(2)
+            } else if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) {
+                w = w.dropLast(1)
+            }
+            return w
+        }
+
+        private fun canonicalSynonym(token: String): String = when (token) {
+            "grocer", "grocery", "supermarket", "market" -> "grocery"
+            "checkup", "appt", "appointment" -> "appointment"
+            "doctor", "dr", "doc", "physician" -> "doctor"
+            "dentist", "dental" -> "dentist"
+            "barber", "haircut", "salon" -> "haircut"
+            "rx", "medication", "med", "medicine", "prescription" -> "prescription"
+            "settle", "pay", "payment" -> "pay"
+            "book", "schedule", "reserve" -> "schedule"
+            "phone", "call", "ring" -> "call"
+            "trash", "garbage", "rubbish" -> "trash"
+            "fuel", "gas", "gasoline" -> "gas"
+            else -> token
+        }
+
+        fun normalizeQuestTokens(text: String): Set<String> {
+            return normalizeRawPhrase(text)
+                .split(' ')
+                .filter { it.length >= 2 && it !in DEDUPE_FILLER_WORDS }
+                .map { canonicalSynonym(simpleStem(it)) }
+                .filter { it.length >= 2 && it !in DEDUPE_FILLER_WORDS }
+                .toSet()
+        }
+
+        /**
+         * Returns true if a recommended quest duplicates or strongly paraphrases
+         * a dismissed/existing quest (by normalized text, core tokens, or matching source reason).
+         */
+        fun isSimilarToDismissed(
+            candidateTitle: String,
+            candidateReason: String,
+            dismissedTitle: String,
+            dismissedReason: String = "",
+        ): Boolean {
+            val candNorm = normalizeRawPhrase(candidateTitle)
+            val dismNorm = normalizeRawPhrase(dismissedTitle)
+            if (candNorm.isEmpty() || dismNorm.isEmpty()) return false
+            if (candNorm == dismNorm) return true
+            if (candNorm.length >= 10 && dismNorm.length >= 10 &&
+                (candNorm.contains(dismNorm) || dismNorm.contains(candNorm))
+            ) {
+                return true
+            }
+
+            val candTokens = normalizeQuestTokens(candidateTitle)
+            val dismTokens = normalizeQuestTokens(dismissedTitle)
+            if (candTokens.isNotEmpty() && dismTokens.isNotEmpty()) {
+                val overlap = candTokens.intersect(dismTokens)
+                val unionSize = candTokens.union(dismTokens).size
+                val jaccard = if (unionSize > 0) overlap.size.toDouble() / unionSize.toDouble() else 0.0
+                val minSize = minOf(candTokens.size, dismTokens.size)
+                if (overlap.size == 1 && candTokens.size == 1 && dismTokens.size == 1) {
+                    val only = overlap.first()
+                    if (only.length >= 4 && only !in GENERIC_SINGLE_VERBS) return true
+                }
+                if (overlap.size >= 2 && (jaccard >= 0.6 || overlap.size == minSize)) {
+                    return true
+                }
+            }
+
+            val candR = candidateReason.trim()
+            val dismR = dismissedReason.trim()
+            val genericReasons = setOf("added by voice", "calendar event", "manual")
+            if (candR.isNotEmpty() && dismR.isNotEmpty() &&
+                candR.lowercase() !in genericReasons && dismR.lowercase() !in genericReasons
+            ) {
+                val candRTokens = normalizeQuestTokens(candR)
+                val dismRTokens = normalizeQuestTokens(dismR)
+                if (candRTokens.size >= 2 && dismRTokens.size >= 2) {
+                    val rOverlap = candRTokens.intersect(dismRTokens)
+                    val rUnion = candRTokens.union(dismRTokens).size
+                    val rJaccard = if (rUnion > 0) rOverlap.size.toDouble() / rUnion.toDouble() else 0.0
+                    if (rOverlap.size >= 2 && rJaccard >= 0.65) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
 
         internal fun extractSearchKeywords(text: String): String {
             return text.lowercase()
