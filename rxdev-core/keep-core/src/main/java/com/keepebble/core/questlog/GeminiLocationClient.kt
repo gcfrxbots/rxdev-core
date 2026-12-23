@@ -78,6 +78,7 @@ class GeminiLocationClient(
         val id: String,
         val currentTitle: String = "",
         val suggestedTitle: String? = null,
+        val suggestedNotes: String? = null,
         val suggestedImportance: Int? = null,
         val suggestedDueLabel: String? = null,
         val suggestedDueEpochMs: Long? = null,
@@ -380,6 +381,9 @@ class GeminiLocationClient(
                         if (q.description.isNotBlank()) put("notes", q.description.take(200))
                         if (q.dueLabel.isNotBlank()) put("due", q.dueLabel)
                         if (q.existingLocationHint.isNotBlank()) put("location", q.existingLocationHint)
+                        if (q.gmailSnippets.isNotEmpty()) {
+                            put("matchedEmails", buildJsonArray { q.gmailSnippets.forEach { add(it) } })
+                        }
                     },
                 )
             }
@@ -387,7 +391,7 @@ class GeminiLocationClient(
         val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
             .format(java.util.Date())
         val prompt = """
-            You are an RPG quest journal assistant reviewing EXISTING quests to make them clearer, more accurate, and better located.
+            You are an RPG quest journal assistant reviewing EXISTING quests to enrich them with helpful real-world details pulled from the user's emails, texts, and contacts.
             Current local date/time: $nowStr.
             Coordinates: ${if (nearLat != null && nearLon != null) "$nearLat, $nearLon" else "unknown"}
             Home label: ${homeLabel ?: "Home"}
@@ -396,26 +400,29 @@ class GeminiLocationClient(
             Recent Gmail emails: ${JSONArrayString(gmailSnippets.take(20))}
             Contacts with addresses: ${JSONArrayString(contactAddresses.take(20))}
 
-            Existing quests to review:
+            Existing quests to review (each may include "matchedEmails" searched specifically for that quest):
             $questsJson
 
-            For each quest where you found a MEANINGFUL improvement (e.g. a specific date/time or business/address from texts/emails, a clearer concise title, a more accurate importance 1-5, or fixing a missing/wrong location), propose a refinement.
-            SKIP quests that are already clear, accurate, and properly located — do NOT invent pointless edits.
+            For each quest, actively search its "matchedEmails", the recent text messages, recent emails, and contacts to find specific helpful info — especially for brief or vague entries like "Doctor", "Dentist", "Haircut", "Meeting", or "Dinner":
+            - Pull out the doctor/clinic/business name, exact street address, suite/room, phone number, exact appointment date & time, and any prep instructions (fasting, bring ID, copay, check-in early).
+            - Propose a clearer title (e.g. "Doctor" -> "Dr. Patel Checkup — Oakwood Medical"), rich concise "suggestedNotes", a more accurate importance (1-5), exact date/time if confirmed, and improved location/address queries.
+            - SKIP quests ONLY if you truly found no helpful details and no meaningful improvement.
             Use null or omit any field that should NOT change.
 
             Return ONLY a JSON array of refinement objects:
             [
               {
                 "id": "<exact quest id from input>",
-                "suggestedTitle": "<cleaner title or null>",
+                "suggestedTitle": "<cleaner descriptive title or null>",
+                "suggestedNotes": "<helpful details: doctor/provider, address, phone, prep instructions, confirmation info — or null>",
                 "suggestedImportance": 1..5 or null,
                 "suggestedDue": "<human date label e.g. 'Dec 28 2:00 PM' or null>",
                 "suggestedDueIso": "<ISO local datetime yyyy-MM-ddTHH:mm or null>",
                 "suggestedKind": "HOME" | "PLACE" | null,
                 "suggestedLocationLabel": "<specific business/place name or 'Home' or null>",
                 "suggestedLocationCategory": "<short category or ''>",
-                "queries": ["<exact address or local OSM search query>"],
-                "reason": "<brief explanation citing the text/email/context if found>"
+                "queries": ["<exact street address or local OSM search query>"],
+                "reason": "<brief explanation citing the matched email/text/contact>"
               }
             ]
         """.trimIndent()
@@ -1137,6 +1144,8 @@ class GeminiLocationClient(
             if (id.isEmpty()) continue
             val title = obj["suggestedTitle"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val notes = obj["suggestedNotes"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             val imp = obj["suggestedImportance"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?.takeIf { !it.equals("null", ignoreCase = true) }
                 ?.toIntOrNull()?.coerceIn(1, 5)
@@ -1159,13 +1168,14 @@ class GeminiLocationClient(
                 runCatching { qEl.jsonArray }.getOrNull()
             }?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
-            if (title == null && imp == null && due == null && dueMs == null && kind == null && locLabel == null && queries.isEmpty()) {
+            if (title == null && notes == null && imp == null && due == null && dueMs == null && kind == null && locLabel == null && queries.isEmpty()) {
                 continue
             }
             out.add(
                 QuestRefinement(
                     id = id,
                     suggestedTitle = title,
+                    suggestedNotes = notes,
                     suggestedImportance = imp,
                     suggestedDueLabel = due,
                     suggestedDueEpochMs = dueMs,

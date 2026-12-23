@@ -381,6 +381,7 @@ class GeminiLocationClientTest {
               {
                 "id": "cal_123",
                 "suggestedTitle": "Doctor Appointment w/ Dr. Patel",
+                "suggestedNotes": "123 Oak St, Suite 204 — arrive 15 min early",
                 "suggestedImportance": 4,
                 "suggestedDue": "Dec 28 2:30 PM",
                 "suggestedDueIso": "2026-12-28T14:30",
@@ -403,6 +404,7 @@ class GeminiLocationClientTest {
         val r = parsed[0]
         assertEquals("cal_123", r.id)
         assertEquals("Doctor Appointment w/ Dr. Patel", r.suggestedTitle)
+        assertEquals("123 Oak St, Suite 204 — arrive 15 min early", r.suggestedNotes)
         assertEquals(4, r.suggestedImportance)
         assertEquals("Dec 28 2:30 PM", r.suggestedDueLabel)
         assertEquals(GeminiLocationClient.InferredKind.PLACE, r.suggestedKind)

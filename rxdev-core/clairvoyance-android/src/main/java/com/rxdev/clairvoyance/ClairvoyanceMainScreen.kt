@@ -233,6 +233,7 @@ fun ClairvoyanceMainScreen(
                             RpgObeliskIcon(size = 22.dp, color = CvParchment, accent = CvBrass)
                         }
                     }
+                    Spacer(Modifier.width(10.dp))
                     IconButton(
                         onClick = { showSettingsDialog = true },
                         modifier = Modifier.size(36.dp),
@@ -663,6 +664,9 @@ fun ClairvoyanceMainScreen(
                                     )
                                     ref.suggestedTitle?.let {
                                         Text("Title → $it", style = MaterialTheme.typography.labelSmall, color = CvBrass, fontWeight = FontWeight.Bold)
+                                    }
+                                    ref.suggestedNotes?.let {
+                                        Text("Notes → $it", style = MaterialTheme.typography.labelSmall, color = CvParchmentLight)
                                     }
                                     ref.suggestedImportance?.let {
                                         Text("Importance → Lv $it (was Lv ${ref.currentImportance})", style = MaterialTheme.typography.labelSmall, color = CvBrass)

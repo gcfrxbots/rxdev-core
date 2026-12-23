@@ -1090,14 +1090,30 @@ class ClairvoyanceRepository(
         }
         store.update { st ->
             val nextActive = if (st.activeQuestId == quest.id) null else st.activeQuestId
+            val delEntry = DismissedOracleEntry(
+                key = quest.title.lowercase().trim(),
+                title = quest.title,
+                reason = quest.notes,
+                locationLabel = quest.location?.label.orEmpty(),
+                dismissedAtMs = System.currentTimeMillis(),
+            )
+            val nextHistory = if (quest.isTemporary || quest.source == "temp") {
+                st.dismissedOracleHistory
+            } else {
+                (listOf(delEntry) + st.dismissedOracleHistory.filterNot { it.key == delEntry.key }).take(250)
+            }
             if (quest.isTemporary || quest.source == "temp" || quest.source == "manual" || quest.source == "oracle" || quest.source == "voice") {
                 st.copy(
                     manualQuests = st.manualQuests.filterNot { it.id == quest.id },
+                    dismissedOracleKeys = if (quest.isTemporary || quest.source == "temp") st.dismissedOracleKeys else st.dismissedOracleKeys + delEntry.key,
+                    dismissedOracleHistory = nextHistory,
                     activeQuestId = nextActive,
                 )
             } else {
                 st.copy(
                     deletedExternalIds = st.deletedExternalIds + quest.id,
+                    dismissedOracleKeys = st.dismissedOracleKeys + delEntry.key,
+                    dismissedOracleHistory = nextHistory,
                     activeQuestId = nextActive,
                 )
             }
@@ -1125,6 +1141,18 @@ class ClairvoyanceRepository(
                 CvParkingClearWorker.cancel(appContext)
             }
             val clearMaps = (quest.id == "temp_maps_nav")
+            val completedEntry = DismissedOracleEntry(
+                key = quest.title.lowercase().trim(),
+                title = quest.title,
+                reason = quest.notes,
+                locationLabel = quest.location?.label.orEmpty(),
+                dismissedAtMs = System.currentTimeMillis(),
+            )
+            val nextCompletedHistory = if (quest.isTemporary || quest.source == "temp") {
+                st.completedQuestHistory
+            } else {
+                (listOf(completedEntry) + st.completedQuestHistory.filterNot { it.key == completedEntry.key }).take(250)
+            }
             when (quest.source) {
                 "temp", "manual", "oracle", "voice" -> st.copy(
                     manualQuests = st.manualQuests.filterNot { it.id == quest.id },
@@ -1136,17 +1164,20 @@ class ClairvoyanceRepository(
                     savedParkingAtMs = if (quest.id == "temp_parked_car") 0L else st.savedParkingAtMs,
                     totalXp = newXp,
                     activeQuestId = nextActive,
+                    completedQuestHistory = nextCompletedHistory,
                 )
                 "calendar" -> st.copy(
                     // Calendar entries are NEVER modified in Android Calendar
                     completedExternalIds = st.completedExternalIds + quest.id,
                     totalXp = newXp,
                     activeQuestId = nextActive,
+                    completedQuestHistory = nextCompletedHistory,
                 )
                 else -> st.copy(
                     completedExternalIds = st.completedExternalIds + quest.id,
                     totalXp = newXp,
                     activeQuestId = nextActive,
+                    completedQuestHistory = nextCompletedHistory,
                 )
             }
         }
@@ -1317,7 +1348,8 @@ class ClairvoyanceRepository(
             val legacyEntries = st.dismissedOracleKeys
                 .filterNot { it in historyKeys }
                 .map { DismissedOracleEntry(key = it, title = it) }
-            val allDismissed = st.dismissedOracleHistory + legacyEntries
+            val allDismissed = (st.dismissedOracleHistory + st.completedQuestHistory + legacyEntries)
+                .distinctBy { it.key }
             val dismissedForPrompt = allDismissed
                 .take(200)
                 .map { entry ->
@@ -1500,6 +1532,19 @@ class ClairvoyanceRepository(
             val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
             val learned = st.preferredCategoryPlaces.values.map { it.label }
 
+            val targetedGmailById: Map<String, List<String>> = if (st.gmailContextEnabled && st.googleSignedIn) {
+                val tok = resolveGoogleToken(GoogleAuthManager.SCOPE_GMAIL_READONLY, st)
+                if (!tok.isNullOrBlank()) {
+                    coroutineScope {
+                        targets.take(12).map { q ->
+                            async {
+                                q.id to geminiClient.fetchGmailSnippets(tok, q.title, maxMessages = 3)
+                            }
+                        }.associate { it.await() }
+                    }
+                } else emptyMap()
+            } else emptyMap()
+
             val inputs = targets.map { q ->
                 GeminiLocationClient.QuestInput(
                     id = q.id,
@@ -1507,6 +1552,7 @@ class ClairvoyanceRepository(
                     description = q.notes,
                     dueLabel = q.dueLabel,
                     existingLocationHint = q.location?.label.orEmpty(),
+                    gmailSnippets = targetedGmailById[q.id].orEmpty(),
                 )
             }
             val res = geminiClient.reassessExistingQuests(
@@ -1541,10 +1587,12 @@ class ClairvoyanceRepository(
                 CvQuestRefinement(
                     id = orig.id,
                     currentTitle = orig.title,
+                    currentNotes = orig.notes,
                     currentDueLabel = orig.dueLabel,
                     currentImportance = orig.importance,
                     currentLocationLabel = orig.location?.label ?: "Home",
                     suggestedTitle = r.suggestedTitle?.takeIf { !it.equals(orig.title, ignoreCase = true) },
+                    suggestedNotes = r.suggestedNotes?.takeIf { !it.equals(orig.notes, ignoreCase = true) },
                     suggestedImportance = r.suggestedImportance?.takeIf { it != orig.importance },
                     suggestedDueLabel = r.suggestedDueLabel?.takeIf { !it.equals(orig.dueLabel, ignoreCase = true) },
                     suggestedDueEpochMs = r.suggestedDueEpochMs,
@@ -1553,7 +1601,7 @@ class ClairvoyanceRepository(
                     reason = r.reason,
                 )
             }.filter {
-                it.suggestedTitle != null || it.suggestedImportance != null ||
+                it.suggestedTitle != null || it.suggestedNotes != null || it.suggestedImportance != null ||
                     it.suggestedDueLabel != null || it.suggestedDueEpochMs != null ||
                     it.suggestedLocation != null
             }
@@ -1579,6 +1627,7 @@ class ClairvoyanceRepository(
         }
         val updated = orig.copy(
             title = ref.suggestedTitle ?: orig.title,
+            notes = ref.suggestedNotes ?: orig.notes,
             importance = (ref.suggestedImportance ?: orig.importance).coerceIn(1, 5),
             dueLabel = ref.suggestedDueLabel ?: orig.dueLabel,
             dueEpochMs = ref.suggestedDueEpochMs ?: orig.dueEpochMs,

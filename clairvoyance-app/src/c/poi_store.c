@@ -4,8 +4,42 @@
 
 #define PERSIST_KEY_BACKLIGHT    1
 #define PERSIST_KEY_HEADING_MODE 2
+#define PERSIST_KEY_QUEST_COUNT  10
+#define PERSIST_KEY_QUEST_BASE   11
+#define PERSIST_MAX_QUESTS       6
 
 static ClairvoyanceState s_state;
+
+static void persist_cached_quests(void) {
+  uint8_t n = (s_state.quest_count < PERSIST_MAX_QUESTS) ? s_state.quest_count : PERSIST_MAX_QUESTS;
+  persist_write_int(PERSIST_KEY_QUEST_COUNT, (int32_t)n);
+  for (uint8_t i = 0; i < n; i++) {
+    persist_write_data((uint32_t)(PERSIST_KEY_QUEST_BASE + i), &s_state.quests[i], sizeof(ClairvoyanceQuest));
+  }
+}
+
+static void load_cached_quests(void) {
+  if (!persist_exists(PERSIST_KEY_QUEST_COUNT)) {
+    s_state.quest_count = 0;
+    return;
+  }
+  int32_t n = persist_read_int(PERSIST_KEY_QUEST_COUNT);
+  if (n < 0) n = 0;
+  if (n > PERSIST_MAX_QUESTS) n = PERSIST_MAX_QUESTS;
+  uint8_t loaded = 0;
+  for (int32_t i = 0; i < n; i++) {
+    uint32_t key = (uint32_t)(PERSIST_KEY_QUEST_BASE + i);
+    if (!persist_exists(key)) break;
+    int got = persist_read_data(key, &s_state.quests[loaded], sizeof(ClairvoyanceQuest));
+    if (got == (int)sizeof(ClairvoyanceQuest)) {
+      s_state.quests[loaded].title[MAX_QUEST_TITLE_BYTES] = '\0';
+      s_state.quests[loaded].due[MAX_QUEST_DUE_BYTES] = '\0';
+      s_state.quests[loaded].loc[MAX_QUEST_LOC_BYTES] = '\0';
+      loaded++;
+    }
+  }
+  s_state.quest_count = loaded;
+}
 
 static uint8_t normalize_heading_mode(uint8_t mode) {
   return (mode == HEADING_PHONE) ? HEADING_PHONE : HEADING_WATCH;
@@ -28,29 +62,8 @@ void poi_store_init(void) {
   s_state.status_code = STATUS_SEARCHING;
   strncpy(s_state.status_text, "Scanning nearby...", sizeof(s_state.status_text) - 1);
 
-  // Clean placeholder quests shown until phone sync replaces them
-  s_state.quest_count = 3;
-  s_state.quests[0] = (ClairvoyanceQuest){
-    .flags = QUEST_FLAG_ACTIVE | QUEST_FLAG_HAS_LOC | QUEST_FLAG_AT_LOCATION,
-    .importance = 4,
-    .title = "Buy cheese at store",
-    .due = "Today 6:00 PM",
-    .loc = "Food Lion",
-  };
-  s_state.quests[1] = (ClairvoyanceQuest){
-    .flags = QUEST_FLAG_HAS_LOC | QUEST_FLAG_IS_HOME | QUEST_FLAG_AT_LOCATION,
-    .importance = 2,
-    .title = "Take out the trash",
-    .due = "Tonight",
-    .loc = "Home",
-  };
-  s_state.quests[2] = (ClairvoyanceQuest){
-    .flags = QUEST_FLAG_HAS_LOC,
-    .importance = 5,
-    .title = "Dentist checkup",
-    .due = "Tomorrow 9 AM",
-    .loc = "Oakwood Dental",
-  };
+  // Restore last-synced quests immediately on launch (never show fake placeholder quests).
+  load_cached_quests();
 }
 
 ClairvoyanceState *poi_store_get(void) {
@@ -198,6 +211,7 @@ void poi_store_unpack_quests(const uint8_t *data, uint16_t len, bool append) {
     parsed++;
   }
   s_state.quest_count = parsed;
+  persist_cached_quests();
 }
 
 void poi_store_remove_quest(uint8_t idx) {
@@ -206,6 +220,7 @@ void poi_store_remove_quest(uint8_t idx) {
     s_state.quests[i] = s_state.quests[i + 1];
   }
   s_state.quest_count--;
+  persist_cached_quests();
 }
 
 void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next) {
