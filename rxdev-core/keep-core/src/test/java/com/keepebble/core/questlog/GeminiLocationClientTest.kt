@@ -70,6 +70,33 @@ class GeminiLocationClientTest {
     }
 
     @Test
+    fun extractInteractionText_parsesStepsModelOutputAndSkipsThoughts() {
+        val body = """
+            {
+              "object": "interaction",
+              "id": "v1_abc",
+              "status": "completed",
+              "steps": [
+                {
+                  "type": "thought",
+                  "content": [
+                    { "type": "text", "text": "internal thinking" }
+                  ]
+                },
+                {
+                  "type": "model_output",
+                  "content": [
+                    { "type": "text", "text": "{\"status\":\"ok\",\"reply\":\"PONG\"}" }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val text = client.extractInteractionText(body)
+        assertEquals("""{"status":"ok","reply":"PONG"}""", text)
+    }
+
+    @Test
     fun testConnection_verifiesExpectedPongReplyAndRejectsGarbage() = runTest {
         val server = MockWebServer()
         server.start()
@@ -80,7 +107,7 @@ class GeminiLocationClientTest {
                 gmailBaseUrl = server.url("/gmail/v1/users/me").toString(),
             )
 
-            // 1. Valid Interactions API reply
+            // 1. Valid Interactions API reply (legacy outputs[])
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(
                     """{"outputs":[{"type":"text","text":"{\"status\":\"ok\",\"reply\":\"PONG\"}"}]}""",
@@ -90,8 +117,32 @@ class GeminiLocationClientTest {
             assertTrue(okRes.isSuccess)
             assertTrue(okRes.getOrThrow().contains("Interactions API"))
 
-            // 2. Interactions returns 404, generateContent returns valid PONG (via x-goog-api-key header, never URL query)
+            // 1b. Valid Interactions API reply (current steps[] model_output schema)
             server.takeRequest()
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"object":"interaction","status":"completed","steps":[{"type":"thought","signature":"abc"},{"type":"model_output","content":[{"type":"text","text":"{\"status\":\"ok\",\"reply\":\"PONG\"}"}]}]}""",
+                ),
+            )
+            val stepsRes = testClient.testConnection("AQ_test_steps")
+            assertTrue(stepsRes.isSuccess)
+            assertTrue(stepsRes.getOrThrow().contains("Interactions API"))
+            server.takeRequest()
+
+            // 1c. Interactions API returns empty/unknown wrapper {} -> falls back to generateContent
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{}"""))
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"candidates":[{"content":{"parts":[{"text":"{\"status\":\"ok\",\"reply\":\"PONG\"}"}]}}]}""",
+                ),
+            )
+            val emptyInterFallback = testClient.testConnection("AQ_empty_inter")
+            assertTrue(emptyInterFallback.isSuccess)
+            assertTrue(emptyInterFallback.getOrThrow().contains("generateContent"))
+            server.takeRequest()
+            server.takeRequest()
+
+            // 2. Interactions returns 404, generateContent returns valid PONG (via x-goog-api-key header, never URL query)
             server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"message":"Not found"}}"""))
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(
@@ -144,6 +195,20 @@ class GeminiLocationClientTest {
             val err403 = testClient.testGmailConnection("tok_scope")
             assertTrue(err403.isFailure)
             assertTrue(err403.exceptionOrNull()!!.message!!.contains("gmail.readonly"))
+
+            server.enqueue(
+                MockResponse().setResponseCode(403).setBody(
+                    """{"error":{"code":403,"message":"Gmail API has not been used in project 574127010639 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/gmail.googleapis.com/overview?project=574127010639 then retry.","status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}""",
+                ),
+            )
+            val errDisabled = testClient.testGmailConnection("tok_disabled")
+            assertTrue(errDisabled.isFailure)
+            val disabledEx = errDisabled.exceptionOrNull() as GoogleApiDisabledException
+            assertEquals("574127010639", disabledEx.projectId)
+            assertEquals(
+                "https://console.developers.google.com/apis/api/gmail.googleapis.com/overview?project=574127010639",
+                disabledEx.activationUrl,
+            )
         } finally {
             server.shutdown()
         }

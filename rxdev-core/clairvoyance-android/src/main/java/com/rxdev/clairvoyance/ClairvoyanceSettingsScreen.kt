@@ -1232,6 +1232,27 @@ internal fun ClairvoyanceSettingsScreen(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (res.status == IntegrationTestStatus.FAIL) CvCrimson else CvMutedInk,
                                             )
+                                            res.actionUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                                Spacer(Modifier.height(6.dp))
+                                                OblivionButton(
+                                                    onClick = {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                        }
+                                                    },
+                                                    containerColor = CvCrimson,
+                                                    contentColor = CvParchmentLight,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Text(
+                                                        text = res.actionLabel ?: "Open in Browser",
+                                                        fontFamily = FontFamily.Serif,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp,
+                                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1287,6 +1308,39 @@ internal fun ClairvoyanceSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Copy SHA-1", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OblivionButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/apis/library/tasks.googleapis.com")),
+                                    )
+                                }
+                            },
+                            containerColor = CvParchment,
+                            contentColor = CvObsidian,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Enable Tasks API", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.padding(vertical = 7.dp))
+                        }
+                        OblivionButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/apis/library/gmail.googleapis.com")),
+                                    )
+                                }
+                            },
+                            containerColor = CvParchment,
+                            contentColor = CvObsidian,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Enable Gmail API", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.padding(vertical = 7.dp))
+                        }
                     }
                     OblivionButton(
                         onClick = {

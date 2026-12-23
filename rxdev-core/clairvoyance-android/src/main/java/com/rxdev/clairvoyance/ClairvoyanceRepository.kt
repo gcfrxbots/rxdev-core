@@ -18,6 +18,7 @@ import androidx.core.content.FileProvider
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
 import com.keepebble.core.clairvoyance.OsmPlacesClient
 import com.keepebble.core.questlog.GeminiLocationClient
+import com.keepebble.core.questlog.GoogleApiDisabledException
 import com.keepebble.core.questlog.GoogleTasksAuthException
 import com.keepebble.core.questlog.GoogleTasksScopeException
 import com.keepebble.core.questlog.TodoIntegrationsClient
@@ -56,6 +57,8 @@ data class IntegrationTestResult(
     val status: IntegrationTestStatus,
     val detail: String,
     val latencyMs: Long = 0L,
+    val actionUrl: String? = null,
+    val actionLabel: String? = null,
 )
 
 data class CvUiState(
@@ -507,7 +510,9 @@ class ClairvoyanceRepository(
                         if (res.isFailure) {
                             val err = res.exceptionOrNull()
                             val msg = err?.message.orEmpty()
-                            if (err is GoogleTasksScopeException ||
+                            if (err is GoogleApiDisabledException) {
+                                errors.add("Tasks: ${err.message}")
+                            } else if (err is GoogleTasksScopeException ||
                                 msg.contains("insufficient authentication scopes", ignoreCase = true) ||
                                 msg.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true)
                             ) {
@@ -1100,16 +1105,25 @@ class ClairvoyanceRepository(
             val st = store.load()
             val sms = if (st.smsContextEnabled) ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext) else emptyList()
             val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
-            val gmailTok = if (st.gmailContextEnabled && st.googleSignedIn) {
-                resolveGoogleToken(GoogleAuthManager.SCOPE_GMAIL_READONLY, st)
+            val gmailRes = if (st.gmailContextEnabled && st.googleSignedIn) {
+                withGoogleAutoRefresh(
+                    requiredScope = GoogleAuthManager.SCOPE_GMAIL_READONLY,
+                    st = st,
+                    call = { tok -> geminiClient.fetchRecentGmailSnippetsResult(tok, maxMessages = 15) },
+                    isAuthFailure = { err -> isGoogleAuthError(err) },
+                )
             } else null
-            val gmail = if (st.gmailContextEnabled && !gmailTok.isNullOrBlank()) {
-                geminiClient.fetchRecentGmailSnippets(gmailTok, maxMessages = 15)
-            } else emptyList()
+            val gmail = gmailRes?.getOrNull().orEmpty()
+            val gmailErr = gmailRes?.exceptionOrNull()
             val calTitles = _uiState.value.quests.filter { it.source == "calendar" }.map { "${it.title} (${it.dueLabel})" }
             val nearLat = _uiState.value.userLat ?: st.homeLocation?.lat
             val nearLon = _uiState.value.userLon ?: st.homeLocation?.lon
             val learned = st.preferredCategoryPlaces.values.map { it.label }
+
+            if (sms.isEmpty() && gmail.isEmpty() && calTitles.isEmpty() && gmailErr != null) {
+                _uiState.update { it.copy(oracleLoading = false, errorText = gmailErr.message) }
+                return@launch
+            }
 
             val res = geminiClient.recommendQuests(
                 apiKey = key,
@@ -1477,13 +1491,37 @@ class ClairvoyanceRepository(
             val lat = loc?.latitude ?: st.homeLocation?.lat ?: 37.7749
             val lon = loc?.longitude ?: st.homeLocation?.lon ?: -122.4194
 
-            suspend fun timed(name: String, block: suspend () -> Pair<IntegrationTestStatus, String>): IntegrationTestResult {
+            data class IntegrationOutcome(
+                val status: IntegrationTestStatus,
+                val detail: String,
+                val actionUrl: String? = null,
+                val actionLabel: String? = null,
+            )
+
+            suspend fun timedOutcome(name: String, block: suspend () -> IntegrationOutcome): IntegrationTestResult {
                 val t0 = System.currentTimeMillis()
-                val (status, detail) = runCatching { block() }.getOrElse { err ->
-                    IntegrationTestStatus.FAIL to (err.message ?: err.javaClass.simpleName)
+                val outcome = runCatching { block() }.getOrElse { err ->
+                    if (err is GoogleApiDisabledException) {
+                        IntegrationOutcome(IntegrationTestStatus.FAIL, err.message ?: "API disabled", err.activationUrl, "Enable API in Google Cloud")
+                    } else {
+                        IntegrationOutcome(IntegrationTestStatus.FAIL, err.message ?: err.javaClass.simpleName)
+                    }
                 }
-                return IntegrationTestResult(name, status, detail, System.currentTimeMillis() - t0)
+                return IntegrationTestResult(
+                    name = name,
+                    status = outcome.status,
+                    detail = outcome.detail,
+                    latencyMs = System.currentTimeMillis() - t0,
+                    actionUrl = outcome.actionUrl,
+                    actionLabel = outcome.actionLabel,
+                )
             }
+
+            suspend fun timed(name: String, block: suspend () -> Pair<IntegrationTestStatus, String>): IntegrationTestResult =
+                timedOutcome(name) {
+                    val (status, detail) = block()
+                    IntegrationOutcome(status, detail)
+                }
 
             fun publish(result: IntegrationTestResult) {
                 _uiState.update { cur ->
@@ -1513,9 +1551,9 @@ class ClairvoyanceRepository(
                 }
                 launch {
                     publish(
-                        timed("Google Tasks") {
+                        timedOutcome("Google Tasks") {
                             if (!st.googleSignedIn) {
-                                IntegrationTestStatus.WARN to "Sign in with Google in Keys"
+                                IntegrationOutcome(IntegrationTestStatus.WARN, "Sign in with Google in Keys")
                             } else {
                                 val res = withGoogleAutoRefresh(
                                     requiredScope = GoogleAuthManager.SCOPE_TASKS,
@@ -1524,11 +1562,17 @@ class ClairvoyanceRepository(
                                     isAuthFailure = { err -> isGoogleAuthError(err) },
                                 )
                                 if (res == null) {
-                                    IntegrationTestStatus.WARN to "Tasks scope not granted (tap Update Scopes)"
+                                    IntegrationOutcome(IntegrationTestStatus.WARN, "Tasks scope not granted (tap Update Scopes)")
                                 } else {
                                     res.fold(
-                                        onSuccess = { IntegrationTestStatus.OK to "Returned ${it.size} active task(s)" },
-                                        onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                        onSuccess = { IntegrationOutcome(IntegrationTestStatus.OK, "Returned ${it.size} active task(s)") },
+                                        onFailure = { err ->
+                                            if (err is GoogleApiDisabledException) {
+                                                IntegrationOutcome(IntegrationTestStatus.FAIL, err.message ?: "API disabled", err.activationUrl, "Enable API in Google Cloud")
+                                            } else {
+                                                IntegrationOutcome(IntegrationTestStatus.FAIL, err.message ?: "Failed")
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -1537,9 +1581,9 @@ class ClairvoyanceRepository(
                 }
                 launch {
                     publish(
-                        timed("Gmail (Oracle)") {
+                        timedOutcome("Gmail (Oracle)") {
                             if (!st.googleSignedIn) {
-                                IntegrationTestStatus.WARN to "Sign in with Google in Keys"
+                                IntegrationOutcome(IntegrationTestStatus.WARN, "Sign in with Google in Keys")
                             } else {
                                 val res = withGoogleAutoRefresh(
                                     requiredScope = GoogleAuthManager.SCOPE_GMAIL_READONLY,
@@ -1548,11 +1592,17 @@ class ClairvoyanceRepository(
                                     isAuthFailure = { err -> isGoogleAuthError(err) },
                                 )
                                 if (res == null) {
-                                    IntegrationTestStatus.WARN to "Gmail scope not granted (tap Update Scopes)"
+                                    IntegrationOutcome(IntegrationTestStatus.WARN, "Gmail scope not granted (tap Update Scopes)")
                                 } else {
                                     res.fold(
-                                        onSuccess = { IntegrationTestStatus.OK to it },
-                                        onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                        onSuccess = { IntegrationOutcome(IntegrationTestStatus.OK, it) },
+                                        onFailure = { err ->
+                                            if (err is GoogleApiDisabledException) {
+                                                IntegrationOutcome(IntegrationTestStatus.FAIL, err.message ?: "API disabled", err.activationUrl, "Enable API in Google Cloud")
+                                            } else {
+                                                IntegrationOutcome(IntegrationTestStatus.FAIL, err.message ?: "Failed")
+                                            }
+                                        },
                                     )
                                 }
                             }

@@ -184,4 +184,30 @@ class QuestLogTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `TodoIntegrationsClient throws GoogleApiDisabledException with activationUrl on 403 SERVICE_DISABLED`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(
+                MockResponse().setResponseCode(403).setBody(
+                    """{"error":{"code":403,"message":"Google Tasks API has not been used in project 574127010639 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/tasks.googleapis.com/overview?project=574127010639 then retry.","status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}""",
+                ),
+            )
+            val client = TodoIntegrationsClient(
+                googleTasksBaseUrl = server.url("").toString().trimEnd('/'),
+            )
+            val res = client.fetchGoogleTasks("valid_tok")
+            assertTrue(res.isFailure)
+            val ex = res.exceptionOrNull() as GoogleApiDisabledException
+            assertEquals("574127010639", ex.projectId)
+            assertEquals(
+                "https://console.developers.google.com/apis/api/tasks.googleapis.com/overview?project=574127010639",
+                ex.activationUrl,
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
 }

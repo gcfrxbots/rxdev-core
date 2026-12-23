@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T01:03:07Z",
+    "updatedAtUtc":  "2026-12-23T01:28:30Z",
     "core":  {
                  "versionCode":  43,
                  "versionName":  "2.0.3",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  17,
-                              "versionName":  "2.7.0",
+                              "versionCode":  18,
+                              "versionName":  "2.7.1",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "af35382d49161e64f8394101a2d7b736c48e8d5d31f857af075521de16c67ec2",
-                              "sizeBytes":  13990342,
-                              "notes":  "Add Import Filters (Tasks, Calendar Events, Reminders, All-Day \u0026 Holidays) and per-calendar toggles under Settings -\u003e Sources; disabling a source/type/calendar immediately removes its quests from the Quest Log and Pebble"
+                              "sha256":  "1b71507310ed59fb3cd39b92173aeea6ffc6a104fd7c5b1c92026d63b298ad77",
+                              "sizeBytes":  14006726,
+                              "notes":  "Fix Gemini Interactions API steps[] parser + generateContent fallback, and add 1-tap Enable API links for Google Tasks \u0026 Gmail 403 SERVICE_DISABLED"
                           }
                       ],
     "watchapps":  [
@@ -70,7 +70,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
                           "sha256":  "321bdd585d83a974489b1aaec3cd7a5d4785f542e690a704986791beeb5ea47c",
                           "sizeBytes":  47822,
-                          "notes":  "Clairvoyance Pebble v2.10.1: no startup animation, Home pin, direct icon tap, 2s auto-recenter"
+                          "notes":  "Clairvoyance watchapp release"
                       }
                   ]
 }

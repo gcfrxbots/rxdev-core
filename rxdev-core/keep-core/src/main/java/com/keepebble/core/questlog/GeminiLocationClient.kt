@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -142,9 +144,14 @@ class GeminiLocationClient(
     suspend fun fetchRecentGmailSnippets(
         gmailBearerToken: String,
         maxMessages: Int = 12,
-    ): List<String> = withContext(Dispatchers.IO) {
+    ): List<String> = fetchRecentGmailSnippetsResult(gmailBearerToken, maxMessages).getOrDefault(emptyList())
+
+    suspend fun fetchRecentGmailSnippetsResult(
+        gmailBearerToken: String,
+        maxMessages: Int = 12,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
         val token = gmailBearerToken.trim()
-        if (token.isEmpty()) return@withContext emptyList()
+        if (token.isEmpty()) return@withContext Result.success(emptyList())
         val encodedQuery = URLEncoder.encode("in:inbox category:primary -category:promotions -category:social", "UTF-8")
         val listReq = Request.Builder()
             .url("$gmailBaseUrl/messages?q=$encodedQuery&maxResults=$maxMessages")
@@ -153,16 +160,33 @@ class GeminiLocationClient(
         val ids = mutableListOf<String>()
         try {
             http.newCall(listReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["messages"]?.jsonArray
-                    ?: return@withContext emptyList()
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext when {
+                        resp.code == 401 -> Result.failure(
+                            IllegalStateException("Gmail HTTP 401: Token expired"),
+                        )
+                        resp.code == 403 -> {
+                            parseGoogleServiceDisabledError(raw, "Gmail API", "gmail.googleapis.com")
+                                ?.let { return@withContext Result.failure(it) }
+                            if (raw.contains("insufficient", ignoreCase = true)) {
+                                Result.failure(IllegalStateException("Missing gmail.readonly scope (HTTP 403)."))
+                            } else {
+                                Result.failure(IllegalStateException("Gmail HTTP 403: ${raw.take(120)}"))
+                            }
+                        }
+                        else -> Result.failure(IllegalStateException("Gmail HTTP ${resp.code}"))
+                    }
+                }
+                val arr = json.parseToJsonElement(raw).jsonObject["messages"]?.jsonArray
+                    ?: return@withContext Result.success(emptyList())
                 for (el in arr) {
                     val id = el.jsonObject["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     if (id.isNotBlank()) ids.add(id)
                 }
             }
-        } catch (_: Throwable) {
-            return@withContext emptyList()
+        } catch (t: Throwable) {
+            return@withContext Result.failure(t)
         }
         val snippets = mutableListOf<String>()
         for (id in ids.take(maxMessages)) {
@@ -195,7 +219,7 @@ class GeminiLocationClient(
             } catch (_: Throwable) {
             }
         }
-        snippets
+        Result.success(snippets)
     }
 
     suspend fun inferLocations(
@@ -421,8 +445,11 @@ class GeminiLocationClient(
             prompt = prompt,
         )
         if (interactionsRes.isSuccess) {
-            val parsed = parser(interactionsRes.getOrDefault("[]"))
-            if (parsed.isNotEmpty()) return Result.success(parsed)
+            val txt = interactionsRes.getOrDefault("").trim()
+            if (txt.isNotEmpty()) {
+                val parsed = parser(txt)
+                if (parsed.isNotEmpty()) return Result.success(parsed)
+            }
         }
 
         val primary = callGeminiEndpoint(
@@ -431,7 +458,7 @@ class GeminiLocationClient(
             prompt = prompt,
         )
         if (primary.isSuccess) {
-            return Result.success(parser(primary.getOrDefault("[]")))
+            return Result.success(parser(primary.getOrDefault("")))
         }
         return if (interactionsRes.isSuccess) Result.success(emptyList()) else Result.failure(primary.exceptionOrNull()!!)
     }
@@ -455,11 +482,13 @@ class GeminiLocationClient(
             prompt = prompt,
         )
         if (interRes.isSuccess) {
-            val txt = interRes.getOrDefault("")
+            val txt = interRes.getOrDefault("").trim()
             if (txt.contains("PONG", ignoreCase = true) || txt.contains("\"ok\"", ignoreCase = true)) {
                 return@withContext Result.success("Replied OK via Interactions API ($model)")
             }
-            return@withContext Result.failure(IllegalStateException("Unexpected reply from Interactions API: ${txt.take(120)}"))
+            if (txt.isNotEmpty()) {
+                return@withContext Result.failure(IllegalStateException("Unexpected reply from Interactions API: ${txt.take(120)}"))
+            }
         }
 
         val genRes = callGeminiEndpoint(
@@ -468,11 +497,11 @@ class GeminiLocationClient(
             prompt = prompt,
         )
         if (genRes.isSuccess) {
-            val txt = genRes.getOrDefault("")
+            val txt = genRes.getOrDefault("").trim()
             if (txt.contains("PONG", ignoreCase = true) || txt.contains("\"ok\"", ignoreCase = true)) {
                 return@withContext Result.success("Replied OK via generateContent ($model)")
             }
-            return@withContext Result.failure(IllegalStateException("Unexpected reply from Gemini: ${txt.take(120)}"))
+            return@withContext Result.failure(IllegalStateException("Unexpected reply from Gemini: ${txt.ifEmpty { "(empty)" }.take(120)}"))
         }
 
         Result.failure(genRes.exceptionOrNull() ?: interRes.exceptionOrNull() ?: IllegalStateException("Gemini test failed"))
@@ -496,11 +525,17 @@ class GeminiLocationClient(
                 if (!resp.isSuccessful) {
                     return@withContext when {
                         resp.code == 401 -> Result.failure(
-                            IllegalStateException("Token expired or invalid (HTTP 401). Paste a fresh OAuth token."),
+                            IllegalStateException("Google session expired or invalid (HTTP 401). Tap Update Scopes in Settings → Keys."),
                         )
-                        resp.code == 403 && raw.contains("insufficient", ignoreCase = true) -> Result.failure(
-                            IllegalStateException("Missing gmail.readonly scope (HTTP 403)."),
-                        )
+                        resp.code == 403 -> {
+                            parseGoogleServiceDisabledError(raw, "Gmail API", "gmail.googleapis.com")
+                                ?.let { return@withContext Result.failure(it) }
+                            if (raw.contains("insufficient", ignoreCase = true)) {
+                                Result.failure(IllegalStateException("Missing gmail.readonly scope (HTTP 403)."))
+                            } else {
+                                Result.failure(IllegalStateException("Gmail HTTP 403: ${raw.take(120)}"))
+                            }
+                        }
                         else -> Result.failure(IllegalStateException("Gmail HTTP ${resp.code}: ${raw.take(120)}"))
                     }
                 }
@@ -697,37 +732,131 @@ class GeminiLocationClient(
         """.trimIndent()
     }
 
+    private fun extractStepOrItemText(obj: JsonObject): String {
+        val type = runCatching { obj["type"]?.jsonPrimitive?.contentOrNull?.lowercase() }.getOrNull()
+        if (type == "thought") return ""
+        val sb = StringBuilder()
+        val directText = runCatching { obj["text"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+        if (!directText.isNullOrBlank()) {
+            sb.append(directText)
+        }
+        val contentEl = obj["content"]
+        when (contentEl) {
+            is JsonPrimitive -> {
+                val t = contentEl.contentOrNull
+                if (!t.isNullOrBlank()) sb.append(t)
+            }
+            is JsonArray -> {
+                for (c in contentEl) {
+                    val cObj = runCatching { c.jsonObject }.getOrNull()
+                    if (cObj != null) {
+                        val cType = runCatching { cObj["type"]?.jsonPrimitive?.contentOrNull?.lowercase() }.getOrNull()
+                        if (cType == "thought") continue
+                        val cText = runCatching { cObj["text"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                        if (!cText.isNullOrEmpty()) sb.append(cText)
+                    } else {
+                        val cPrim = runCatching { c.jsonPrimitive.contentOrNull }.getOrNull()
+                        if (!cPrim.isNullOrEmpty()) sb.append(cPrim)
+                    }
+                }
+            }
+            is JsonObject -> {
+                val cText = runCatching { contentEl["text"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                if (!cText.isNullOrBlank()) sb.append(cText)
+                val parts = runCatching { contentEl["parts"]?.jsonArray }.getOrNull()
+                if (parts != null) {
+                    for (p in parts) {
+                        val pObj = runCatching { p.jsonObject }.getOrNull() ?: continue
+                        val isThought = runCatching { pObj["thought"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() }.getOrNull() == true
+                        if (isThought) continue
+                        val pText = runCatching { pObj["text"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                        if (!pText.isNullOrEmpty()) sb.append(pText)
+                    }
+                }
+            }
+            null -> Unit
+        }
+        return sb.toString().trim()
+    }
+
     internal fun extractInteractionText(rawResponse: String): String {
-        val root = runCatching { json.parseToJsonElement(rawResponse).jsonObject }.getOrNull() ?: return "[]"
-        val outputs = root["outputs"]?.jsonArray
+        val root = runCatching { json.parseToJsonElement(rawResponse).jsonObject }.getOrNull() ?: return ""
+
+        // 1) Current Interactions API schema: steps[]
+        val steps = runCatching { root["steps"]?.jsonArray }.getOrNull()
+        if (steps != null && steps.isNotEmpty()) {
+            val preferredTypes = setOf("model_output", "output", "model", "assistant")
+            val skipTypes = setOf("thought", "user_input", "system_input", "function_call", "function_result", "tool_call", "tool_result")
+            val preferredSb = StringBuilder()
+            val fallbackSb = StringBuilder()
+            for (step in steps) {
+                val obj = runCatching { step.jsonObject }.getOrNull() ?: continue
+                val type = runCatching { obj["type"]?.jsonPrimitive?.contentOrNull?.lowercase() }.getOrNull()
+                val txt = extractStepOrItemText(obj)
+                if (txt.isEmpty()) continue
+                if (type in preferredTypes) {
+                    preferredSb.append(txt)
+                } else if (type !in skipTypes) {
+                    fallbackSb.append(txt)
+                }
+            }
+            val preferred = preferredSb.toString().trim()
+            if (preferred.isNotEmpty()) return preferred
+            val fallback = fallbackSb.toString().trim()
+            if (fallback.isNotEmpty()) return fallback
+        }
+
+        // 2) Top-level output_text / output convenience fields
+        val outputText = runCatching { root["output_text"]?.jsonPrimitive?.contentOrNull?.trim() }.getOrNull()
+        if (!outputText.isNullOrEmpty()) return outputText
+        when (val outputEl = root["output"]) {
+            is JsonPrimitive -> {
+                val t = outputEl.contentOrNull?.trim()
+                if (!t.isNullOrEmpty()) return t
+            }
+            is JsonObject -> {
+                val t = extractStepOrItemText(outputEl)
+                if (t.isNotEmpty()) return t
+            }
+            is JsonArray -> {
+                val sb = StringBuilder()
+                for (item in outputEl) {
+                    val obj = runCatching { item.jsonObject }.getOrNull() ?: continue
+                    sb.append(extractStepOrItemText(obj))
+                }
+                val t = sb.toString().trim()
+                if (t.isNotEmpty()) return t
+            }
+            null -> Unit
+        }
+
+        // 3) Legacy outputs[] schema (backward compatibility)
+        val outputs = runCatching { root["outputs"]?.jsonArray }.getOrNull()
         if (outputs != null && outputs.isNotEmpty()) {
             val sb = StringBuilder()
             for (out in outputs) {
                 val obj = runCatching { out.jsonObject }.getOrNull() ?: continue
-                val t = obj["text"]?.jsonPrimitive?.contentOrNull
-                if (!t.isNullOrBlank()) {
-                    sb.append(t)
-                    continue
-                }
-                val content = obj["content"]?.jsonArray
-                if (content != null) {
-                    for (c in content) {
-                        sb.append(c.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                    }
-                }
+                sb.append(extractStepOrItemText(obj))
             }
             val res = sb.toString().trim()
             if (res.isNotEmpty()) return res
         }
+
+        // 4) Fallback to generateContent candidates[] shape
         return extractCandidateText(rawResponse)
     }
 
     internal fun extractCandidateText(rawResponse: String): String {
-        val root = runCatching { json.parseToJsonElement(rawResponse).jsonObject }.getOrNull() ?: return "[]"
-        val candidates = root["candidates"]?.jsonArray ?: return "[]"
-        val first = candidates.firstOrNull()?.jsonObject ?: return "[]"
-        val parts = first["content"]?.jsonObject?.get("parts")?.jsonArray ?: return "[]"
-        return parts.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }.trim()
+        val root = runCatching { json.parseToJsonElement(rawResponse).jsonObject }.getOrNull() ?: return ""
+        val candidates = runCatching { root["candidates"]?.jsonArray }.getOrNull() ?: return ""
+        val first = runCatching { candidates.firstOrNull()?.jsonObject }.getOrNull() ?: return ""
+        val parts = runCatching { first["content"]?.jsonObject?.get("parts")?.jsonArray }.getOrNull() ?: return ""
+        return parts.mapNotNull { part ->
+            val pObj = runCatching { part.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val isThought = runCatching { pObj["thought"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() }.getOrNull() == true
+            if (isThought) return@mapNotNull null
+            runCatching { pObj["text"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+        }.joinToString("").trim()
     }
 
     internal fun parseInferredLocations(jsonText: String): List<InferredLocation> {

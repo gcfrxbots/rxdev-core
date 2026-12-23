@@ -27,6 +27,47 @@ class GoogleTasksScopeException(message: String) : IOException(message)
 
 class GoogleTasksAuthException(message: String) : IOException(message)
 
+class GoogleApiDisabledException(
+    message: String,
+    val activationUrl: String,
+    val projectId: String? = null,
+) : IOException(message)
+
+internal fun parseGoogleServiceDisabledError(
+    raw: String,
+    apiDisplayName: String,
+    defaultServiceHost: String,
+): GoogleApiDisabledException? {
+    val isDisabled = raw.contains("SERVICE_DISABLED", ignoreCase = true) ||
+        raw.contains("has not been used in project", ignoreCase = true) ||
+        raw.contains("it is disabled", ignoreCase = true)
+    if (!isDisabled) return null
+
+    val projectId = Regex("""(?:project\s+|projects/)(\d+)""", RegexOption.IGNORE_CASE)
+        .find(raw)
+        ?.groupValues
+        ?.getOrNull(1)
+    val extractedUrl = Regex("""https://console\.(?:developers|cloud)\.google\.com/apis/[^\s"\\]+""")
+        .find(raw)
+        ?.value
+    val activationUrl = extractedUrl
+        ?: if (projectId != null) {
+            "https://console.developers.google.com/apis/api/$defaultServiceHost/overview?project=$projectId"
+        } else {
+            "https://console.cloud.google.com/apis/library/$defaultServiceHost"
+        }
+    val message = if (projectId != null) {
+        "$apiDisplayName is not enabled in Google Cloud project $projectId. Tap 'Enable API in Google Cloud' below, wait ~1 minute, then retry."
+    } else {
+        "$apiDisplayName is not enabled in your Google Cloud project. Tap 'Enable API in Google Cloud' below, wait ~1 minute, then retry."
+    }
+    return GoogleApiDisabledException(
+        message = message,
+        activationUrl = activationUrl,
+        projectId = projectId,
+    )
+}
+
 /**
  * HTTP client for Todoist REST v2, TickTick Open API v1, and Google Tasks API v1.
  * All calls use direct user API/OAuth tokens stored encrypted on the phone.
@@ -226,6 +267,7 @@ class TodoIntegrationsClient(
             val listIds = httpClient.newCall(listsReq).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
+                    parseGoogleServiceDisabledError(raw, "Google Tasks API", "tasks.googleapis.com")?.let { throw it }
                     if (res.code == 403 &&
                         (raw.contains("insufficient", ignoreCase = true) ||
                             raw.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true))
@@ -315,7 +357,11 @@ class TodoIntegrationsClient(
                 .patch(body)
                 .build()
             httpClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) throw IOException("Google Tasks patch HTTP ${res.code}")
+                if (!res.isSuccessful) {
+                    val raw = res.body?.string().orEmpty()
+                    parseGoogleServiceDisabledError(raw, "Google Tasks API", "tasks.googleapis.com")?.let { throw it }
+                    throw IOException("Google Tasks patch HTTP ${res.code}")
+                }
             }
             Result.success(Unit)
         } catch (ce: CancellationException) {
