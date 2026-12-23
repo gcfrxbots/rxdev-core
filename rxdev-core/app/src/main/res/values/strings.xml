@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">RxDev Core</string>
+    <string name="accessibility_service_description">Enables Shutterbeam live viewfinder/shutter control and Clairvoyance Google Maps destination sync for your Pebble watch.</string>
+</resources>

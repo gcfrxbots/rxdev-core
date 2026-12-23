@@ -25,7 +25,7 @@
     },
     "companionApp": {
       "android": {
-        "url": "https://github.com/keepebble/keepebble",
+        "url": "https://github.com/gcfrxbots/rxdev-core",
         "apps": [
           {
             "package": "com.keepebble.companion"

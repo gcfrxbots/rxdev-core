@@ -14,10 +14,15 @@ typedef struct {
 
 static ClairvoyanceDataCb s_data_cb = NULL;
 static ClairvoyanceHeadingCb s_heading_cb = NULL;
+static ClairvoyanceXpCb s_xp_cb = NULL;
+static ClairvoyanceOracleCb s_oracle_cb = NULL;
+static ClairvoyanceVoicePreviewCb s_voice_cb = NULL;
+static ClairvoyanceSendFailCb s_send_fail_cb = NULL;
 static OutboxItem s_queue[OUTBOX_CAP];
 static uint8_t s_q_count = 0;
 static bool s_in_flight = false;
 static AppTimer *s_retry_timer = NULL;
+static char s_voice_payload[160];
 
 static int32_t tuple_to_i32(const Tuple *t) {
   if (!t) return 0;
@@ -62,7 +67,9 @@ static void dispatch_next(void) {
       head->retries_left--;
       s_retry_timer = app_timer_register(60, retry_cb, NULL);
     } else {
+      uint8_t failed_type = head->msg_type;
       pop_head();
+      if (s_send_fail_cb) s_send_fail_cb(failed_type);
       dispatch_next();
     }
     return;
@@ -77,6 +84,16 @@ static void dispatch_next(void) {
     dict_write_uint8(iter, KEY_MAX_POIS, (uint8_t)head->arg);
   } else if (head->msg_type == MSG_W2P_SET_HEADING_MODE) {
     dict_write_uint8(iter, KEY_HEADING_MODE, (uint8_t)head->arg);
+  } else if (head->msg_type == MSG_W2P_SET_ACTIVE_QUEST ||
+             head->msg_type == MSG_W2P_COMPLETE_QUEST ||
+             head->msg_type == MSG_W2P_ACCEPT_ORACLE ||
+             head->msg_type == MSG_W2P_DISMISS_ORACLE ||
+             head->msg_type == MSG_W2P_ABANDON_QUEST) {
+    dict_write_uint8(iter, KEY_QUEST_INDEX, (uint8_t)head->arg);
+  } else if (head->msg_type == MSG_W2P_VOICE_QUEST) {
+    dict_write_cstring(iter, KEY_TEXT, s_voice_payload);
+  } else if (head->msg_type == MSG_W2P_COMPASS_CALIB) {
+    dict_write_uint8(iter, KEY_STATUS, (uint8_t)head->arg);
   }
   s_in_flight = true;
   if (app_message_outbox_send() != APP_MSG_OK) {
@@ -85,7 +102,9 @@ static void dispatch_next(void) {
       head->retries_left--;
       s_retry_timer = app_timer_register(60, retry_cb, NULL);
     } else {
+      uint8_t failed_type = head->msg_type;
       pop_head();
+      if (s_send_fail_cb) s_send_fail_cb(failed_type);
       dispatch_next();
     }
   }
@@ -168,9 +187,11 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
 
       Tuple *hdg_t = dict_find(iter, KEY_PHONE_HEADING);
       if (hdg_t) {
-        uint16_t hdg = (uint16_t)((tuple_to_i32(hdg_t) % 360 + 360) % 360);
-        poi_store_set_phone_heading(hdg);
-        if (s_heading_cb) s_heading_cb(hdg);
+        int32_t raw = tuple_to_i32(hdg_t);
+        bool needs_calib = (raw & PHONE_HEADING_CALIB_FLAG) != 0;
+        uint16_t hdg = (uint16_t)(((raw & 0x0FFF) % 360 + 360) % 360);
+        poi_store_set_phone_heading(hdg, needs_calib);
+        if (s_heading_cb) s_heading_cb(hdg, needs_calib);
       }
       if (s_data_cb) s_data_cb();
       break;
@@ -179,9 +200,11 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
     case MSG_P2W_HEADING: {
       Tuple *hdg_t = dict_find(iter, KEY_PHONE_HEADING);
       if (hdg_t) {
-        uint16_t hdg = (uint16_t)((tuple_to_i32(hdg_t) % 360 + 360) % 360);
-        poi_store_set_phone_heading(hdg);
-        if (s_heading_cb) s_heading_cb(hdg);
+        int32_t raw = tuple_to_i32(hdg_t);
+        bool needs_calib = (raw & PHONE_HEADING_CALIB_FLAG) != 0;
+        uint16_t hdg = (uint16_t)(((raw & 0x0FFF) % 360 + 360) % 360);
+        poi_store_set_phone_heading(hdg, needs_calib);
+        if (s_heading_cb) s_heading_cb(hdg, needs_calib);
       }
       break;
     }
@@ -192,6 +215,86 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       uint8_t code = st_t ? (uint8_t)tuple_to_i32(st_t) : STATUS_READY;
       poi_store_set_status(code, txt_t ? txt_t->value->cstring : "");
       if (s_data_cb) s_data_cb();
+      break;
+    }
+
+    case MSG_P2W_QUEST_BATCH: {
+      Tuple *b_t = dict_find(iter, KEY_QUEST_BATCH);
+      Tuple *a_t = dict_find(iter, KEY_BATCH_APPEND);
+      if (b_t && b_t->type == TUPLE_BYTE_ARRAY) {
+        poi_store_unpack_quests(b_t->value->data, b_t->length, a_t && tuple_to_i32(a_t) != 0);
+        if (s_data_cb) s_data_cb();
+      }
+      break;
+    }
+
+    case MSG_P2W_XP_STATE: {
+      Tuple *lvl_t = dict_find(iter, KEY_XP_LEVEL);
+      Tuple *tot_t = dict_find(iter, KEY_XP_TOTAL);
+      Tuple *next_t = dict_find(iter, KEY_XP_GAIN);
+      poi_store_set_xp(
+          lvl_t ? (uint8_t)tuple_to_i32(lvl_t) : 1,
+          tot_t ? (uint16_t)tuple_to_i32(tot_t) : 0,
+          next_t ? (uint16_t)tuple_to_i32(next_t) : 500);
+      if (s_data_cb) s_data_cb();
+      break;
+    }
+
+    case MSG_P2W_XP_AWARDED: {
+      Tuple *gain_t = dict_find(iter, KEY_XP_GAIN);
+      Tuple *lvl_t = dict_find(iter, KEY_XP_LEVEL);
+      Tuple *tot_t = dict_find(iter, KEY_XP_TOTAL);
+      Tuple *imp_t = dict_find(iter, KEY_QUEST_IMPORTANCE);
+      uint16_t gain = gain_t ? (uint16_t)tuple_to_i32(gain_t) : 0;
+      uint8_t new_lvl = lvl_t ? (uint8_t)tuple_to_i32(lvl_t) : poi_store_get()->xp_level;
+      uint8_t imp = 0;
+      if (imp_t) {
+        int32_t raw_imp = tuple_to_i32(imp_t);
+        if (raw_imp >= 1 && raw_imp <= 5) imp = (uint8_t)raw_imp;
+      }
+      if (imp == 0) {
+        imp = (gain >= 2500) ? 5 : (gain >= 1600) ? 4 : (gain >= 900) ? 3 : (gain >= 400) ? 2 : 1;
+      }
+      if (tot_t) {
+        poi_store_set_xp(new_lvl, (uint16_t)tuple_to_i32(tot_t), poi_store_get()->xp_for_next);
+      }
+      if (s_xp_cb) s_xp_cb(gain, new_lvl, imp);
+      if (s_data_cb) s_data_cb();
+      break;
+    }
+
+    case MSG_P2W_ORACLE_ITEM: {
+      Tuple *idx_t = dict_find(iter, KEY_QUEST_INDEX);
+      Tuple *imp_t = dict_find(iter, KEY_QUEST_IMPORTANCE);
+      Tuple *t_t = dict_find(iter, KEY_TEXT);
+      Tuple *d_t = dict_find(iter, KEY_QUEST_DUE);
+      Tuple *l_t = dict_find(iter, KEY_QUEST_LOC);
+      uint8_t idx = idx_t ? (uint8_t)tuple_to_i32(idx_t) : 0;
+      if (idx == 0xFF) {
+        poi_store_set_oracle_empty(t_t ? t_t->value->cstring : "No new quests found");
+      } else {
+        poi_store_set_oracle_item(
+            idx,
+            imp_t ? (uint8_t)tuple_to_i32(imp_t) : 2,
+            t_t ? t_t->value->cstring : "",
+            d_t ? d_t->value->cstring : "",
+            l_t ? l_t->value->cstring : "Home");
+      }
+      if (s_oracle_cb) s_oracle_cb();
+      break;
+    }
+
+    case MSG_P2W_VOICE_PREVIEW: {
+      Tuple *imp_t = dict_find(iter, KEY_QUEST_IMPORTANCE);
+      Tuple *t_t = dict_find(iter, KEY_TEXT);
+      Tuple *d_t = dict_find(iter, KEY_QUEST_DUE);
+      Tuple *l_t = dict_find(iter, KEY_QUEST_LOC);
+      poi_store_set_voice_preview(
+          imp_t ? (uint8_t)tuple_to_i32(imp_t) : 2,
+          t_t ? t_t->value->cstring : "",
+          d_t ? d_t->value->cstring : "",
+          l_t ? l_t->value->cstring : "Home");
+      if (s_voice_cb) s_voice_cb();
       break;
     }
 
@@ -223,7 +326,9 @@ static void outbox_failed_cb(DictionaryIterator *iter, AppMessageResult reason, 
       s_retry_timer = app_timer_register(75, retry_cb, NULL);
     }
   } else {
+    uint8_t failed_type = (s_q_count > 0) ? s_queue[0].msg_type : 0;
     pop_head();
+    if (failed_type && s_send_fail_cb) s_send_fail_cb(failed_type);
     dispatch_next();
   }
 }
@@ -291,6 +396,57 @@ void comm_send_save_parking(void) {
   enqueue_msg(MSG_W2P_SAVE_PARKING, 0, 3);
 }
 
+void comm_set_heading_mode_noop(void) {}
+
+void comm_set_quest_callbacks(ClairvoyanceXpCb xp_cb, ClairvoyanceOracleCb oracle_cb, ClairvoyanceVoicePreviewCb voice_cb) {
+  s_xp_cb = xp_cb;
+  s_oracle_cb = oracle_cb;
+  s_voice_cb = voice_cb;
+}
+
+void comm_set_send_fail_cb(ClairvoyanceSendFailCb fail_cb) {
+  s_send_fail_cb = fail_cb;
+}
+
+void comm_send_set_active_quest(uint8_t quest_index) {
+  enqueue_msg(MSG_W2P_SET_ACTIVE_QUEST, quest_index, 3);
+}
+
+void comm_send_complete_quest(uint8_t quest_index) {
+  enqueue_msg(MSG_W2P_COMPLETE_QUEST, quest_index, 3);
+}
+
+void comm_send_consult_oracle(void) {
+  enqueue_msg(MSG_W2P_CONSULT_ORACLE, 0, 2);
+}
+
+void comm_send_accept_oracle(uint8_t oracle_index) {
+  enqueue_msg(MSG_W2P_ACCEPT_ORACLE, oracle_index, 3);
+}
+
+void comm_send_dismiss_oracle(uint8_t oracle_index) {
+  enqueue_msg(MSG_W2P_DISMISS_ORACLE, oracle_index, 3);
+}
+
+void comm_send_abandon_quest(uint8_t quest_index) {
+  enqueue_msg(MSG_W2P_ABANDON_QUEST, quest_index, 3);
+}
+
+void comm_send_voice_quest(const char *text) {
+  if (!text || !text[0]) return;
+  strncpy(s_voice_payload, text, sizeof(s_voice_payload) - 1);
+  s_voice_payload[sizeof(s_voice_payload) - 1] = '\0';
+  enqueue_msg(MSG_W2P_VOICE_QUEST, 0, 3);
+}
+
+void comm_send_confirm_voice_quest(void) {
+  enqueue_msg(MSG_W2P_CONFIRM_VOICE_QUEST, 0, 3);
+}
+
 void comm_send_set_heading_mode(uint8_t heading_mode) {
   enqueue_msg(MSG_W2P_SET_HEADING_MODE, heading_mode, 3);
+}
+
+void comm_send_compass_calib(bool needs_calib) {
+  enqueue_msg(MSG_W2P_COMPASS_CALIB, needs_calib ? 1 : 0, 1);
 }

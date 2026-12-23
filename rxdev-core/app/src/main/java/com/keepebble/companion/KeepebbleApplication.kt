@@ -1,0 +1,165 @@
+package com.keepebble.companion
+
+import android.app.Application
+import android.util.Log
+import com.keepebble.companion.clairvoyance.ClairvoyancePreferences
+import com.keepebble.companion.core.ClairvoyanceModule
+import com.keepebble.companion.core.KeepebbleModule
+import com.keepebble.companion.core.PebbleCoreRouter
+import com.keepebble.companion.core.QuestLogModule
+import com.keepebble.companion.core.ShutterbeamModule
+import com.keepebble.companion.data.CredentialStore
+import com.keepebble.companion.data.KeepRepository
+import com.keepebble.companion.pebble.EmulatorBridgeClient
+import com.keepebble.companion.pebble.KeepPeriodicSyncWorker
+import com.keepebble.companion.pebble.KeepSyncForegroundService
+import com.keepebble.companion.pebble.WatchMessageProcessor
+import com.keepebble.companion.pebble.WatchSyncDispatcher
+import com.keepebble.companion.questlog.QuestLogPreferences
+import com.keepebble.companion.shutterbeam.ShutterbeamPreferences
+import com.keepebble.companion.update.UpdateCheckWorker
+import com.keepebble.companion.update.UpdateManager
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+class KeepebbleApplication : Application() {
+    val applicationScope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.e(TAG, "Uncaught application coroutine error", err)
+        },
+    )
+
+    lateinit var credentialStore: CredentialStore
+        private set
+
+    lateinit var keepRepository: KeepRepository
+        private set
+
+    lateinit var shutterbeamPreferences: ShutterbeamPreferences
+        private set
+
+    lateinit var clairvoyancePreferences: ClairvoyancePreferences
+        private set
+
+    lateinit var questLogPreferences: QuestLogPreferences
+        private set
+
+    lateinit var emulatorBridgeClient: EmulatorBridgeClient
+        private set
+
+    lateinit var watchSyncDispatcher: WatchSyncDispatcher
+        private set
+
+    lateinit var watchMessageProcessor: WatchMessageProcessor
+        private set
+
+    lateinit var keepebbleModule: KeepebbleModule
+        private set
+
+    lateinit var shutterbeamModule: ShutterbeamModule
+        private set
+
+    lateinit var clairvoyanceModule: ClairvoyanceModule
+        private set
+
+    lateinit var questLogModule: QuestLogModule
+        private set
+
+    lateinit var pebbleCoreRouter: PebbleCoreRouter
+        private set
+
+    lateinit var updateManager: UpdateManager
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        credentialStore = CredentialStore(this)
+        shutterbeamPreferences = ShutterbeamPreferences(this)
+        clairvoyancePreferences = ClairvoyancePreferences(this)
+        questLogPreferences = QuestLogPreferences(this)
+        keepRepository = KeepRepository(
+            store = credentialStore,
+            externalScope = applicationScope,
+            onAuthStateChanged = { signedIn ->
+                if (signedIn) {
+                    KeepPeriodicSyncWorker.schedule(this)
+                } else {
+                    KeepPeriodicSyncWorker.cancel(this)
+                }
+            },
+        )
+        emulatorBridgeClient = EmulatorBridgeClient(scope = applicationScope).apply {
+            setBleThrottleBytesPerSec(shutterbeamPreferences.load().bleThrottleBytesPerSec)
+        }
+        watchSyncDispatcher = WatchSyncDispatcher(
+            context = this,
+            emulatorBridgeClient = emulatorBridgeClient,
+            syncIntervalProvider = { credentialStore.getWatchPreferences().syncIntervalSeconds },
+            kittyChanceBpsProvider = { credentialStore.getWatchPreferences().kittyChanceBps },
+        )
+        watchMessageProcessor = WatchMessageProcessor(
+            repository = keepRepository,
+            dispatcher = watchSyncDispatcher,
+            backgroundScope = applicationScope,
+        )
+
+        pebbleCoreRouter = PebbleCoreRouter(
+            scope = applicationScope,
+            onWatchSessionStarted = {
+                KeepSyncForegroundService.startWatchSession(this)
+            },
+            onAllWatchSessionsEnded = {
+                KeepSyncForegroundService.scheduleSessionStop(this)
+            },
+        )
+        keepebbleModule = KeepebbleModule(
+            repository = keepRepository,
+            processor = watchMessageProcessor,
+            scope = applicationScope,
+        )
+        shutterbeamModule = ShutterbeamModule(
+            context = this,
+            prefs = shutterbeamPreferences,
+            emulatorBridgeClient = emulatorBridgeClient,
+            scope = applicationScope,
+        )
+        clairvoyanceModule = ClairvoyanceModule(
+            context = this,
+            prefs = clairvoyancePreferences,
+            emulatorBridgeClient = emulatorBridgeClient,
+            scope = applicationScope,
+        )
+        questLogModule = QuestLogModule(
+            context = this,
+            prefs = questLogPreferences,
+            credentialStore = credentialStore,
+            clairvoyanceModule = clairvoyanceModule,
+            emulatorBridgeClient = emulatorBridgeClient,
+            scope = applicationScope,
+        )
+
+        pebbleCoreRouter.registerModule(keepebbleModule)
+        pebbleCoreRouter.registerModule(shutterbeamModule)
+
+        emulatorBridgeClient.attachProcessor(watchMessageProcessor)
+        emulatorBridgeClient.attachRouter(pebbleCoreRouter)
+
+        if (keepRepository.isSignedIn()) {
+            KeepPeriodicSyncWorker.schedule(this)
+            if (credentialStore.getWatchPreferences().keepAliveServiceEnabled) {
+                KeepSyncForegroundService.startAlwaysOn(this)
+            }
+        }
+
+        updateManager = UpdateManager(this)
+        if (updateManager.uiState.value.autoCheckEnabled) {
+            UpdateCheckWorker.schedule(this)
+        }
+    }
+
+    companion object {
+        private const val TAG = "RxDevPebbleCoreApp"
+    }
+}

@@ -1,10 +1,11 @@
 {
   "name": "clairvoyance",
   "author": "RxDev",
-  "version": "1.9.0",
+  "version": "2.10.20",
   "keywords": [
     "clairvoyance-app",
     "compass",
+    "quests",
     "skyrim",
     "rxdev"
   ],
@@ -23,10 +24,10 @@
     },
     "companionApp": {
       "android": {
-        "url": "https://github.com/gcfrxbots/rxdev-pebble-core",
+        "url": "https://github.com/gcfrxbots/rxdev-core",
         "apps": [
           {
-            "package": "com.keepebble.companion"
+            "package": "com.rxdev.clairvoyance"
           }
         ]
       }
@@ -44,16 +45,6 @@
           "type": "bitmap",
           "name": "IMAGE_POI_ATLAS",
           "file": "images/poi_atlas.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_QUEST_MARKER",
-          "file": "images/quest_marker.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_QUEST_MARKER_SMALL",
-          "file": "images/quest_marker_small.png"
         }
       ]
     }
