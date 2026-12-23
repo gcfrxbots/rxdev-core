@@ -171,6 +171,15 @@ class ClairvoyanceStore(context: Context) {
         return next
     }
 
+    fun loadCachedQuests(): List<CvQuest> {
+        val raw = prefs.getString(KEY_CACHED_QUESTS_JSON, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<CvQuest>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun saveCachedQuests(quests: List<CvQuest>) {
+        prefs.edit().putString(KEY_CACHED_QUESTS_JSON, json.encodeToString(quests)).apply()
+    }
+
     fun getToken(key: String): String? = securePrefs.getString(key, null)?.takeIf { it.isNotBlank() }
 
     fun saveToken(key: String, value: String?) {
@@ -190,6 +199,7 @@ class ClairvoyanceStore(context: Context) {
         private const val PREFS_NAME = "clairvoyance_store_prefs"
         private const val SECURE_PREFS_NAME = "clairvoyance_secure_tokens"
         private const val KEY_SETTINGS_JSON = "settings_json"
+        private const val KEY_CACHED_QUESTS_JSON = "cached_quests_json"
 
         const val TOKEN_GEMINI = "gemini"
         const val TOKEN_GMAIL = "gmail"

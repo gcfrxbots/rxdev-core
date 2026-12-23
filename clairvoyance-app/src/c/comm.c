@@ -92,6 +92,8 @@ static void dispatch_next(void) {
     dict_write_uint8(iter, KEY_QUEST_INDEX, (uint8_t)head->arg);
   } else if (head->msg_type == MSG_W2P_VOICE_QUEST) {
     dict_write_cstring(iter, KEY_TEXT, s_voice_payload);
+  } else if (head->msg_type == MSG_W2P_COMPASS_CALIB) {
+    dict_write_uint8(iter, KEY_STATUS, (uint8_t)head->arg);
   }
   s_in_flight = true;
   if (app_message_outbox_send() != APP_MSG_OK) {
@@ -185,9 +187,11 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
 
       Tuple *hdg_t = dict_find(iter, KEY_PHONE_HEADING);
       if (hdg_t) {
-        uint16_t hdg = (uint16_t)((tuple_to_i32(hdg_t) % 360 + 360) % 360);
-        poi_store_set_phone_heading(hdg);
-        if (s_heading_cb) s_heading_cb(hdg);
+        int32_t raw = tuple_to_i32(hdg_t);
+        bool needs_calib = (raw & PHONE_HEADING_CALIB_FLAG) != 0;
+        uint16_t hdg = (uint16_t)(((raw & 0x0FFF) % 360 + 360) % 360);
+        poi_store_set_phone_heading(hdg, needs_calib);
+        if (s_heading_cb) s_heading_cb(hdg, needs_calib);
       }
       if (s_data_cb) s_data_cb();
       break;
@@ -196,9 +200,11 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
     case MSG_P2W_HEADING: {
       Tuple *hdg_t = dict_find(iter, KEY_PHONE_HEADING);
       if (hdg_t) {
-        uint16_t hdg = (uint16_t)((tuple_to_i32(hdg_t) % 360 + 360) % 360);
-        poi_store_set_phone_heading(hdg);
-        if (s_heading_cb) s_heading_cb(hdg);
+        int32_t raw = tuple_to_i32(hdg_t);
+        bool needs_calib = (raw & PHONE_HEADING_CALIB_FLAG) != 0;
+        uint16_t hdg = (uint16_t)(((raw & 0x0FFF) % 360 + 360) % 360);
+        poi_store_set_phone_heading(hdg, needs_calib);
+        if (s_heading_cb) s_heading_cb(hdg, needs_calib);
       }
       break;
     }
@@ -238,12 +244,21 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       Tuple *gain_t = dict_find(iter, KEY_XP_GAIN);
       Tuple *lvl_t = dict_find(iter, KEY_XP_LEVEL);
       Tuple *tot_t = dict_find(iter, KEY_XP_TOTAL);
+      Tuple *imp_t = dict_find(iter, KEY_QUEST_IMPORTANCE);
       uint16_t gain = gain_t ? (uint16_t)tuple_to_i32(gain_t) : 0;
       uint8_t new_lvl = lvl_t ? (uint8_t)tuple_to_i32(lvl_t) : poi_store_get()->xp_level;
+      uint8_t imp = 0;
+      if (imp_t) {
+        int32_t raw_imp = tuple_to_i32(imp_t);
+        if (raw_imp >= 1 && raw_imp <= 5) imp = (uint8_t)raw_imp;
+      }
+      if (imp == 0) {
+        imp = (gain >= 2500) ? 5 : (gain >= 1600) ? 4 : (gain >= 900) ? 3 : (gain >= 400) ? 2 : 1;
+      }
       if (tot_t) {
         poi_store_set_xp(new_lvl, (uint16_t)tuple_to_i32(tot_t), poi_store_get()->xp_for_next);
       }
-      if (s_xp_cb) s_xp_cb(gain, new_lvl);
+      if (s_xp_cb) s_xp_cb(gain, new_lvl, imp);
       if (s_data_cb) s_data_cb();
       break;
     }
@@ -430,4 +445,8 @@ void comm_send_confirm_voice_quest(void) {
 
 void comm_send_set_heading_mode(uint8_t heading_mode) {
   enqueue_msg(MSG_W2P_SET_HEADING_MODE, heading_mode, 3);
+}
+
+void comm_send_compass_calib(bool needs_calib) {
+  enqueue_msg(MSG_W2P_COMPASS_CALIB, needs_calib ? 1 : 0, 1);
 }

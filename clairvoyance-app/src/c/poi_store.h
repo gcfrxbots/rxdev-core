@@ -55,6 +55,8 @@ typedef struct {
   uint8_t heading_mode;
   uint16_t phone_heading_deg;
   bool has_phone_heading;
+  bool phone_compass_needs_calib;
+  bool watch_compass_needs_calib;
   bool keep_backlight;
   uint8_t max_pois;
   uint8_t status_code;
@@ -82,5 +84,6 @@ void poi_store_set_heading_mode(uint8_t heading_mode);
 void poi_store_set_keep_backlight(bool enabled);
 void poi_store_set_state(int16_t declination_deg, uint16_t range_m,
                          uint8_t speed_tier, uint8_t heading_mode);
-void poi_store_set_phone_heading(uint16_t heading_deg);
+void poi_store_set_phone_heading(uint16_t heading_deg, bool needs_calib);
+void poi_store_set_watch_compass_calib(bool needs_calib);
 void poi_store_set_status(uint8_t status_code, const char *text);

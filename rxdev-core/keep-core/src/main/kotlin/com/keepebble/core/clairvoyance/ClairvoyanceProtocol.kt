@@ -61,6 +61,9 @@ object ClairvoyanceProtocol {
     const val MSG_W2P_CONFIRM_VOICE_QUEST: UByte = 16u
     const val MSG_W2P_DISMISS_ORACLE: UByte = 17u
     const val MSG_W2P_ABANDON_QUEST: UByte = 18u
+    const val MSG_W2P_COMPASS_CALIB: UByte = 19u
+
+    const val PHONE_HEADING_CALIB_FLAG: Int = 0x8000
 
     // Phone -> Watch opcodes
     const val MSG_P2W_POI_BATCH: UByte = 10u

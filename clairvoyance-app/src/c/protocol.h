@@ -46,6 +46,7 @@
 #define MSG_W2P_CONFIRM_VOICE_QUEST 16
 #define MSG_W2P_DISMISS_ORACLE      17
 #define MSG_W2P_ABANDON_QUEST       18
+#define MSG_W2P_COMPASS_CALIB       19
 
 // Phone -> Watch opcodes
 #define MSG_P2W_POI_BATCH     10
@@ -81,6 +82,10 @@
 #define COL_SLATE       GColorDarkGray                  // 0x555555 neutral muted text & compass bar
 #define COL_SLATE_LT    GColorLightGray                 // 0xAAAAAA subtle inactive trim
 #define COL_OBSIDIAN    GColorFromRGB(0x0C, 0x09, 0x10) // Crisp obsidian black #0C0910
+#define COL_DARK_RED    GColorBulgarianRose // Deep dark red #550000 for quest marker stroke
+
+// Packed calibration flag in KEY_PHONE_HEADING bit 15
+#define PHONE_HEADING_CALIB_FLAG 0x8000
 
 // Heading source modes
 #define HEADING_WATCH     0

@@ -165,9 +165,14 @@ void poi_store_set_state(int16_t declination_deg, uint16_t range_m,
   s_state.poi_gen++;
 }
 
-void poi_store_set_phone_heading(uint16_t heading_deg) {
+void poi_store_set_phone_heading(uint16_t heading_deg, bool needs_calib) {
   s_state.phone_heading_deg = heading_deg % 360;
   s_state.has_phone_heading = true;
+  s_state.phone_compass_needs_calib = needs_calib;
+}
+
+void poi_store_set_watch_compass_calib(bool needs_calib) {
+  s_state.watch_compass_needs_calib = needs_calib;
 }
 
 void poi_store_set_status(uint8_t status_code, const char *text) {

@@ -14,6 +14,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
 import kotlin.math.abs
+import kotlin.math.sqrt
 import androidx.core.content.FileProvider
 import com.keepebble.core.auth.GpsOAuthClient
 import com.keepebble.core.clairvoyance.ClairvoyanceProtocol
@@ -66,6 +67,16 @@ data class IntegrationTestResult(
     val actionLabel: String? = null,
 )
 
+data class QuestCompleteAnimEvent(
+    val id: Long = System.currentTimeMillis(),
+    val questTitle: String,
+    val importance: Int,
+    val xpGain: Int,
+    val isTemporary: Boolean,
+    val leveledUpTo: Int?,
+    val newLevel: Int,
+)
+
 data class CvUiState(
     val settings: CvSettings = CvSettings(),
     val quests: List<CvQuest> = emptyList(),
@@ -75,12 +86,15 @@ data class CvUiState(
     val pendingPlacePrompt: PendingPlacePrompt? = null,
     val pendingVoicePreview: CvOracleSuggestion? = null,
     val headingDeg: Float = 0f,
+    val compassNeedsCalib: Boolean = false,
+    val watchCompassNeedsCalib: Boolean = false,
     val rangeMeters: Int = 1600,
     val userLat: Double? = null,
     val userLon: Double? = null,
     val xpProgress: ClairvoyanceProtocol.XpLevelProgress = ClairvoyanceProtocol.computeLevelProgress(0),
     val lastXpGain: Int = 0,
     val leveledUpTo: Int? = null,
+    val lastCompleteAnim: QuestCompleteAnimEvent? = null,
     val syncing: Boolean = false,
     val oracleLoading: Boolean = false,
     val oracleStatusText: String? = null,
@@ -159,6 +173,13 @@ class ClairvoyanceRepository(
     private var lastSensorEmitMs = 0L
     private var smoothedHeadingDeg = 0f
     private var hasInitialHeading = false
+    private var magAccuracy: Int = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+    private var rotAccuracy: Int = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+    private var magAnomalyStreak: Int = 0
+    private var rotErrStreak: Int = 0
+    private var lastSentWatchHeadingDeg: Int = -1
+    private var lastSentWatchCalib: Boolean = false
+    private var lastSentWatchHeadingMs: Long = 0L
     private var cachedMapsNavQuery: String? = null
     private var cachedMapsNavPlace: CvPlace? = null
     private var dynamicRangeJob: Job? = null
@@ -173,16 +194,50 @@ class ClairvoyanceRepository(
 
     private val _uiState = MutableStateFlow(
         store.load().let { st ->
+            val initialQuests = buildInitialCachedQuests(st)
+            val xpProg = ClairvoyanceProtocol.computeLevelProgress(st.totalXp)
             CvUiState(
                 settings = st,
+                quests = initialQuests,
                 rangeMeters = st.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS),
-                xpProgress = ClairvoyanceProtocol.computeLevelProgress(st.totalXp),
+                xpProgress = xpProg,
                 oracleSuggestions = st.pendingOracleSuggestions,
+                statusText = "${initialQuests.size} quest(s) · Lv ${xpProg.level}",
                 storedTokenKeys = store.getStoredTokenKeys(),
             )
         },
     )
     val uiState: StateFlow<CvUiState> = _uiState.asStateFlow()
+
+    private fun buildInitialCachedQuests(st: CvSettings): List<CvQuest> {
+        val cached = store.loadCachedQuests()
+        val merged = (cached + st.manualQuests)
+            .filter {
+                !it.completed && !it.deleted &&
+                    (it.id == "temp_parked_car" || (it.id !in st.deletedExternalIds && it.id !in st.completedExternalIds)) &&
+                    isQuestAllowedByFilters(it, st)
+            }
+            .distinctBy { it.id }
+            .map { q ->
+                val ov = st.questOverrides[q.id]
+                val withOv = if (ov != null) {
+                    q.copy(
+                        title = ov.title,
+                        notes = ov.notes,
+                        dueEpochMs = ov.dueEpochMs,
+                        dueLabel = ov.dueLabel,
+                        importance = ov.importance,
+                        location = ov.location ?: q.location,
+                        locationCategory = ov.locationCategory.ifBlank { q.locationCategory },
+                    )
+                } else q
+                val prefLoc = if (withOv.location == null && withOv.locationCategory.isNotBlank()) {
+                    st.preferredCategoryPlaces[withOv.locationCategory.lowercase()]
+                } else null
+                withOv.copy(location = withOv.location ?: prefLoc)
+            }
+        return sortQuests(merged, st.activeQuestId, st.sortMode)
+    }
 
     fun attachPebbleBridge(b: ClairvoyancePebbleBridge) {
         bridge = b
@@ -359,7 +414,12 @@ class ClairvoyanceRepository(
 
     fun setWatchActive(active: Boolean) {
         watchActive = active
-        _uiState.update { it.copy(watchActive = active) }
+        _uiState.update {
+            it.copy(
+                watchActive = active,
+                watchCompassNeedsCalib = if (active) it.watchCompassNeedsCalib else false,
+            )
+        }
         updateSensorState()
         if (active) {
             scope.launch(Dispatchers.IO) {
@@ -368,12 +428,20 @@ class ClairvoyanceRepository(
         }
     }
 
+    fun onWatchCompassCalibChanged(needsCalib: Boolean) {
+        _uiState.update { it.copy(watchCompassNeedsCalib = needsCalib) }
+    }
+
     private fun updateSensorState() {
         val want = foregroundActive || watchActive
         if (want) {
             val rot = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             if (rot != null) {
                 sensorManager?.registerListener(this, rot, SensorManager.SENSOR_DELAY_UI)
+            }
+            val mag = sensorManager?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+            if (mag != null) {
+                sensorManager?.registerListener(this, mag, SensorManager.SENSOR_DELAY_UI)
             }
             updateLastKnownLocation()
             if (dynamicRangeJob?.isActive != true) {
@@ -392,8 +460,52 @@ class ClairvoyanceRepository(
         }
     }
 
+    private fun recomputeCompassCalibration() {
+        val lowAcc = magAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW ||
+            rotAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
+        val needsCalib = lowAcc || magAnomalyStreak >= 5 || rotErrStreak >= 4
+        if (_uiState.value.compassNeedsCalib != needsCalib) {
+            _uiState.update { it.copy(compassNeedsCalib = needsCalib) }
+            if (watchActive && _uiState.value.settings.headingMode == 2) {
+                val degInt = smoothedHeadingDeg.toInt()
+                bridge?.sendHeading(degInt, needsCalib)
+                lastSentWatchHeadingDeg = degInt
+                lastSentWatchCalib = needsCalib
+                lastSentWatchHeadingMs = System.currentTimeMillis()
+            }
+        }
+    }
+
     override fun onSensorChanged(event: SensorEvent?) {
-        if (event?.sensor?.type != Sensor.TYPE_ROTATION_VECTOR) return
+        if (event == null) return
+        when (event.sensor.type) {
+            Sensor.TYPE_MAGNETIC_FIELD -> {
+                magAccuracy = event.accuracy
+                val mx = event.values.getOrElse(0) { 0f }
+                val my = event.values.getOrElse(1) { 0f }
+                val mz = event.values.getOrElse(2) { 0f }
+                val magUt = sqrt(mx * mx + my * my + mz * mz)
+                if (magUt < 15f || magUt > 85f) {
+                    magAnomalyStreak = (magAnomalyStreak + 1).coerceAtMost(10)
+                } else {
+                    magAnomalyStreak = (magAnomalyStreak - 1).coerceAtLeast(0)
+                }
+                recomputeCompassCalibration()
+                return
+            }
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                rotAccuracy = event.accuracy
+                if (event.values.size >= 5 && event.values[4] >= 0f) {
+                    if (event.values[4] > 0.44f) {
+                        rotErrStreak = (rotErrStreak + 1).coerceAtMost(8)
+                    } else {
+                        rotErrStreak = (rotErrStreak - 1).coerceAtLeast(0)
+                    }
+                }
+                recomputeCompassCalibration()
+            }
+            else -> return
+        }
         val now = System.currentTimeMillis()
         if (now - lastSensorEmitMs < 40L) return
         lastSensorEmitMs = now
@@ -418,7 +530,14 @@ class ClairvoyanceRepository(
         }
         _uiState.update { it.copy(headingDeg = smoothedHeadingDeg) }
         if (watchActive && _uiState.value.settings.headingMode == 2) {
-            bridge?.sendHeading(smoothedHeadingDeg.toInt())
+            val degInt = smoothedHeadingDeg.toInt()
+            val calib = _uiState.value.compassNeedsCalib
+            if (degInt != lastSentWatchHeadingDeg || calib != lastSentWatchCalib || (now - lastSentWatchHeadingMs >= 1000L)) {
+                bridge?.sendHeading(degInt, calib)
+                lastSentWatchHeadingDeg = degInt
+                lastSentWatchCalib = calib
+                lastSentWatchHeadingMs = now
+            }
         }
     }
 
@@ -438,12 +557,14 @@ class ClairvoyanceRepository(
         val filteredQuests = prev.quests.filter { isQuestAllowedByFilters(it, next) }
         val activeStillValid = next.activeQuestId == null || filteredQuests.any { it.id == next.activeQuestId }
         val finalSettings = if (activeStillValid) next else next.copy(activeQuestId = null)
+        val sortedFiltered = sortQuests(filteredQuests, finalSettings.activeQuestId, finalSettings.sortMode)
         _uiState.update {
             it.copy(
                 settings = finalSettings,
-                quests = sortQuests(filteredQuests, finalSettings.activeQuestId, finalSettings.sortMode),
+                quests = sortedFiltered,
             )
         }
+        store.saveCachedQuests(sortedFiltered)
         scope.launch(Dispatchers.IO) {
             store.update { cur ->
                 val updated = transform(cur)
@@ -453,7 +574,18 @@ class ClairvoyanceRepository(
         }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        when (sensor?.type) {
+            Sensor.TYPE_MAGNETIC_FIELD -> {
+                magAccuracy = accuracy
+                recomputeCompassCalibration()
+            }
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                rotAccuracy = accuracy
+                recomputeCompassCalibration()
+            }
+        }
+    }
 
     private fun updateLastKnownLocation(): Location? {
         if (!ClairvoyanceDeviceReaders.hasLocationPerm(appContext)) return null
@@ -750,6 +882,17 @@ class ClairvoyanceRepository(
         val sorted = sortQuests(combined, currentSt.activeQuestId, currentSt.sortMode)
         if (currentSt.activeQuestId != null && sorted.none { it.id == currentSt.activeQuestId }) {
             currentSt = store.update { it.copy(activeQuestId = null) }
+        }
+        // Persist & display updated quests immediately before waiting on Overpass POIs
+        store.saveCachedQuests(sorted)
+        val earlyXp = ClairvoyanceProtocol.computeLevelProgress(currentSt.totalXp)
+        _uiState.update {
+            it.copy(
+                settings = currentSt,
+                quests = sorted,
+                xpProgress = earlyXp,
+                statusText = "${sorted.size} quest(s) · Lv ${earlyXp.level}",
+            )
         }
 
         // Fetch nearby POIs (cached & auto-scaled) if we have a GPS fix or Home location
@@ -1050,12 +1193,13 @@ class ClairvoyanceRepository(
             )
         }
         // Immediately reflect temporary quest & quest marker on UI without waiting for network
+        val nextQuests = sortQuests(
+            listOf(tempQuest) + _uiState.value.quests.filterNot { it.id == "temp_dest" },
+            "temp_dest",
+            nextSettings.sortMode,
+        )
+        store.saveCachedQuests(nextQuests)
         _uiState.update { cur ->
-            val nextQuests = sortQuests(
-                listOf(tempQuest) + cur.quests.filterNot { it.id == "temp_dest" },
-                "temp_dest",
-                nextSettings.sortMode,
-            )
             val nextPois = cur.pois.map { p ->
                 when {
                     p.id == poi.id || p.name.equals(poi.name, ignoreCase = true) ->
@@ -1094,20 +1238,24 @@ class ClairvoyanceRepository(
 
     fun setSortMode(mode: QuestSortMode) {
         val next = store.update { it.copy(sortMode = mode.name) }
+        val sorted = sortQuests(_uiState.value.quests, next.activeQuestId, next.sortMode)
+        store.saveCachedQuests(sorted)
         _uiState.update {
             it.copy(
                 settings = next,
-                quests = sortQuests(it.quests, next.activeQuestId, next.sortMode),
+                quests = sorted,
             )
         }
     }
 
     fun setActiveQuest(questId: String) {
         val next = store.update { it.copy(activeQuestId = questId, lastNotifiedQuestId = null) }
+        val sorted = sortQuests(_uiState.value.quests, questId, next.sortMode)
+        store.saveCachedQuests(sorted)
         _uiState.update {
             it.copy(
                 settings = next,
-                quests = sortQuests(it.quests, questId, next.sortMode),
+                quests = sorted,
             )
         }
         scope.launch(Dispatchers.IO) {
@@ -1122,10 +1270,12 @@ class ClairvoyanceRepository(
             }
             val quest = _uiState.value.quests.getOrNull(idx) ?: return@launch
             val next = store.update { it.copy(activeQuestId = quest.id, lastNotifiedQuestId = null) }
+            val sorted = sortQuests(_uiState.value.quests, quest.id, next.sortMode)
+            store.saveCachedQuests(sorted)
             _uiState.update {
                 it.copy(
                     settings = next,
-                    quests = sortQuests(it.quests, quest.id, next.sortMode),
+                    quests = sorted,
                 )
             }
             refreshAll(pushToWatch = true, forcePushToWatch = true)
@@ -1141,10 +1291,12 @@ class ClairvoyanceRepository(
 
     fun clearActiveQuest() {
         val next = store.update { it.copy(activeQuestId = null, lastNotifiedQuestId = null) }
+        val sorted = sortQuests(_uiState.value.quests, null, next.sortMode)
+        store.saveCachedQuests(sorted)
         _uiState.update {
             it.copy(
                 settings = next,
-                quests = sortQuests(it.quests, null, next.sortMode),
+                quests = sorted,
             )
         }
         scope.launch(Dispatchers.IO) {
@@ -1165,25 +1317,31 @@ class ClairvoyanceRepository(
             importance = importance.coerceIn(1, 5),
             location = location ?: store.load().homeLocation,
         )
-        store.update { it.copy(manualQuests = listOf(q) + it.manualQuests) }
+        val next = store.update { it.copy(manualQuests = listOf(q) + it.manualQuests) }
+        val sorted = sortQuests(listOf(q) + _uiState.value.quests.filterNot { it.id == q.id }, next.activeQuestId, next.sortMode)
+        store.saveCachedQuests(sorted)
+        _uiState.update { it.copy(settings = next, quests = sorted) }
         scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
     }
 
     fun updateQuest(updated: CvQuest) {
-        store.update { st ->
+        val next = store.update { st ->
             if (updated.isTemporary || updated.source == "temp" || updated.source == "manual" || updated.source == "oracle" || updated.source == "voice") {
                 st.copy(manualQuests = st.manualQuests.map { if (it.id == updated.id) updated else it })
             } else {
                 st.copy(questOverrides = st.questOverrides + (updated.id to updated))
             }
         }
+        val sorted = sortQuests(_uiState.value.quests.map { if (it.id == updated.id) updated else it }, next.activeQuestId, next.sortMode)
+        store.saveCachedQuests(sorted)
+        _uiState.update { it.copy(settings = next, quests = sorted) }
         scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
     }
 
     fun deleteQuest(quest: CvQuest) {
         if (quest.id == "temp_parked_car") {
             CvParkingClearWorker.cancel(appContext)
-            store.update { st ->
+            val next = store.update { st ->
                 st.copy(
                     savedParkingLat = null,
                     savedParkingLon = null,
@@ -1191,10 +1349,13 @@ class ClairvoyanceRepository(
                     activeQuestId = if (st.activeQuestId == quest.id) null else st.activeQuestId,
                 )
             }
+            val remaining = _uiState.value.quests.filterNot { it.id == quest.id }
+            store.saveCachedQuests(remaining)
+            _uiState.update { it.copy(settings = next, quests = remaining) }
             scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
             return
         }
-        store.update { st ->
+        val next = store.update { st ->
             val nextActive = if (st.activeQuestId == quest.id) null else st.activeQuestId
             val delEntry = DismissedOracleEntry(
                 key = quest.title.lowercase().trim(),
@@ -1224,6 +1385,9 @@ class ClairvoyanceRepository(
                 )
             }
         }
+        val remaining = _uiState.value.quests.filterNot { it.id == quest.id }
+        store.saveCachedQuests(remaining)
+        _uiState.update { it.copy(settings = next, quests = remaining) }
         scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
     }
 
@@ -1313,20 +1477,35 @@ class ClairvoyanceRepository(
             }
         }
         val afterProg = ClairvoyanceProtocol.computeLevelProgress(next.totalXp)
+        val effImp = if (quest.isTemporary) 1 else quest.importance.coerceIn(1, 5)
+        val leveledUpTo = if (afterProg.level > beforeLvl) afterProg.level else null
+        val remaining = _uiState.value.quests.filterNot { q -> q.id == quest.id }
+        store.saveCachedQuests(remaining)
+        val animEv = if (foregroundActive) {
+            QuestCompleteAnimEvent(
+                questTitle = quest.title,
+                importance = effImp,
+                xpGain = xpGain,
+                isTemporary = quest.isTemporary,
+                leveledUpTo = leveledUpTo,
+                newLevel = afterProg.level,
+            )
+        } else null
         _uiState.update {
             it.copy(
                 settings = next,
-                quests = it.quests.filterNot { q -> q.id == quest.id },
+                quests = remaining,
                 xpProgress = afterProg,
                 lastXpGain = xpGain,
-                leveledUpTo = if (afterProg.level > beforeLvl) afterProg.level else null,
+                leveledUpTo = leveledUpTo,
+                lastCompleteAnim = animEv ?: it.lastCompleteAnim,
                 statusText = "+$xpGain XP!",
             )
         }
         val shouldPush = watchActive || forcePushToWatch
         scope.launch(Dispatchers.IO) {
             if (shouldPush) {
-                bridge?.sendXpAwarded(xpGain, afterProg)
+                bridge?.sendXpAwarded(xpGain, afterProg, effImp)
                 pushWatchSnapshot()
             }
             when (quest.source) {
@@ -1355,6 +1534,10 @@ class ClairvoyanceRepository(
 
     fun clearXpBanner() {
         _uiState.update { it.copy(lastXpGain = 0, leveledUpTo = null) }
+    }
+
+    fun clearCompleteAnim() {
+        _uiState.update { it.copy(lastCompleteAnim = null) }
     }
 
     private suspend fun getCachedSmsSnippets(st: CvSettings, forceFull: Boolean = false): List<String> {
@@ -1669,9 +1852,12 @@ class ClairvoyanceRepository(
                 pendingOracleSuggestions = cur.pendingOracleSuggestions.filterNot { it.key == sug.key },
             )
         }
+        val sortedWithNew = sortQuests(listOf(q) + _uiState.value.quests.filterNot { it.id == q.id }, next.activeQuestId, next.sortMode)
+        store.saveCachedQuests(sortedWithNew)
         _uiState.update {
             it.copy(
                 settings = next,
+                quests = sortedWithNew,
                 oracleSuggestions = it.oracleSuggestions.filterNot { o -> o.key == sug.key },
                 pendingPlacePrompt = if (promptNeeded) {
                     PendingPlacePrompt(id, sug.title, catKey, sug.locationPromptQuestion.ifBlank { "Which $catKey do you prefer to go to?" })
@@ -2057,7 +2243,11 @@ class ClairvoyanceRepository(
     fun pushWatchSettingsNow() {
         val st = store.load()
         scope.launch(Dispatchers.IO) {
-            bridge?.sendWatchSettings(st)
+            bridge?.sendWatchSettings(
+                st,
+                phoneHeadingDeg = if (hasInitialHeading) smoothedHeadingDeg.toInt() else null,
+                phoneNeedsCalib = _uiState.value.compassNeedsCalib,
+            )
         }
     }
 
@@ -2449,7 +2639,11 @@ class ClairvoyanceRepository(
                             if (b == null) {
                                 IntegrationTestStatus.FAIL to "Bridge unavailable"
                             } else {
-                                val ok = b.sendWatchSettings(st.copy(rangeMeters = _uiState.value.rangeMeters))
+                                val ok = b.sendWatchSettings(
+                                    st.copy(rangeMeters = _uiState.value.rangeMeters),
+                                    phoneHeadingDeg = if (hasInitialHeading) smoothedHeadingDeg.toInt() else null,
+                                    phoneNeedsCalib = _uiState.value.compassNeedsCalib,
+                                )
                                 if (ok) {
                                     IntegrationTestStatus.OK to "Watch app acknowledged ping"
                                 } else {
@@ -2645,7 +2839,11 @@ class ClairvoyanceRepository(
                 isTemporary = q.isTemporary,
             )
         }
-        val settingsOk = b.sendWatchSettings(st.settings.copy(rangeMeters = st.rangeMeters))
+        val settingsOk = b.sendWatchSettings(
+            st.settings.copy(rangeMeters = st.rangeMeters),
+            phoneHeadingDeg = if (hasInitialHeading) smoothedHeadingDeg.toInt() else null,
+            phoneNeedsCalib = st.compassNeedsCalib,
+        )
         delay(50L)
         val poisOk = b.sendPoiBatches(st.pois, st.settings.copy(rangeMeters = st.rangeMeters))
         delay(50L)

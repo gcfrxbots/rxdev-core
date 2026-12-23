@@ -12,6 +12,7 @@ void compass_ui_init(Layer *view_layer);
 void compass_ui_deinit(void);
 
 void compass_ui_set_heading(int32_t target_heading_tenth, bool needs_calib_hint);
+void compass_ui_set_calib_hint(bool needs_calib_hint);
 void compass_ui_touch_pan_begin(void);
 void compass_ui_touch_pan_by(int16_t dx_px);
 void compass_ui_touch_pan_end(void);

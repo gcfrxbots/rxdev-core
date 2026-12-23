@@ -253,6 +253,13 @@ void compass_ui_deinit(void) {
   s_layer = NULL;
 }
 
+void compass_ui_set_calib_hint(bool needs_calib_hint) {
+  if (s_needs_calib_hint != needs_calib_hint) {
+    s_needs_calib_hint = needs_calib_hint;
+    if (s_layer) layer_mark_dirty(s_layer);
+  }
+}
+
 void compass_ui_set_heading(int32_t target_heading_tenth, bool needs_calib_hint) {
   s_needs_calib_hint = needs_calib_hint;
   int32_t wrapped = wrap_tenth(target_heading_tenth);
@@ -522,24 +529,17 @@ static void draw_skyrim_marker_vec(GContext *ctx, int16_t cx, int16_t cy, int16_
 
   GPath *top_p = gpath_create(&top_info);
   GPath *body_p = gpath_create(&body_info);
-  int16_t outer_w = (h >= 18) ? 4 : 3;
-  int16_t inner_w = (h >= 18) ? 2 : 1;
+  int16_t stroke_w = (h >= 18) ? 3 : 2;
   if (top_p) gpath_move_to(top_p, GPoint(cx, cy));
   if (body_p) gpath_move_to(body_p, GPoint(cx, cy));
 
-  // Pass 1: thin black outer stroke
-  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
-  graphics_context_set_stroke_width(ctx, outer_w);
+  // Pass 1: dark red outer stroke only (no black outline)
+  graphics_context_set_stroke_color(ctx, COL_DARK_RED);
+  graphics_context_set_stroke_width(ctx, stroke_w);
   if (top_p) gpath_draw_outline(ctx, top_p);
   if (body_p) gpath_draw_outline(ctx, body_p);
 
-  // Pass 2: thin red inner stroke
-  graphics_context_set_stroke_color(ctx, COL_CRIMSON);
-  graphics_context_set_stroke_width(ctx, inner_w);
-  if (top_p) gpath_draw_outline(ctx, top_p);
-  if (body_p) gpath_draw_outline(ctx, body_p);
-
-  // Pass 3: crisp white fill
+  // Pass 2: crisp white fill
   graphics_context_set_fill_color(ctx, GColorWhite);
   if (top_p) gpath_draw_filled(ctx, top_p);
   if (body_p) gpath_draw_filled(ctx, body_p);
@@ -1118,9 +1118,10 @@ static void compass_ui_draw_internal(Layer *layer, GContext *ctx,
     graphics_draw_text(ctx, "Free look", fonts_get_system_font(FONT_KEY_GOTHIC_14),
                        GRect(10, EMERY_H - 31, EMERY_W - 20, 16),
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-  } else if (s_needs_calib_hint && st->heading_mode != HEADING_PHONE) {
-    graphics_context_set_text_color(ctx, accent_bronze);
-    graphics_draw_text(ctx, "Wave wrist", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+  } else if (s_needs_calib_hint || (st->heading_mode == HEADING_PHONE ? st->phone_compass_needs_calib : st->watch_compass_needs_calib)) {
+    const char *msg = (st->heading_mode == HEADING_PHONE) ? "Wave phone" : "Wave watch";
+    graphics_context_set_text_color(ctx, accent_north);
+    graphics_draw_text(ctx, msg, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(12, EMERY_H - 30, EMERY_W - 24, 16),
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   }
@@ -1134,19 +1135,31 @@ void compass_ui_draw_band(Layer *layer, GContext *ctx, int16_t top_y, int16_t ba
   compass_ui_draw_internal(layer, ctx, true, top_y, band_h);
 }
 
-// Drawn after the top 2px bar & rounded pull-down tab so distance reads cleanly over the tab.
+// Drawn after the top 2px bar & rounded pull-down tab so distance or calibration reads cleanly over the tab.
 void compass_ui_draw_band_distance(GContext *ctx, int16_t top_y, int16_t band_h) {
   if (top_y + band_h <= 0 || top_y >= EMERY_H) return;
   ClairvoyanceState *st = poi_store_get();
-  if (s_focused_poi_idx < 0 || s_focused_poi_idx >= st->poi_count) return;
-  const ClairvoyancePoi *focused = &st->pois[s_focused_poi_idx];
+  bool active_calib = (st->heading_mode == HEADING_PHONE)
+      ? st->phone_compass_needs_calib
+      : (s_needs_calib_hint || st->watch_compass_needs_calib);
+
   char dist_buf[20];
-  format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
+  GColor text_col = COL_OBSIDIAN;
+  if (active_calib) {
+    strncpy(dist_buf, "CALIBRATE", sizeof(dist_buf) - 1);
+    dist_buf[sizeof(dist_buf) - 1] = '\0';
+    text_col = COL_CRIMSON;
+  } else if (s_focused_poi_idx >= 0 && s_focused_poi_idx < st->poi_count) {
+    const ClairvoyancePoi *focused = &st->pois[s_focused_poi_idx];
+    format_distance_imperial(focused->dist_m, dist_buf, sizeof(dist_buf));
+  } else {
+    return;
+  }
 
   int16_t dist_y = (int16_t)(top_y + 1);
   if (dist_y + 18 <= 0 || dist_y >= EMERY_H) return;
-  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  // Subtle light halo so obsidian glyphs remain legible over the top crimson tab without clipping
+  GFont font = fonts_get_system_font(active_calib ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
+  // Subtle light halo so glyphs remain legible over the top crimson tab without clipping
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, dist_buf, font, GRect(7, dist_y, EMERY_W - 16, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -1154,7 +1167,7 @@ void compass_ui_draw_band_distance(GContext *ctx, int16_t top_y, int16_t band_h)
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, dist_buf, font, GRect(8, dist_y + 1, EMERY_W - 16, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+  graphics_context_set_text_color(ctx, text_col);
   graphics_draw_text(ctx, dist_buf, font, GRect(8, dist_y, EMERY_W - 16, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
@@ -1213,6 +1226,17 @@ void compass_ui_get_band_label(char *buf, size_t buf_sz) {
     return;
   }
   const ClairvoyanceState *st = poi_store_get();
+  bool active_calib = (st->heading_mode == HEADING_PHONE)
+      ? st->phone_compass_needs_calib
+      : (s_needs_calib_hint || st->watch_compass_needs_calib);
+  if (active_calib) {
+    const char *msg = (st->heading_mode == HEADING_PHONE)
+        ? "Wave phone to calibrate"
+        : "Wave watch to calibrate";
+    strncpy(buf, msg, buf_sz - 1);
+    buf[buf_sz - 1] = '\0';
+    return;
+  }
   if (s_focused_poi_idx >= 0 && s_focused_poi_idx < st->poi_count) {
     strncpy(buf, st->pois[s_focused_poi_idx].name, buf_sz - 1);
     buf[buf_sz - 1] = '\0';

@@ -163,14 +163,17 @@ fun ClairvoyanceMainScreen(
     var editingQuest by remember { mutableStateOf<CvQuest?>(null) }
     var inspectedQuest by remember { mutableStateOf<CvQuest?>(null) }
     var activeQuestDetail by remember { mutableStateOf<CvQuest?>(null) }
+    var activatingQuest by remember { mutableStateOf<CvQuest?>(null) }
     var compassAppearTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val activateQuestWithAnim: (CvQuest) -> Unit = { q ->
-        compassAppearTick++
+        activatingQuest = q
         repo.setActiveQuest(q.id)
         scope.launch {
-            delay(120L)
+            delay(320L)
             listState.animateScrollToItem(0)
+            delay(380L)
+            compassAppearTick++
         }
     }
     var pendingCompassDest by remember { mutableStateOf<ClairvoyanceProtocol.NearbyPoi?>(null) }
@@ -181,6 +184,7 @@ fun ClairvoyanceMainScreen(
     }
     var placePromptAnswer by remember { mutableStateOf("") }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     if (showSettingsDialog) {
         ClairvoyanceSettingsScreen(
             state = state,
@@ -282,6 +286,10 @@ fun ClairvoyanceMainScreen(
                 headingDeg = state.headingDeg,
                 pois = state.pois,
                 rangeMeters = state.rangeMeters,
+                compassNeedsCalib = state.compassNeedsCalib,
+                watchCompassNeedsCalib = state.watchCompassNeedsCalib,
+                headingMode = state.settings.headingMode,
+                watchActive = state.watchActive,
                 activeQuestAppearKey = "${state.settings.activeQuestId.orEmpty()}_$compassAppearTick",
                 onSelectPoi = { poi -> pendingCompassDest = poi },
             )
@@ -1011,6 +1019,22 @@ fun ClairvoyanceMainScreen(
             },
         )
     }
+
+    if (!showSettingsDialog) {
+        activatingQuest?.let { q ->
+            ActiveQuestLaunchOverlay(
+                quest = q,
+                onFinished = { activatingQuest = null },
+            )
+        }
+        state.lastCompleteAnim?.let { ev ->
+            QuestCompleteChestOverlay(
+                event = ev,
+                onFinished = { repo.clearCompleteAnim() },
+            )
+        }
+    }
+    } // end root Box
 }
 
 @Composable
@@ -1753,9 +1777,22 @@ private fun ClairvoyanceCompassHeader(
     headingDeg: Float,
     pois: List<ClairvoyanceProtocol.NearbyPoi>,
     rangeMeters: Int,
+    compassNeedsCalib: Boolean = false,
+    watchCompassNeedsCalib: Boolean = false,
+    headingMode: Int = 0,
+    watchActive: Boolean = false,
     activeQuestAppearKey: String = "",
     onSelectPoi: (ClairvoyanceProtocol.NearbyPoi) -> Unit,
 ) {
+    val calibMessage: String? = when {
+        headingMode == 0 && watchActive && watchCompassNeedsCalib && !compassNeedsCalib ->
+            "Watch compass inaccurate · Wave watch in figure-8"
+        compassNeedsCalib ->
+            "Compass inaccurate · Wave phone in figure-8"
+        headingMode == 0 && watchActive && watchCompassNeedsCalib ->
+            "Watch compass inaccurate · Wave watch in figure-8"
+        else -> null
+    }
     val fovDeg = 90f
     val density = LocalDensity.current
     val targetHeadingState = rememberUpdatedState(headingDeg)
@@ -1920,7 +1957,7 @@ private fun ClairvoyanceCompassHeader(
                 // Outer brass & obsidian compass rule
                 drawLine(CvBrassDark.copy(alpha = 0.35f), Offset(0f, cy - 16f * u), Offset(w, cy - 16f * u), strokeWidth = 1f * u)
                 drawLine(
-                    (if (isPaused) CvCrimson else CvObsidian).copy(alpha = 0.65f),
+                    (if (isPaused || calibMessage != null) CvCrimson else CvObsidian).copy(alpha = if (calibMessage != null) 0.85f else 0.65f),
                     Offset(0f, cy),
                     Offset(w, cy),
                     strokeWidth = 1.5f * u,
@@ -2106,6 +2143,18 @@ private fun ClairvoyanceCompassHeader(
                     color = CvCrimson,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp,
+                )
+            } else if (calibMessage != null) {
+                FigureEightCalibIcon(size = 18.dp, color = CvCrimson, accent = CvBrassDark)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = calibMessage,
+                    fontFamily = FontFamily.Serif,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CvCrimson,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             } else if (focused != null) {
                 ImportanceDiamondIcon(importance = 2, size = 11.dp, color = CvCrimson)
@@ -3208,6 +3257,438 @@ fun ImportanceDiamondIcon(importance: Int, size: Dp, color: Color) {
         if (imp == 5) {
             drawLine(color, Offset(cx, cy - r * 1.15f), Offset(cx, cy - r * 0.88f), strokeWidth = 2f, cap = StrokeCap.Round)
             drawLine(color, Offset(cx, cy + r * 0.88f), Offset(cx, cy + r * 1.15f), strokeWidth = 2f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun FigureEightCalibIcon(size: Dp, color: Color, accent: Color) {
+    val inf = rememberInfiniteTransition(label = "fig8")
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing)),
+        label = "fig8Phase",
+    )
+    Canvas(modifier = Modifier.size(size)) {
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val ax = this.size.width * 0.42f
+        val ay = this.size.height * 0.34f
+        val path = Path()
+        val steps = 28
+        for (i in 0..steps) {
+            val t = (i.toFloat() / steps) * (2.0 * PI).toFloat()
+            val x = cx + ax * sin(t)
+            val y = cy + ay * sin(2f * t) * 0.68f
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, accent, style = Stroke(width = 1.6f.dp.toPx(), cap = StrokeCap.Round))
+        val bx = cx + ax * sin(phase)
+        val by = cy + ay * sin(2f * phase) * 0.68f
+        drawCircle(color, radius = 2.6f.dp.toPx(), center = Offset(bx, by))
+    }
+}
+
+@Composable
+private fun ActiveQuestLaunchOverlay(
+    quest: CvQuest,
+    onFinished: () -> Unit,
+) {
+    val prog = remember(quest.id) { Animatable(0f) }
+    val density = LocalDensity.current
+    LaunchedEffect(quest.id) {
+        prog.animateTo(1f, animationSpec = tween(durationMillis = 1080, easing = LinearEasing))
+        onFinished()
+    }
+    val t = prog.value
+    fun easeOutCubic(x: Float): Float {
+        val inv = (1f - x).coerceIn(0f, 1f)
+        return 1f - inv * inv * inv
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(quest.id) {
+                detectTapGestures { onFinished() }
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val u = with(density) { 1.dp.toPx() }
+            val cx = size.width / 2f
+            val centerY = size.height * 0.47f
+            val compassTargetY = 122f * u
+
+            if (t < 0.34f) {
+                if (t < 0.12f) {
+                    // Beat 1a: Obelisk diamond with eye shrinks into an anticipation dot
+                    val p = (t / 0.12f).coerceIn(0f, 1f)
+                    val rx = (18f + (4f - 18f) * p) * u
+                    val ry = (28f + (4f - 28f) * p) * u
+                    val ob = Path().apply {
+                        moveTo(cx, centerY - ry)
+                        lineTo(cx + rx, centerY)
+                        lineTo(cx, centerY + ry)
+                        lineTo(cx - rx, centerY)
+                        close()
+                    }
+                    drawPath(ob, CvCrimson)
+                    drawPath(ob, CvObsidian, style = Stroke(width = 2.2f * u))
+                    if (p < 0.65f) {
+                        val eye = Path().apply {
+                            moveTo(cx, centerY - ry * 0.36f)
+                            lineTo(cx + rx * 0.44f, centerY)
+                            lineTo(cx, centerY + ry * 0.36f)
+                            lineTo(cx - rx * 0.44f, centerY)
+                            close()
+                        }
+                        drawPath(eye, Color.White)
+                    }
+                } else {
+                    // Beat 1b: Pops with spring overshoot into Skyrim Active Quest marker + sparkles
+                    val p = ((t - 0.12f) / 0.22f).coerceIn(0f, 1f)
+                    val markerH = when {
+                        p < 0.65f -> (16f + (78f - 16f) * easeOutCubic(p / 0.65f)) * u
+                        else -> (78f + (64f - 78f) * ((p - 0.65f) / 0.35f)) * u
+                    }
+                    drawSkyrimMarkerCanvas(cx, centerY, markerH)
+                    val sp = (26f + 34f * p) * u
+                    val rayLen = 8f * u
+                    drawLine(CvCrimson, Offset(cx - sp, centerY - sp), Offset(cx - sp - rayLen, centerY - sp - rayLen), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
+                    drawLine(CvCrimson, Offset(cx + sp, centerY - sp), Offset(cx + sp + rayLen, centerY - sp - rayLen), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
+                    drawLine(CvBrassDark, Offset(cx - sp, centerY + sp), Offset(cx - sp - rayLen, centerY + sp + rayLen), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
+                    drawLine(CvBrassDark, Offset(cx + sp, centerY + sp), Offset(cx + sp + rayLen, centerY + sp + rayLen), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
+                }
+            } else if (t < 0.68f) {
+                // Beat 2: Marker lifts smoothly upward to compass band with 3 crisp wind streaks
+                val p = easeOutCubic(((t - 0.34f) / 0.34f).coerceIn(0f, 1f))
+                val my = centerY + (compassTargetY - centerY) * p
+                val mh = (64f + (26f - 64f) * p) * u
+                drawLine(CvCrimson, Offset(cx - 18f * u, my + 24f * u), Offset(cx - 18f * u, my + 48f * u), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
+                drawLine(CvBrass, Offset(cx, my + 26f * u), Offset(cx, my + 56f * u), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
+                drawLine(CvCrimson, Offset(cx + 18f * u, my + 24f * u), Offset(cx + 18f * u, my + 48f * u), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
+                drawSkyrimMarkerCanvas(cx, my, mh)
+            } else {
+                // Beat 3: Double diamond shockwave burst landing at compass center
+                val p = ((t - 0.68f) / 0.32f).coerceIn(0f, 1f)
+                val outerR = (12f + 44f * easeOutCubic(p)) * u
+                val innerR = outerR * 0.62f
+                val alpha = (1f - p).coerceIn(0f, 1f)
+                val outer = Path().apply {
+                    moveTo(cx, compassTargetY - outerR)
+                    lineTo(cx + outerR * 0.72f, compassTargetY)
+                    lineTo(cx, compassTargetY + outerR)
+                    lineTo(cx - outerR * 0.72f, compassTargetY)
+                    close()
+                }
+                val inner = Path().apply {
+                    moveTo(cx, compassTargetY - innerR)
+                    lineTo(cx + innerR * 0.72f, compassTargetY)
+                    lineTo(cx, compassTargetY + innerR)
+                    lineTo(cx - innerR * 0.72f, compassTargetY)
+                    close()
+                }
+                drawPath(outer, CvCrimson.copy(alpha = alpha), style = Stroke(width = 3f * u))
+                drawPath(inner, CvBrass.copy(alpha = alpha), style = Stroke(width = 2f * u))
+                if (p < 0.7f) {
+                    drawSkyrimMarkerCanvas(cx, compassTargetY, (26f * (1f - p * 0.25f)) * u)
+                }
+            }
+        }
+
+        // Plaque shown cleanly during Beat 1, collapsing horizontally into a brass line in early Beat 2
+        if (t in 0.12f..0.46f) {
+            val scaleX = if (t < 0.34f) 1f else (1f - ((t - 0.34f) / 0.12f)).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 128.dp)
+                    .graphicsLayer { this.scaleX = scaleX },
+            ) {
+                Surface(
+                    shape = OblivionShape(6f),
+                    color = CvCrimson,
+                    border = BorderStroke(1.5.dp, CvBrass),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "ACTIVE QUEST",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.6.sp,
+                            color = CvBrass,
+                        )
+                        Text(
+                            text = quest.title,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = CvParchmentLight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class ChestGemSpec(val vx: Float, val vy: Float, val delayMs: Float, val rxDp: Float, val ryDp: Float)
+
+private val CHEST_GEM_SPECS: List<ChestGemSpec> = listOf(
+    ChestGemSpec(0f, 152f, 0f, 6.5f, 9f),
+    ChestGemSpec(-42f, 138f, 25f, 5.5f, 7.5f),
+    ChestGemSpec(42f, 138f, 45f, 5.5f, 7.5f),
+    ChestGemSpec(-20f, 146f, 65f, 5.5f, 7.5f),
+    ChestGemSpec(20f, 146f, 85f, 5.5f, 7.5f),
+    ChestGemSpec(-62f, 122f, 105f, 5f, 7f),
+    ChestGemSpec(62f, 122f, 110f, 5f, 7f),
+    ChestGemSpec(-32f, 120f, 130f, 4.5f, 6.5f),
+    ChestGemSpec(32f, 120f, 145f, 4.5f, 6.5f),
+    ChestGemSpec(-10f, 134f, 165f, 5.5f, 7.5f),
+    ChestGemSpec(10f, 134f, 180f, 5.5f, 7.5f),
+    ChestGemSpec(-54f, 144f, 195f, 5.5f, 7.5f),
+    ChestGemSpec(54f, 144f, 200f, 5.5f, 7.5f),
+    ChestGemSpec(-72f, 106f, 225f, 4.5f, 6.5f),
+    ChestGemSpec(72f, 106f, 230f, 4.5f, 6.5f),
+)
+
+@Composable
+private fun QuestCompleteChestOverlay(
+    event: QuestCompleteAnimEvent,
+    onFinished: () -> Unit,
+) {
+    val totalMs = 2350f
+    val elapsedMs = remember(event.id) { Animatable(0f) }
+    val density = LocalDensity.current
+    LaunchedEffect(event.id) {
+        elapsedMs.animateTo(totalMs, animationSpec = tween(durationMillis = totalMs.toInt(), easing = LinearEasing))
+        onFinished()
+    }
+    val ms = elapsedMs.value
+    val imp = event.importance.coerceIn(1, 5)
+    val gemCount = imp * 3
+
+    fun easeOutCubic(x: Float): Float {
+        val inv = (1f - x).coerceIn(0f, 1f)
+        return 1f - inv * inv * inv
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CvObsidian.copy(alpha = 0.42f))
+            .pointerInput(event.id) {
+                detectTapGestures { onFinished() }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        OblivionCard(
+            borderColor = CvBrassDark,
+            containerColor = CvParchmentLight,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .width(240.dp)
+                        .height(170.dp),
+                ) {
+                    val u = with(density) { 1.dp.toPx() }
+                    val cx = size.width / 2f
+                    val chestY = size.height * 0.68f
+                    val bw = (76f + imp * 8f) * u
+                    val bh = (36f + imp * 3f) * u
+
+                    if (ms < 240f) {
+                        val p = (ms / 240f).coerceIn(0f, 1f)
+                        drawCircle(CvCrimson, radius = (6f + 22f * easeOutCubic(p)) * u, center = Offset(cx, chestY))
+                        return@Canvas
+                    }
+
+                    val shake = if (ms in 240f..420f) {
+                        if (((ms / 36f).toInt() % 2) == 0) -3.5f * u else 3.5f * u
+                    } else 0f
+                    val chx = cx + shake
+
+                    val lidOpenPct = when {
+                        ms < 420f -> 0f
+                        ms < 620f -> easeOutCubic((ms - 420f) / 200f) * 1.12f
+                        ms < 720f -> 1.12f - 0.12f * ((ms - 620f) / 100f)
+                        else -> 1f
+                    }
+                    val lidLift = 32f * u * lidOpenPct
+
+                    // Geometric burst rays behind open lid & flying diamonds
+                    if (ms in 460f..1180f) {
+                        val rayCycle = (((ms - 460f) % 260f) / 260f)
+                        val rayLen = (14f + 16f * rayCycle) * u
+                        val ry0 = chestY - lidLift * 0.55f
+                        drawLine(CvBrass, Offset(chx, ry0), Offset(chx, ry0 - rayLen - 12f * u), strokeWidth = 2.8f * u, cap = StrokeCap.Round)
+                        drawLine(CvCrimson, Offset(chx - 24f * u, ry0), Offset(chx - 34f * u - rayLen * 0.5f, ry0 - rayLen), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
+                        drawLine(CvCrimson, Offset(chx + 24f * u, ry0), Offset(chx + 34f * u + rayLen * 0.5f, ry0 - rayLen), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
+                    }
+
+                    // Open lid hinged behind chest mouth
+                    val lidPath = Path().apply {
+                        val lx = chx - bw / 2f
+                        val ly = chestY - 22f * u - lidLift
+                        val b = 5f * u
+                        moveTo(lx + b, ly)
+                        lineTo(lx + bw - b, ly)
+                        lineTo(lx + bw, ly + b)
+                        lineTo(lx + bw, ly + 22f * u - b)
+                        lineTo(lx + bw - b, ly + 22f * u)
+                        lineTo(lx + b, ly + 22f * u)
+                        lineTo(lx, ly + 22f * u - b)
+                        lineTo(lx, ly + b)
+                        close()
+                    }
+                    drawPath(lidPath, CvObsidian)
+                    drawPath(lidPath, CvCrimson, style = Stroke(width = 2.2f * u))
+
+                    // Dark cavity mouth when open
+                    if (lidLift > 2f * u) {
+                        val openH = lidLift.coerceAtMost(16f * u)
+                        drawRect(
+                            color = CvObsidian,
+                            topLeft = Offset(chx - bw / 2f + 2f * u, chestY - openH),
+                            size = Size(bw - 4f * u, openH + 3f * u),
+                        )
+                    }
+
+                    // 3 x importance red diamonds erupting from chest along parabolic arcs
+                    if (ms >= 500f) {
+                        for (i in 0 until minOf(gemCount, CHEST_GEM_SPECS.size)) {
+                            val spec = CHEST_GEM_SPECS[i]
+                            val dtSec = (ms - 500f - spec.delayMs) / 1000f
+                            if (dtSec < 0f) continue
+                            val gx = cx + spec.vx * dtSec * u
+                            val gy = (chestY - 12f * u) - (spec.vy * dtSec - 135f * dtSec * dtSec) * u
+                            if (gx < 10f * u || gx > size.width - 10f * u || gy < 8f * u || gy > size.height - 6f * u) continue
+                            val rx = spec.rxDp * u
+                            val ry = spec.ryDp * u
+                            val dPath = Path().apply {
+                                moveTo(gx, gy - ry)
+                                lineTo(gx + rx, gy)
+                                lineTo(gx, gy + ry)
+                                lineTo(gx - rx, gy)
+                                close()
+                            }
+                            drawPath(dPath, CvCrimson)
+                            drawPath(dPath, Color(0xFF550000), style = Stroke(width = 1.6f * u, join = StrokeJoin.Miter))
+                            drawCircle(Color.White, radius = (rx * 0.24f).coerceAtLeast(1.2f * u), center = Offset(gx - rx * 0.22f, gy - ry * 0.22f))
+                        }
+                    }
+
+                    // Chest front body with brass vertical straps & lock clasp
+                    val bodyTop = chestY
+                    val bodyLeft = chx - bw / 2f
+                    drawRoundRect(
+                        color = CvCrimson,
+                        topLeft = Offset(bodyLeft, bodyTop),
+                        size = Size(bw, bh),
+                        cornerRadius = CornerRadius(4f * u, 4f * u),
+                    )
+                    drawRoundRect(
+                        color = CvObsidian,
+                        topLeft = Offset(bodyLeft, bodyTop),
+                        size = Size(bw, bh),
+                        cornerRadius = CornerRadius(4f * u, 4f * u),
+                        style = Stroke(width = 2.4f * u),
+                    )
+                    drawRect(CvBrassDark, topLeft = Offset(chx - bw * 0.30f, bodyTop + 1.5f * u), size = Size(6f * u, bh - 3f * u))
+                    drawRect(CvBrassDark, topLeft = Offset(chx + bw * 0.30f - 6f * u, bodyTop + 1.5f * u), size = Size(6f * u, bh - 3f * u))
+                    drawRoundRect(
+                        color = CvBrass,
+                        topLeft = Offset(chx - 9f * u, bodyTop - 4f * u),
+                        size = Size(18f * u, 16f * u),
+                        cornerRadius = CornerRadius(2.5f * u, 2.5f * u),
+                    )
+                    drawRoundRect(
+                        color = CvObsidian,
+                        topLeft = Offset(chx - 9f * u, bodyTop - 4f * u),
+                        size = Size(18f * u, 16f * u),
+                        cornerRadius = CornerRadius(2.5f * u, 2.5f * u),
+                        style = Stroke(width = 1.8f * u),
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "QUEST COMPLETED",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.6.sp,
+                    color = CvBrassDark,
+                )
+                Text(
+                    text = event.questTitle,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = CvObsidian,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                val xpScale = if (ms < 620f) 0f else if (ms < 760f) {
+                    val p = (ms - 620f) / 140f
+                    0.4f + 0.72f * easeOutCubic(p)
+                } else if (ms < 860f) {
+                    1.12f - 0.12f * ((ms - 760f) / 100f)
+                } else 1f
+                Text(
+                    text = "+${event.xpGain} XP",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 28.sp,
+                    color = CvCrimson,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = xpScale
+                        scaleY = xpScale
+                    },
+                )
+                event.leveledUpTo?.let { newLvl ->
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = OblivionShape(6f),
+                        color = CvCrimson,
+                        border = BorderStroke(1.5.dp, CvBrass),
+                    ) {
+                        Text(
+                            text = "LEVEL UP! LEVEL $newLvl",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            letterSpacing = 1.2.sp,
+                            color = CvParchmentLight,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Tap to dismiss",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CvMutedInk,
+                )
+            }
         }
     }
 }

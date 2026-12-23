@@ -4,8 +4,8 @@
 #include <stdint.h>
 
 typedef void (*ClairvoyanceDataCb)(void);
-typedef void (*ClairvoyanceHeadingCb)(uint16_t phone_heading_deg);
-typedef void (*ClairvoyanceXpCb)(uint16_t xp_gain, uint8_t new_level);
+typedef void (*ClairvoyanceHeadingCb)(uint16_t phone_heading_deg, bool phone_needs_calib);
+typedef void (*ClairvoyanceXpCb)(uint16_t xp_gain, uint8_t new_level, uint8_t importance);
 typedef void (*ClairvoyanceOracleCb)(void);
 typedef void (*ClairvoyanceVoicePreviewCb)(void);
 typedef void (*ClairvoyanceSendFailCb)(uint8_t msg_type);
@@ -34,3 +34,4 @@ void comm_send_dismiss_oracle(uint8_t oracle_index);
 void comm_send_abandon_quest(uint8_t quest_index);
 void comm_send_voice_quest(const char *text);
 void comm_send_confirm_voice_quest(void);
+void comm_send_compass_calib(bool needs_calib);

@@ -107,6 +107,10 @@ class ClairvoyancePebbleBridge(
                 if (txt.isNotBlank()) repo.parseVoiceQuestForWatch(txt)
             }
             ClairvoyanceProtocol.MSG_W2P_CONFIRM_VOICE_QUEST -> repo.confirmVoiceQuest()
+            ClairvoyanceProtocol.MSG_W2P_COMPASS_CALIB -> {
+                val needsCalib = (data.getUInt(ClairvoyanceProtocol.KEY_STATUS) ?: 0) != 0
+                repo.onWatchCompassCalibChanged(needsCalib)
+            }
         }
     }
 
@@ -139,27 +143,37 @@ class ClairvoyancePebbleBridge(
         return false
     }
 
-    fun sendHeading(headingDeg: Int) {
+    fun sendHeading(headingDeg: Int, needsCalib: Boolean = false) {
+        val norm = ((headingDeg % 360) + 360) % 360
+        val packed = if (needsCalib) (norm or ClairvoyanceProtocol.PHONE_HEADING_CALIB_FLAG) else norm
         scope.launch(Dispatchers.IO) {
             send(
                 mapOf(
                     ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_HEADING),
-                    ClairvoyanceProtocol.KEY_PHONE_HEADING to PebbleDictionaryItem.UInt16(((headingDeg % 360 + 360) % 360).toUShort()),
+                    ClairvoyanceProtocol.KEY_PHONE_HEADING to PebbleDictionaryItem.UInt16(packed.toUShort()),
                 ),
             )
         }
     }
 
-    suspend fun sendWatchSettings(settings: CvSettings): Boolean {
-        return send(
-            mapOf(
-                ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_STATE),
-                ClairvoyanceProtocol.KEY_RANGE_M to PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()),
-                ClairvoyanceProtocol.KEY_HEADING_MODE to PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()),
-                ClairvoyanceProtocol.KEY_MAX_POIS to PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(8, 64).toUByte()),
-                ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT to PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u),
-            ),
-        )
+    suspend fun sendWatchSettings(
+        settings: CvSettings,
+        phoneHeadingDeg: Int? = null,
+        phoneNeedsCalib: Boolean = false,
+    ): Boolean {
+        val payload = buildMap<UInt, PebbleDictionaryItem> {
+            put(ClairvoyanceProtocol.KEY_MSG_TYPE, PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_STATE))
+            put(ClairvoyanceProtocol.KEY_RANGE_M, PebbleDictionaryItem.UInt16(settings.rangeMeters.coerceIn(150, 16094).toUShort()))
+            put(ClairvoyanceProtocol.KEY_HEADING_MODE, PebbleDictionaryItem.UInt8((if (settings.headingMode == 2) 2 else 0).toUByte()))
+            put(ClairvoyanceProtocol.KEY_MAX_POIS, PebbleDictionaryItem.UInt8(settings.maxPois.coerceIn(8, 64).toUByte()))
+            put(ClairvoyanceProtocol.KEY_KEEP_BACKLIGHT, PebbleDictionaryItem.UInt8(if (settings.keepBacklightOnWatch) 1u else 0u))
+            if (settings.headingMode == 2 && phoneHeadingDeg != null) {
+                val norm = ((phoneHeadingDeg % 360) + 360) % 360
+                val packed = if (phoneNeedsCalib) (norm or ClairvoyanceProtocol.PHONE_HEADING_CALIB_FLAG) else norm
+                put(ClairvoyanceProtocol.KEY_PHONE_HEADING, PebbleDictionaryItem.UInt16(packed.toUShort()))
+            }
+        }
+        return send(payload)
     }
 
     suspend fun sendXpState(xp: ClairvoyanceProtocol.XpLevelProgress): Boolean {
@@ -173,13 +187,18 @@ class ClairvoyancePebbleBridge(
         )
     }
 
-    suspend fun sendXpAwarded(gain: Int, xp: ClairvoyanceProtocol.XpLevelProgress) {
+    suspend fun sendXpAwarded(
+        gain: Int,
+        xp: ClairvoyanceProtocol.XpLevelProgress,
+        importance: Int = 1,
+    ) {
         send(
             mapOf(
                 ClairvoyanceProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(ClairvoyanceProtocol.MSG_P2W_XP_AWARDED),
                 ClairvoyanceProtocol.KEY_XP_GAIN to PebbleDictionaryItem.UInt16(gain.coerceIn(0, 65535).toUShort()),
                 ClairvoyanceProtocol.KEY_XP_TOTAL to PebbleDictionaryItem.UInt16(xp.xpInLevel.coerceIn(0, 65535).toUShort()),
                 ClairvoyanceProtocol.KEY_XP_LEVEL to PebbleDictionaryItem.UInt8(xp.level.coerceIn(1, 255).toUByte()),
+                ClairvoyanceProtocol.KEY_QUEST_IMPORTANCE to PebbleDictionaryItem.UInt8(importance.coerceIn(1, 5).toUByte()),
             ),
         )
     }

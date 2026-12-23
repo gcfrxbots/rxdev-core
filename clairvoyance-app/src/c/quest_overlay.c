@@ -80,6 +80,7 @@ static char s_voice_buf[96];
 // 3-Tier Treasure Chest XP Animation (ZERO yellow, ZERO green)
 static uint16_t s_chest_xp = 0;
 static uint8_t s_chest_level = 1;
+static uint8_t s_chest_imp = 1;
 static bool s_chest_level_up = false;
 static uint8_t s_chest_tick = 0;
 
@@ -386,9 +387,7 @@ static void draw_skyrim_marker(GContext *ctx, int16_t cx, int16_t cy, int16_t h,
   (void)fill;
   (void)stroke;
   if (h < 8) {
-    graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
-    graphics_fill_circle(ctx, GPoint(cx, cy), 4);
-    graphics_context_set_fill_color(ctx, COL_CRIMSON);
+    graphics_context_set_fill_color(ctx, COL_DARK_RED);
     graphics_fill_circle(ctx, GPoint(cx, cy), 3);
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_circle(ctx, GPoint(cx, cy), 2);
@@ -410,24 +409,17 @@ static void draw_skyrim_marker(GContext *ctx, int16_t cx, int16_t cy, int16_t h,
   GPathInfo body_info = { .num_points = 4, .points = body_pts };
   GPath *top_p = gpath_create(&top_info);
   GPath *body_p = gpath_create(&body_info);
-  int16_t outer_w = (h >= 18) ? 4 : 3;
-  int16_t inner_w = (h >= 18) ? 2 : 1;
+  int16_t stroke_w = (h >= 18) ? 3 : 2;
   if (top_p) gpath_move_to(top_p, GPoint(cx, cy));
   if (body_p) gpath_move_to(body_p, GPoint(cx, cy));
 
-  // Pass 1: thin black outer stroke
-  graphics_context_set_stroke_color(ctx, COL_OBSIDIAN);
-  graphics_context_set_stroke_width(ctx, outer_w);
+  // Pass 1: dark red outer stroke only (no black outline)
+  graphics_context_set_stroke_color(ctx, COL_DARK_RED);
+  graphics_context_set_stroke_width(ctx, stroke_w);
   if (top_p) gpath_draw_outline(ctx, top_p);
   if (body_p) gpath_draw_outline(ctx, body_p);
 
-  // Pass 2: thin red inner stroke
-  graphics_context_set_stroke_color(ctx, COL_CRIMSON);
-  graphics_context_set_stroke_width(ctx, inner_w);
-  if (top_p) gpath_draw_outline(ctx, top_p);
-  if (body_p) gpath_draw_outline(ctx, body_p);
-
-  // Pass 3: crisp white fill
+  // Pass 2: crisp white fill
   graphics_context_set_fill_color(ctx, GColorWhite);
   if (top_p) gpath_draw_filled(ctx, top_p);
   if (body_p) gpath_draw_filled(ctx, body_p);
@@ -716,10 +708,10 @@ static void anim_cb(void *ctx) {
     }
   }
 
-  // 3-Tier Treasure Chest animation
+  // 3-Tier Treasure Chest animation with 3 x importance flying red diamonds
   if (s_mode == ModeChestAnim) {
     s_chest_tick++;
-    if (s_chest_tick >= 52) {
+    if (s_chest_tick >= 76) {
       s_mode = ModeList;
       s_chest_tick = 0;
     } else {
@@ -791,7 +783,7 @@ static inline void fb_put_rgb_dither(uint8_t *fb_data, uint16_t stride,
 
 static void fb_draw_xp_finial_diamond(uint8_t *fb_data, uint16_t stride,
                                       int16_t cx, int16_t cy) {
-  // Warm dark gold outline #9E6822 & antique brass center #D49E4C
+  // Vibrant warm gold outline (216,136,32) & bright antique brass center (246,184,64)
   for (int16_t dy = -3; dy <= 3; dy++) {
     int16_t ady = (dy < 0) ? -dy : dy;
     for (int16_t dx = -3; dx <= 3; dx++) {
@@ -799,16 +791,16 @@ static void fb_draw_xp_finial_diamond(uint8_t *fb_data, uint16_t stride,
       int16_t dist = (int16_t)(adx + ady);
       if (dist > 3) continue;
       if (dist == 3) {
-        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 158, 104, 34);
+        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 216, 136, 32);
       } else {
-        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 212, 158, 76);
+        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 246, 184, 64);
       }
     }
   }
 }
 
-// Slimmer RPG-styled beveled XP bar with dark-gold stroke, diamond finials, quarter notches,
-// warm stone-grey track, and translucent crimson fill that brightens with XP level.
+// Slimmer RPG-styled beveled XP bar with thicker vibrant 2px INNER gold stroke (same 10x180 outer bounds!),
+// diamond finials, quarter notches, warm stone-grey track, and translucent crimson fill.
 static void draw_xp_bar(GContext *ctx, int16_t y) {
   const ClairvoyanceState *st = poi_store_get();
   if (y + XP_BAR_H <= 0 || y >= EMERY_H) return;
@@ -823,8 +815,9 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   const int16_t bar_y = (int16_t)(y + 1);
   const int16_t bar_h = 10;
   const int16_t bar_y1 = (int16_t)(bar_y + bar_h - 1); // bar_y + 9
-  const int16_t inner_x0 = (int16_t)(bar_x + 1); // 11
-  const int16_t inner_w = (int16_t)(bar_w - 2);  // 178
+  const int16_t inner_x0 = (int16_t)(bar_x + 2); // 12 (2px inner stroke)
+  const int16_t inner_x1 = (int16_t)(bar_x1 - 2); // 187
+  const int16_t inner_w = (int16_t)(bar_w - 4);  // 176
 
   uint32_t next = st->xp_for_next > 0 ? st->xp_for_next : 500;
   int16_t fill_w = (int16_t)(((uint32_t)st->xp_in_level * (uint32_t)inner_w) / next);
@@ -844,8 +837,9 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   const int16_t fill_g = (int16_t)((trk_g * (100 - alpha_pct) + src_g * alpha_pct) / 100);
   const int16_t fill_b = (int16_t)((trk_b * (100 - alpha_pct) + src_b * alpha_pct) / 100);
 
-  const int16_t gold_r = 158, gold_g = 104, gold_b = 34;   // #9E6822 dark gold (R > G > B)
-  const int16_t brass_r = 212, brass_g = 158, brass_b = 76; // #D49E4C antique brass highlight
+  const int16_t gold_r = 216, gold_g = 136, gold_b = 32;     // #D88820 vibrant outer gold (R > G > B)
+  const int16_t gold_hi_r = 246, gold_hi_g = 184, gold_hi_b = 64; // #F6B840 bright inner top/left bevel
+  const int16_t gold_lo_r = 198, gold_lo_g = 120, gold_lo_b = 26; // #C6781A inner bottom/right gold
 
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (fb) {
@@ -863,23 +857,20 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
     fb_draw_xp_finial_diamond(fb_data, stride, 5, spine_y);
     fb_draw_xp_finial_diamond(fb_data, stride, 194, spine_y);
 
-    // Beveled interior fill (warm stone-grey track + level-scaled translucent crimson fill)
-    for (int16_t py = (int16_t)(bar_y + 1); py <= (int16_t)(bar_y1 - 1); py++) {
-      bool bevel_row = (py == bar_y + 1 || py == bar_y1 - 1);
-      int16_t x_start = bevel_row ? (int16_t)(bar_x + 2) : inner_x0;
-      int16_t x_end = bevel_row ? (int16_t)(bar_x1 - 2) : (int16_t)(bar_x1 - 1);
-      for (int16_t px = x_start; px <= x_end; px++) {
+    // Interior fill shrunk inside the 2px inner gold border (rows bar_y+2..bar_y1-2, height 6px)
+    for (int16_t py = (int16_t)(bar_y + 2); py <= (int16_t)(bar_y1 - 2); py++) {
+      for (int16_t px = inner_x0; px <= inner_x1; px++) {
         int16_t rel_x = (int16_t)(px - inner_x0);
         if (rel_x < fill_w) {
           int16_t rr = fill_r, gg = fill_g, bb = fill_b;
-          if (py == bar_y + 1) {
+          if (py == bar_y + 2) {
             rr += 22; gg += 16; bb += 10; // Subtle top sheen on filled bar
           }
           if (fill_w > 1 && fill_w < inner_w && rel_x == fill_w - 1) {
             rr += 26; gg += 18; bb += 10; // Bright leading-edge tip highlight
           }
           fb_put_rgb_dither(fb_data, stride, px, py, rr, gg, bb);
-        } else if (py == bar_y + 1) {
+        } else if (py == bar_y + 2) {
           fb_put_rgb_dither(fb_data, stride, px, py, 28, 22, 22); // Recessed dark top track shadow
         } else {
           fb_put_rgb_dither(fb_data, stride, px, py, trk_r, trk_g, trk_b);
@@ -887,23 +878,22 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
       }
     }
 
-    // Quarter-bar RPG segmentation ticks (25%, 50%, 75%)
+    // Quarter-bar RPG segmentation ticks (25%, 50%, 75%) inside the 2px stroke
     static const int16_t k_ticks[3] = { 55, 100, 145 };
     for (int i = 0; i < 3; i++) {
       int16_t tx = k_ticks[i];
       if (has_label) {
-        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y + 1), gold_r, gold_g, gold_b);
         fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y + 2), gold_r, gold_g, gold_b);
         fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y1 - 2), gold_r, gold_g, gold_b);
-        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y1 - 1), gold_r, gold_g, gold_b);
       } else {
-        for (int16_t py = (int16_t)(bar_y + 1); py <= (int16_t)(bar_y1 - 1); py++) {
+        for (int16_t py = (int16_t)(bar_y + 2); py <= (int16_t)(bar_y1 - 2); py++) {
           fb_put_rgb_dither(fb_data, stride, tx, py, gold_r, gold_g, gold_b);
         }
       }
     }
 
-    // 2px chamfered Oblivion dark-gold border + antique brass upper bevel highlights
+    // 2px vibrant INNER gold border strictly within bar_x..bar_x1, bar_y..bar_y1
+    // Outer 1px chamfered rim
     for (int16_t px = (int16_t)(bar_x + 2); px <= (int16_t)(bar_x1 - 2); px++) {
       fb_put_rgb_dither(fb_data, stride, px, bar_y, gold_r, gold_g, gold_b);
       fb_put_rgb_dither(fb_data, stride, px, bar_y1, gold_r, gold_g, gold_b);
@@ -912,15 +902,22 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
       fb_put_rgb_dither(fb_data, stride, bar_x, py, gold_r, gold_g, gold_b);
       fb_put_rgb_dither(fb_data, stride, bar_x1, py, gold_r, gold_g, gold_b);
     }
-    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x + 1), (int16_t)(bar_y + 1), brass_r, brass_g, brass_b);
-    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), (int16_t)(bar_y + 1), brass_r, brass_g, brass_b);
-    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x + 1), (int16_t)(bar_y1 - 1), gold_r, gold_g, gold_b);
-    fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), (int16_t)(bar_y1 - 1), gold_r, gold_g, gold_b);
+    // Inner 1px vibrant bevel rim (grows inward, never expands bar bounds!)
+    for (int16_t px = (int16_t)(bar_x + 1); px <= (int16_t)(bar_x1 - 1); px++) {
+      fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y + 1), gold_hi_r, gold_hi_g, gold_hi_b);
+      fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y1 - 1), gold_lo_r, gold_lo_g, gold_lo_b);
+    }
+    for (int16_t py = (int16_t)(bar_y + 1); py <= (int16_t)(bar_y1 - 1); py++) {
+      fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x + 1), py, gold_hi_r, gold_hi_g, gold_hi_b);
+      if (py >= bar_y + 2) {
+        fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), py, gold_lo_r, gold_lo_g, gold_lo_b);
+      }
+    }
 
     // Subtle brass center pips on border when bar has no label
     if (!has_label) {
-      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y, brass_r, brass_g, brass_b);
-      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y1, brass_r, brass_g, brass_b);
+      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y, gold_hi_r, gold_hi_g, gold_hi_b);
+      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y1, gold_hi_r, gold_hi_g, gold_hi_b);
     }
 
     graphics_release_frame_buffer(ctx, fb);
@@ -929,10 +926,10 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
     graphics_fill_rect(ctx, GRect(bar_x, bar_y, bar_w, bar_h), 2, GCornersAll);
     if (fill_w > 0) {
       graphics_context_set_fill_color(ctx, COL_CRIMSON);
-      graphics_fill_rect(ctx, GRect(inner_x0, bar_y + 1, fill_w, bar_h - 2), 1, GCornersAll);
+      graphics_fill_rect(ctx, GRect(inner_x0, bar_y + 2, fill_w, bar_h - 4), 0, GCornerNone);
     }
     graphics_context_set_stroke_color(ctx, COL_BRONZE);
-    graphics_context_set_stroke_width(ctx, 1);
+    graphics_context_set_stroke_width(ctx, 2);
     graphics_draw_round_rect(ctx, GRect(bar_x, bar_y, bar_w, bar_h), 2);
   }
 
@@ -940,70 +937,127 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
     GFont lbl_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
     // Crisp white label with subtle 1px drop shadow (reduced stroke for cleaner look)
     graphics_context_set_text_color(ctx, GColorBlack);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 6, bar_y - 4, bar_w - 10, 15),
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 7, bar_y - 4, bar_w - 12, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 5, bar_y - 5, bar_w - 10, 15),
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 6, bar_y - 5, bar_w - 12, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
 
-// 3-tier Treasure Chest XP Animation (warm #F7E5CA parchment, zero yellow/green)
+// Treasure Chest XP Animation: chest opens & erupts 3 x importance red diamonds (zero yellow/green)
 static void draw_chest_overlay(GContext *ctx) {
-  compass_ui_fill_parchment(ctx, GRect(0, 0, EMERY_W, EMERY_H));
+  static const struct { int8_t vx; int8_t vy; uint8_t delay; uint8_t rx; uint8_t ry; } k_gems[15] = {
+    {   0, 48,  0, 5, 7 }, // 1: center hero
+    { -13, 44,  1, 4, 6 }, // 2: left-mid
+    {  13, 44,  2, 4, 6 }, // 3: right-mid (imp=1 -> 3 diamonds)
+    {  -6, 46,  3, 4, 6 }, // 4
+    {   6, 46,  4, 4, 6 }, // 5
+    { -19, 39,  5, 4, 5 }, // 6 (imp=2 -> 6 diamonds)
+    {  19, 39,  5, 4, 5 }, // 7
+    { -10, 38,  6, 3, 5 }, // 8
+    {  10, 38,  7, 3, 5 }, // 9 (imp=3 -> 9 diamonds)
+    {  -3, 42,  8, 4, 6 }, // 10
+    {   3, 42,  9, 4, 6 }, // 11
+    { -16, 46, 10, 4, 6 }, // 12 (imp=4 -> 12 diamonds)
+    {  16, 46, 10, 4, 6 }, // 13
+    { -21, 34, 12, 3, 5 }, // 14
+    {  21, 34, 12, 3, 5 }, // 15 (imp=5 -> 15 diamonds)
+  };
 
+  compass_ui_fill_parchment(ctx, GRect(0, 0, EMERY_W, EMERY_H));
   draw_oblivion_rect(ctx, GRect(8, 8, EMERY_W - 16, EMERY_H - 16), 6,
                      COL_CARD_BG, COL_BRONZE);
 
-  int tier = (s_chest_xp >= 1600) ? 3 : (s_chest_xp >= 900) ? 2 : 1;
+  uint8_t imp = (s_chest_imp >= 1 && s_chest_imp <= 5) ? s_chest_imp : 1;
+  uint8_t gem_count = (uint8_t)(imp * 3);
   int16_t cx = EMERY_W / 2;
-  int16_t cy = 108;
-  int16_t bw = (int16_t)(46 + tier * 16);
-  int16_t bh = (int16_t)(28 + tier * 5);
-  int16_t lid_open = (s_chest_tick > 10) ? (int16_t)((s_chest_tick - 10) * 2) : 0;
-  if (lid_open > 26) lid_open = 26;
+  int16_t cy = 122;
+  int16_t bw = (int16_t)(54 + imp * 6);
+  int16_t bh = (int16_t)(26 + imp * 2);
 
-  if (s_chest_tick < 6) {
+  if (s_chest_tick < 5) {
+    int16_t r = (int16_t)(4 + s_chest_tick * 4);
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
-    graphics_fill_circle(ctx, GPoint(cx, cy), (int16_t)(3 + s_chest_tick * 2));
+    graphics_fill_circle(ctx, GPoint(cx, cy), r);
     return;
   }
 
-  if (s_chest_tick > 14) {
-    graphics_context_set_stroke_color(ctx, tier == 3 ? COL_CRIMSON_LT : COL_BRONZE);
+  int16_t shake = 0;
+  if (s_chest_tick >= 5 && s_chest_tick <= 9) {
+    shake = (s_chest_tick & 1) ? -2 : 2;
+  }
+  int16_t chx = (int16_t)(cx + shake);
+
+  int16_t lid_open = 0;
+  if (s_chest_tick >= 10) {
+    int16_t lp = (int16_t)(((s_chest_tick - 10) * 100) / 10);
+    if (lp > 100) lp = 100;
+    lid_open = lerp16(0, 24, ease_out_pct(lp));
+    if (s_chest_tick >= 16 && s_chest_tick <= 18) lid_open = 26;
+  }
+
+  // Burst rays behind lid & gems
+  if (s_chest_tick >= 12 && s_chest_tick <= 38) {
+    int16_t ray = (int16_t)(8 + ((s_chest_tick - 12) % 10) * 2);
+    int16_t ry0 = (int16_t)(cy - 10 - lid_open / 2);
+    graphics_context_set_stroke_color(ctx, (s_chest_tick & 2) ? COL_CRIMSON : COL_BRONZE);
     graphics_context_set_stroke_width(ctx, 2);
-    int16_t ray = (int16_t)(10 + ((s_chest_tick - 14) % 8) * 2);
-    int16_t ly = (int16_t)(cy - bh / 2 - lid_open);
-    graphics_draw_line(ctx, GPoint(cx, ly), GPoint(cx, ly - ray));
-    graphics_draw_line(ctx, GPoint(cx - 20, ly), GPoint(cx - 20 - ray / 2, ly - ray));
-    graphics_draw_line(ctx, GPoint(cx + 20, ly), GPoint(cx + 20 + ray / 2, ly - ray));
-    if (tier >= 2) {
-      draw_diamond(ctx, cx - 42, (int16_t)(cy - 54 - (s_chest_tick % 6)), 4, 6, COL_CRIMSON_LT, COL_OBSIDIAN, 1);
-      draw_diamond(ctx, cx + 42, (int16_t)(cy - 50 - ((s_chest_tick + 3) % 6)), 4, 6, COL_CRIMSON, COL_OBSIDIAN, 1);
-    }
-    if (tier == 3) {
-      draw_diamond(ctx, cx, (int16_t)(cy - 68), 6, 8, COL_CRIMSON_LT, COL_OBSIDIAN, 1);
+    graphics_draw_line(ctx, GPoint(chx, ry0), GPoint(chx, ry0 - ray - 8));
+    graphics_draw_line(ctx, GPoint(chx - 18, ry0), GPoint(chx - 24 - ray / 2, ry0 - ray));
+    graphics_draw_line(ctx, GPoint(chx + 18, ry0), GPoint(chx + 24 + ray / 2, ry0 - ray));
+  }
+
+  // Open lid hinged behind chest mouth
+  draw_oblivion_rect(ctx, GRect(chx - bw / 2, cy - 16 - lid_open, bw, 16), 4,
+                     COL_OBSIDIAN, COL_CRIMSON);
+  // Dark interior cavity when open
+  if (lid_open > 2) {
+    int16_t open_h = (lid_open < 12) ? lid_open : 12;
+    graphics_context_set_fill_color(ctx, COL_OBSIDIAN);
+    graphics_fill_rect(ctx, GRect(chx - bw / 2 + 2, cy - open_h, bw - 4, open_h + 2), 0, GCornerNone);
+  }
+
+  // Fountain of 3 x importance flying red diamonds erupting out of the chest mouth
+  if (s_chest_tick >= 12) {
+    for (uint8_t i = 0; i < gem_count && i < 15; i++) {
+      int16_t launch = (int16_t)(12 + k_gems[i].delay);
+      if (s_chest_tick < launch) continue;
+      int16_t dt = (int16_t)(s_chest_tick - launch);
+      int16_t px = (int16_t)(cx + (k_gems[i].vx * dt) / 10);
+      int16_t py = (int16_t)((cy - 10) - (k_gems[i].vy * dt) / 10 + (8 * dt * dt) / 100);
+      if (px < 14 || px > EMERY_W - 14 || py < 16 || py > 156) continue;
+      draw_diamond(ctx, px, py, k_gems[i].rx, k_gems[i].ry, COL_CRIMSON, COL_DARK_RED, 1);
+      if (k_gems[i].ry >= 5) {
+        graphics_context_set_stroke_color(ctx, GColorWhite);
+        graphics_draw_pixel(ctx, GPoint(px - 1, py - 1));
+      }
     }
   }
 
-  draw_oblivion_rect(ctx, GRect(cx - bw / 2, cy, bw, bh), 4, COL_CRIMSON, COL_OBSIDIAN);
-  draw_oblivion_rect(ctx, GRect(cx - 6, cy - 3, 12, 11), 2, COL_BRONZE, COL_OBSIDIAN);
-  draw_oblivion_rect(ctx, GRect(cx - bw / 2, cy - 16 - lid_open, bw, 16), 4, COL_OBSIDIAN, COL_CRIMSON);
+  // Chest front crimson body + bronze vertical straps + brass lock clasp
+  draw_oblivion_rect(ctx, GRect(chx - bw / 2, cy, bw, bh), 4, COL_CRIMSON, COL_OBSIDIAN);
+  graphics_context_set_fill_color(ctx, COL_BRONZE);
+  graphics_fill_rect(ctx, GRect(chx - bw / 3, cy + 1, 4, bh - 2), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(chx + bw / 3 - 4, cy + 1, 4, bh - 2), 0, GCornerNone);
+  draw_oblivion_rect(ctx, GRect(chx - 6, cy - 3, 12, 11), 2, COL_BRONZE, COL_OBSIDIAN);
 
-  char xp_buf[24];
-  snprintf(xp_buf, sizeof(xp_buf), "+%u XP", (unsigned)s_chest_xp);
-  graphics_context_set_text_color(ctx, COL_OBSIDIAN);
-  graphics_draw_text(ctx, xp_buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                     GRect(12, 152, EMERY_W - 24, 32),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-
-  if (s_chest_level_up) {
-    char lvl_buf[24];
-    snprintf(lvl_buf, sizeof(lvl_buf), "LEVEL UP! LVL %u", (unsigned)s_chest_level);
-    graphics_context_set_text_color(ctx, COL_CRIMSON_LT);
-    graphics_draw_text(ctx, lvl_buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(12, 186, EMERY_W - 24, 24),
+  if (s_chest_tick >= 10) {
+    char xp_buf[24];
+    snprintf(xp_buf, sizeof(xp_buf), "+%u XP", (unsigned)s_chest_xp);
+    graphics_context_set_text_color(ctx, COL_OBSIDIAN);
+    graphics_draw_text(ctx, xp_buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                       GRect(12, 158, EMERY_W - 24, 32),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    if (s_chest_level_up) {
+      char lvl_buf[24];
+      snprintf(lvl_buf, sizeof(lvl_buf), "LEVEL UP! LVL %u", (unsigned)s_chest_level);
+      graphics_context_set_text_color(ctx, COL_CRIMSON);
+      graphics_draw_text(ctx, lvl_buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(12, 190, EMERY_W - 24, 24),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    }
   }
 }
 
@@ -1876,6 +1930,7 @@ static void complete_selected_quest(bool skip_check) {
     return;
   }
   uint16_t gain = (q->flags & QUEST_FLAG_TEMP) ? 25 : (uint16_t)(100 * q->importance * q->importance);
+  uint8_t imp = (q->flags & QUEST_FLAG_TEMP) ? 1 : q->importance;
   uint8_t cur_lvl = st->xp_level;
   comm_send_complete_quest((uint8_t)s_sel_idx);
   poi_store_remove_quest((uint8_t)s_sel_idx);
@@ -1889,7 +1944,7 @@ static void complete_selected_quest(bool skip_check) {
   s_detail_scroll_y = 0;
   s_detail_target_sy = 0;
   update_scroll_target();
-  quest_overlay_show_chest(gain, cur_lvl, false);
+  quest_overlay_show_chest(gain, cur_lvl, false, imp);
 }
 
 static void open_detail_for_selected(void) {
@@ -2538,9 +2593,10 @@ void quest_overlay_mark_dirty(void) {
   if (s_layer) layer_mark_dirty(s_layer);
 }
 
-void quest_overlay_show_chest(uint16_t xp_gain, uint8_t new_level, bool leveled_up) {
+void quest_overlay_show_chest(uint16_t xp_gain, uint8_t new_level, bool leveled_up, uint8_t importance) {
   s_chest_xp = xp_gain;
   s_chest_level = new_level;
+  s_chest_imp = (importance >= 1 && importance <= 5) ? importance : 1;
   s_chest_level_up = leveled_up;
   s_chest_tick = 0;
   s_mode = ModeChestAnim;
@@ -2575,6 +2631,6 @@ void quest_overlay_on_send_failed(uint8_t msg_type) {
   }
 }
 
-void quest_overlay_set_heading(int32_t heading_tenth) {
-  compass_ui_set_heading(heading_tenth, false);
+void quest_overlay_set_heading(int32_t heading_tenth, bool needs_calib) {
+  compass_ui_set_heading(heading_tenth, needs_calib);
 }
