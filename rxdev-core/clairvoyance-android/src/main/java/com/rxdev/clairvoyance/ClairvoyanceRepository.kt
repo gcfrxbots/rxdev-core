@@ -304,6 +304,15 @@ class ClairvoyanceRepository(
         }
     }
 
+    fun markWatchActiveNoRefresh() {
+        val wasActive = watchActive
+        watchActive = true
+        if (!wasActive) {
+            _uiState.update { it.copy(watchActive = true) }
+            updateSensorState()
+        }
+    }
+
     fun setWatchActive(active: Boolean) {
         watchActive = active
         _uiState.update { it.copy(watchActive = active) }
@@ -1022,7 +1031,17 @@ class ClairvoyanceRepository(
         scope.launch(Dispatchers.IO) { refreshAll(pushToWatch = watchActive) }
     }
 
-    fun completeQuest(quest: CvQuest) {
+    fun completeQuestFromWatch(idx: Int) {
+        scope.launch(Dispatchers.IO) {
+            if (_uiState.value.quests.isEmpty()) {
+                refreshAll(pushToWatch = false)
+            }
+            val quest = _uiState.value.quests.getOrNull(idx) ?: return@launch
+            completeQuest(quest, forcePushToWatch = true)
+        }
+    }
+
+    fun completeQuest(quest: CvQuest, forcePushToWatch: Boolean = false) {
         val xpGain = if (quest.isTemporary) 25 else ClairvoyanceProtocol.xpForImportance(quest.importance)
         val beforeLvl = ClairvoyanceProtocol.computeLevelProgress(store.load().totalXp).level
         val next = store.update { st ->
@@ -1031,9 +1050,13 @@ class ClairvoyanceRepository(
             if (quest.id == "temp_parked_car") {
                 CvParkingClearWorker.cancel(appContext)
             }
+            val clearMaps = (quest.id == "temp_maps_nav")
             when (quest.source) {
                 "temp", "manual", "oracle", "voice" -> st.copy(
                     manualQuests = st.manualQuests.filterNot { it.id == quest.id },
+                    mapsNavActive = if (clearMaps) false else st.mapsNavActive,
+                    mapsNavName = if (clearMaps) "" else st.mapsNavName,
+                    mapsNavQuery = if (clearMaps) "" else st.mapsNavQuery,
                     savedParkingLat = if (quest.id == "temp_parked_car") null else st.savedParkingLat,
                     savedParkingLon = if (quest.id == "temp_parked_car") null else st.savedParkingLon,
                     savedParkingAtMs = if (quest.id == "temp_parked_car") 0L else st.savedParkingAtMs,
@@ -1057,13 +1080,19 @@ class ClairvoyanceRepository(
         _uiState.update {
             it.copy(
                 settings = next,
+                quests = it.quests.filterNot { q -> q.id == quest.id },
                 xpProgress = afterProg,
                 lastXpGain = xpGain,
                 leveledUpTo = if (afterProg.level > beforeLvl) afterProg.level else null,
                 statusText = "+$xpGain XP!",
             )
         }
+        val shouldPush = watchActive || forcePushToWatch
         scope.launch(Dispatchers.IO) {
+            if (shouldPush) {
+                bridge?.sendXpAwarded(xpGain, afterProg)
+                pushWatchSnapshot()
+            }
             when (quest.source) {
                 "todoist" -> store.getToken(ClairvoyanceStore.TOKEN_TODOIST)?.let { todoClient.completeTodoistTask(it, quest.id) }
                 "ticktick" -> {
@@ -1084,10 +1113,7 @@ class ClairvoyanceRepository(
                     }
                 }
             }
-            if (watchActive) {
-                bridge?.sendXpAwarded(xpGain, afterProg)
-            }
-            refreshAll(pushToWatch = watchActive)
+            refreshAll(pushToWatch = shouldPush, forcePushToWatch = forcePushToWatch)
         }
     }
 
@@ -1135,11 +1161,11 @@ class ClairvoyanceRepository(
                 val reason = when {
                     gmailErr != null -> gmailErr.message ?: "Gmail error"
                     !st.smsContextEnabled && !st.gmailContextEnabled && !st.calendarEnabled ->
-                        "All Oracle sources are turned off. Enable SMS, Gmail, or Calendar in Settings → Sources."
+                        "All Obelisk sources are turned off. Enable SMS, Gmail, or Calendar in Settings → Sources."
                     st.smsContextEnabled && !ClairvoyanceDeviceReaders.hasSmsPerm(appContext) ->
                         "SMS Context is on, but READ_SMS permission is not granted."
                     st.gmailContextEnabled && !st.googleSignedIn ->
-                        "Gmail Oracle is on, but Google Account is not signed in (Settings → Keys)."
+                        "Gmail Obelisk is on, but Google Account is not signed in (Settings → Keys)."
                     else ->
                         "$scanSummary No recent texts, emails, or events found to analyze."
                 }
@@ -1160,7 +1186,7 @@ class ClairvoyanceRepository(
                 learnedPlaceLabels = learned,
             )
             if (res.isFailure) {
-                val errMsg = res.exceptionOrNull()?.message ?: "Gemini Oracle request failed"
+                val errMsg = res.exceptionOrNull()?.message ?: "Gemini Obelisk request failed"
                 _uiState.update { it.copy(oracleLoading = false, oracleStatusText = "$scanSummary $errMsg", errorText = errMsg) }
                 return@launch
             }
@@ -1500,7 +1526,7 @@ class ClairvoyanceRepository(
         val initial = listOf(
             "Gemini AI",
             "Google Tasks",
-            "Gmail (Oracle)",
+            "Gmail (Obelisk)",
             "Todoist",
             "TickTick",
             "OpenStreetMap (POIs)",
@@ -1610,7 +1636,7 @@ class ClairvoyanceRepository(
                 }
                 launch {
                     publish(
-                        timedOutcome("Gmail (Oracle)") {
+                        timedOutcome("Gmail (Obelisk)") {
                             if (!st.googleSignedIn) {
                                 IntegrationOutcome(IntegrationTestStatus.WARN, "Sign in with Google in Keys")
                             } else {

@@ -873,7 +873,7 @@ internal fun ClairvoyanceSettingsScreen(
                                     onStartGoogleSignIn(true, state.settings.gmailContextEnabled)
                                 }
                             }
-                            ToggleRow("Gmail Oracle Context", gmailOn) {
+                            ToggleRow("Gmail Obelisk Context", gmailOn) {
                                 gmailOn = it
                                 repo.updateSettings { s -> s.copy(gmailContextEnabled = it) }
                                 if (it && (!state.settings.googleSignedIn || GoogleAuthManager.SCOPE_GMAIL_READONLY !in state.settings.googleGrantedScopes)) {
@@ -1015,7 +1015,7 @@ internal fun ClairvoyanceSettingsScreen(
                                 )
                             }
                             Text(
-                                text = "Replaces manual expiring OAuth tokens for Google Tasks & Gmail Oracle. Play Services refreshes silently — zero Google OAuth tokens are stored on disk.",
+                                text = "Replaces manual expiring OAuth tokens for Google Tasks & Gmail Obelisk. Play Services refreshes silently — zero Google OAuth tokens are stored on disk.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CvMutedInk,
                             )

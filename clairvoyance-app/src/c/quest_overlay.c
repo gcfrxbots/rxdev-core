@@ -9,9 +9,9 @@
 
 #define EMERY_W       200
 #define EMERY_H       228
-#define COMPASS_H     44
+#define COMPASS_H     48
 #define XP_BAR_H      14
-#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 58px compact top header
+#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 62px compact top header
 #define RAIL_W        8
 #define RAIL_X        (EMERY_W - RAIL_W)     // 192
 #define CARD_X        10
@@ -910,7 +910,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
     }
   }
 
-  // 6) Vertical pull-down shutter ("New Quest" + thin "Oracle" / "Voice" options)
+  // 6) Vertical pull-down shutter ("New Quest" + thin "Obelisk" / "Voice" options)
   if (s_shutter_y > 0) {
     int16_t sy0 = (int16_t)(s_shutter_y - SHUTTER_H);
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
@@ -937,7 +937,7 @@ static void draw_list_view(Layer *layer, GContext *ctx) {
     }
 
     graphics_context_set_text_color(ctx, COL_CARD_BG);
-    graphics_draw_text(ctx, "Oracle", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+    graphics_draw_text(ctx, "Obelisk", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                        GRect(b0.origin.x, b0.origin.y, b0.size.w, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_draw_text(ctx, "Voice", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
@@ -1153,11 +1153,11 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
     graphics_context_set_fill_color(ctx, COL_CRIMSON);
     graphics_fill_rect(ctx, GRect(0, 0, EMERY_W, 30), 0, GCornerNone);
     graphics_context_set_text_color(ctx, COL_CARD_BG);
-    graphics_draw_text(ctx, "ORACLE QUESTS", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+    graphics_draw_text(ctx, "OBELISK QUESTS", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(10, 6, EMERY_W - 20, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     if (st->oracle_count == 0) {
-      // Cute hand-drawn Mystic Oracle Crystal animation (zero fades, zero yellow/green)
+      // Floating crimson Obelisk diamond with blinking eye-diamond, pulse ring & orbiting runes
       draw_oblivion_rect(ctx, GRect(16, 44, EMERY_W - 32, 166), 6, COL_CARD_BG, COL_BRONZE);
 
       const int16_t cx = EMERY_W / 2;
@@ -1165,14 +1165,14 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
       int16_t bob = (int16_t)((sin_lookup(ang_bob) * 4) / TRIG_MAX_RATIO);
       int16_t cy = (int16_t)(104 + bob);
 
-      // Expanding crisp geometric pulse ring behind crystal
+      // Expanding crisp geometric pulse ring behind diamond
       int16_t pulse_p = (int16_t)(s_oracle_anim_tick % 30);
       int16_t prx = (int16_t)(16 + (pulse_p * 18) / 30);
       int16_t pry = (int16_t)(22 + (pulse_p * 14) / 30);
       draw_diamond(ctx, cx, 104, prx, pry, GColorClear,
                    (pulse_p < 18) ? COL_BRONZE : COL_SLATE_LT, 1);
 
-      // 4 orbiting rune-dots on a slanted ellipse around the crystal
+      // 4 orbiting rune-dots on a slanted ellipse around the diamond
       for (int i = 0; i < 4; i++) {
         int32_t a = (TRIG_MAX_ANGLE * ((s_oracle_anim_tick + i * 15) % 60)) / 60;
         int16_t rx = (int16_t)(cx + (cos_lookup(a) * 38) / TRIG_MAX_RATIO);
@@ -1182,7 +1182,7 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
         graphics_fill_circle(ctx, GPoint(rx, ry), front ? 3 : 2);
       }
 
-      // Bobbing crimson Oracle crystal with blinking inner eye-diamond
+      // Bobbing crimson Obelisk diamond with blinking inner eye-diamond
       draw_diamond(ctx, cx, cy, 13, 21, COL_CRIMSON, COL_OBSIDIAN, 2);
       int16_t eye_step = (int16_t)((s_oracle_anim_tick / 5) % 6);
       int16_t eye_ry = (eye_step == 5) ? 2 : 7;
@@ -1208,20 +1208,20 @@ static void draw_overlay(Layer *layer, GContext *ctx) {
       }
 
       static const char *k_dots[4] = {
-        "Consulting Oracle",
-        "Consulting Oracle.",
-        "Consulting Oracle..",
-        "Consulting Oracle..."
+        "Consulting Obelisk",
+        "Consulting Obelisk.",
+        "Consulting Obelisk..",
+        "Consulting Obelisk..."
       };
       graphics_context_set_text_color(ctx, COL_OBSIDIAN);
       graphics_draw_text(ctx, k_dots[(s_oracle_anim_tick / 10) & 3],
                          fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(20, 152, EMERY_W - 40, 24),
+                         GRect(18, 152, EMERY_W - 36, 24),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       graphics_context_set_text_color(ctx, COL_SLATE);
       graphics_draw_text(ctx, "Reading omens...",
                          fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(20, 176, EMERY_W - 40, 18),
+                         GRect(18, 176, EMERY_W - 36, 18),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     } else {
       for (uint8_t i = 0; i < st->oracle_count && i < 3; i++) {
@@ -1351,8 +1351,20 @@ static void complete_selected_quest(bool skip_check) {
     return;
   }
   uint16_t gain = (uint16_t)(100 * q->importance * q->importance);
+  uint8_t cur_lvl = st->xp_level;
   comm_send_complete_quest((uint8_t)s_sel_idx);
-  quest_overlay_show_chest(gain, st->xp_level, false);
+  poi_store_remove_quest((uint8_t)s_sel_idx);
+  if (st->quest_count == 0) {
+    s_sel_idx = 0;
+  } else if (s_sel_idx >= st->quest_count) {
+    s_sel_idx = st->quest_count - 1;
+  }
+  s_morph_t = 0;
+  s_leaving_detail = false;
+  s_detail_scroll_y = 0;
+  s_detail_target_sy = 0;
+  update_scroll_target();
+  quest_overlay_show_chest(gain, cur_lvl, false);
 }
 
 static void open_detail_for_selected(void) {

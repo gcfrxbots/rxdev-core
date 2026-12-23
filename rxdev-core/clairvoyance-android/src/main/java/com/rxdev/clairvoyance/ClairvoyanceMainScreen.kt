@@ -338,7 +338,7 @@ fun ClairvoyanceMainScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "No quests await you, traveler. Unroll the New Quest scroll below to chart a task or consult the Oracle.",
+                                text = "No quests await you, traveler. Unroll the New Quest scroll below to chart a task or consult the Obelisk.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CvMutedInk,
                                 textAlign = TextAlign.Center,
@@ -495,7 +495,7 @@ fun ClairvoyanceMainScreen(
         )
     }
 
-    // Consult Oracle Dialog (up to 10 Gemini quests in Crimson Oblivion frame)
+    // Consult Obelisk Dialog (up to 10 Gemini quests in Crimson Oblivion frame)
     if (showOracleDialog) {
         AlertDialog(
             onDismissRequest = { showOracleDialog = false },
@@ -507,7 +507,7 @@ fun ClairvoyanceMainScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CvBrass)
                     Spacer(Modifier.width(8.dp))
-                    Text("The Oracle (${state.oracleSuggestions.size})", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                    Text("The Obelisk (${state.oracleSuggestions.size})", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
@@ -516,11 +516,11 @@ fun ClairvoyanceMainScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (state.oracleLoading) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CvBrass)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Reading emails, texts & omens...")
-                        }
+                        ObeliskCrystalAnimation(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                        )
                     } else if (state.oracleSuggestions.isEmpty()) {
                         Text(
                             text = state.oracleStatusText
@@ -892,7 +892,7 @@ private fun UnrollingScrollDialog(
                                 ) {
                                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = CvBrass)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Consult Oracle (Gemini)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text("Consult Obelisk (Gemini)", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 }
                             }
                         }
@@ -1864,7 +1864,7 @@ private fun QuestRowCard(
         "todoist" -> "Todoist"
         "ticktick" -> "TickTick"
         "gtasks" -> "Google Tasks"
-        "oracle" -> "Oracle"
+        "oracle" -> "Obelisk"
         "voice" -> "Voice"
         else -> null
     }
@@ -1991,6 +1991,122 @@ internal fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> U
             checked = checked,
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(checkedThumbColor = CvParchmentLight, checkedTrackColor = CvCrimson),
+        )
+    }
+}
+
+@Composable
+private fun ObeliskCrystalAnimation(modifier: Modifier = Modifier) {
+    var tick by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNs = ns
+                tick = (tick + dt) % 2.4f
+            }
+        }
+    }
+    val phaseNorm = tick / 2.4f
+    val dotCount = ((tick * 2.5f).toInt() % 4)
+    val label = "Consulting Obelisk" + ".".repeat(dotCount)
+    val shape = remember { OblivionShape(6f) }
+
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(CvParchmentLight)
+            .border(1.5.dp, CvBrassDark, shape)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(104.dp),
+        ) {
+            val u = 1.dp.toPx()
+            val cx = size.width / 2f
+            val centerY = size.height / 2f
+            val bob = sin(phaseNorm * 2f * PI.toFloat()) * 4.5f * u
+            val cy = centerY + bob
+
+            fun diamondPath(px: Float, py: Float, rx: Float, ry: Float): Path = Path().apply {
+                moveTo(px, py - ry)
+                lineTo(px + rx, py)
+                lineTo(px, py + ry)
+                lineTo(px - rx, py)
+                close()
+            }
+
+            // Expanding crisp geometric pulse ring behind diamond
+            val pulseP = (phaseNorm * 2f) % 1f
+            val prx = (18f + pulseP * 22f) * u
+            val pry = (24f + pulseP * 16f) * u
+            drawPath(
+                path = diamondPath(cx, centerY, prx, pry),
+                color = if (pulseP < 0.6f) CvBrassDark else CvBrassDark.copy(alpha = 0.35f),
+                style = Stroke(width = 1.2f * u),
+            )
+
+            // 4 orbiting rune-dots on a slanted ellipse around the diamond
+            for (i in 0 until 4) {
+                val angle = (phaseNorm + i * 0.25f) * 2f * PI.toFloat()
+                val rx = cx + cos(angle) * 42f * u
+                val ry = centerY + sin(angle) * 18f * u
+                val front = sin(angle) >= 0f
+                drawCircle(
+                    color = if ((i and 1) == 1) CvBrass else CvCrimson,
+                    radius = (if (front) 3.6f else 2.4f) * u,
+                    center = Offset(rx, ry),
+                )
+            }
+
+            // Bobbing crimson Obelisk diamond with blinking inner eye-diamond
+            val mainDiamond = diamondPath(cx, cy, 15f * u, 24f * u)
+            drawPath(mainDiamond, CvCrimson)
+            drawPath(mainDiamond, CvObsidian, style = Stroke(width = 2.2f * u, join = StrokeJoin.Round))
+
+            val eyeStep = ((phaseNorm * 6f).toInt() % 6)
+            val eyeRy = (if (eyeStep == 5) 2.2f else 8f) * u
+            val eyeDiamond = diamondPath(cx, cy, 7f * u, eyeRy)
+            drawPath(eyeDiamond, CvParchmentLight)
+            drawPath(eyeDiamond, CvObsidian, style = Stroke(width = 1.3f * u, join = StrokeJoin.Round))
+            if (eyeStep != 5) {
+                drawCircle(CvObsidian, radius = 2.4f * u, center = Offset(cx, cy))
+            }
+
+            // Staggered micro-pop corner sparkles
+            val sp = (phaseNorm * 2f) % 1f
+            val sparkColor = if (sp < 0.5f) CvCrimson else CvBrassDark
+            if (sp < 0.65f) {
+                val r0 = (2.5f + sp * 4f) * u
+                val sx = cx - 32f * u
+                val sy = cy - 24f * u
+                drawLine(sparkColor, Offset(sx - r0, sy), Offset(sx + r0, sy), strokeWidth = 1.4f * u, cap = StrokeCap.Round)
+                drawLine(sparkColor, Offset(sx, sy - r0), Offset(sx, sy + r0), strokeWidth = 1.4f * u, cap = StrokeCap.Round)
+            }
+            if (sp >= 0.35f) {
+                val r1 = (2.5f + (sp - 0.35f) * 4f) * u
+                val sx = cx + 32f * u
+                val sy = cy - 20f * u
+                drawLine(sparkColor, Offset(sx - r1, sy), Offset(sx + r1, sy), strokeWidth = 1.4f * u, cap = StrokeCap.Round)
+                drawLine(sparkColor, Offset(sx, sy - r1), Offset(sx, sy + r1), strokeWidth = 1.4f * u, cap = StrokeCap.Round)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            color = CvObsidian,
+        )
+        Text(
+            text = "Reading omens...",
+            style = MaterialTheme.typography.bodySmall,
+            color = CvMutedInk,
         )
     }
 }

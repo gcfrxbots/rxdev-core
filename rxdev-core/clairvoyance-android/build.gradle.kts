@@ -16,8 +16,8 @@ android {
         applicationId = "com.rxdev.clairvoyance"
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "2.7.2"
+        versionCode = 20
+        versionName = "2.7.3"
     }
 
     signingConfigs {

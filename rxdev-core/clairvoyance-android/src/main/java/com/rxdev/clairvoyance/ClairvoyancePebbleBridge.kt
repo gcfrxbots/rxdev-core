@@ -47,6 +47,10 @@ class ClairvoyancePebbleBridge(
             ?: (data[ClairvoyanceProtocol.KEY_MSG_TYPE] as? PebbleDictionaryItem.Int32)?.value?.toUByte()
             ?: return
 
+        if (msgType != ClairvoyanceProtocol.MSG_W2P_STOP) {
+            repo.markWatchActiveNoRefresh()
+        }
+
         when (msgType) {
             ClairvoyanceProtocol.MSG_W2P_START,
             ClairvoyanceProtocol.MSG_W2P_REFRESH -> repo.setWatchActive(true)
@@ -83,7 +87,7 @@ class ClairvoyancePebbleBridge(
             }
             ClairvoyanceProtocol.MSG_W2P_COMPLETE_QUEST -> {
                 val idx = readIdx(data) ?: return
-                repo.uiState.value.quests.getOrNull(idx)?.let { repo.completeQuest(it) }
+                repo.completeQuestFromWatch(idx)
             }
             ClairvoyanceProtocol.MSG_W2P_CONSULT_ORACLE -> repo.consultOracle(pushToWatch = true)
             ClairvoyanceProtocol.MSG_W2P_ACCEPT_ORACLE -> {

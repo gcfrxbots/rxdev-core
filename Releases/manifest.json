@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T02:46:58Z",
+    "updatedAtUtc":  "2026-12-23T02:54:10Z",
     "core":  {
                  "versionCode":  43,
                  "versionName":  "2.0.3",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  19,
-                              "versionName":  "2.7.2",
+                              "versionCode":  20,
+                              "versionName":  "2.7.3",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "e05a88f7eb0bf8619fbdb4b6500b11ae96ba3e0f522d70219b0458917e9ff244",
-                              "sizeBytes":  14006726,
-                              "notes":  "Match Pebble compass 90deg FOV \u0026 anti-overlap, improve multi-chunk POI sync, and fix Oracle SMS/Gmail scanning, JSON parsing \u0026 scan diagnostics"
+                              "sha256":  "638900adc13fff866fe264836b61b220d659e1f65bb19ca9b4eb28f19214d895",
+                              "sizeBytes":  14006730,
+                              "notes":  "Fix watch-initiated quest completion removal, rename Oracle to Obelisk, and add floating diamond-with-eye Obelisk animation"
                           }
                       ],
     "watchapps":  [
@@ -62,15 +62,15 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.3",
+                          "version":  "2.10.4",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "87ce7f8935163d4afc616fb82b4a6ff615924ac2c19a4bc5859cda223b46593f",
-                          "sizeBytes":  50350,
-                          "notes":  "Match Android compass 90deg FOV, add 2px red top bar, stop \u0026 vibrate before opening New Quest shade (plus swipe down from top), and animate Consulting Oracle crystal"
+                          "sha256":  "3b07a78e422ba9bdfbb881894da7ea739e64a58e5cc6530549186b0c511fb274",
+                          "sizeBytes":  50498,
+                          "notes":  "Fix quest completion immediate removal, enlarge compass ~8% with larger distance text, rename Oracle to Obelisk, and keep floating diamond-with-eye Obelisk animation"
                       }
                   ]
 }

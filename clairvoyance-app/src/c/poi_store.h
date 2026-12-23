@@ -60,6 +60,7 @@ ClairvoyanceState *poi_store_get(void);
 void poi_store_unpack_batch(const uint8_t *data, uint16_t len);
 void poi_store_append_batch(const uint8_t *data, uint16_t len);
 void poi_store_unpack_quests(const uint8_t *data, uint16_t len, bool append);
+void poi_store_remove_quest(uint8_t idx);
 void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next);
 void poi_store_set_oracle_item(uint8_t idx, uint8_t importance, const char *title, const char *due, const char *loc);
 void poi_store_set_voice_preview(uint8_t importance, const char *title, const char *due, const char *loc);

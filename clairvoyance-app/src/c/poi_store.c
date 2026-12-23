@@ -200,6 +200,14 @@ void poi_store_unpack_quests(const uint8_t *data, uint16_t len, bool append) {
   s_state.quest_count = parsed;
 }
 
+void poi_store_remove_quest(uint8_t idx) {
+  if (idx >= s_state.quest_count) return;
+  for (uint8_t i = idx; i + 1 < s_state.quest_count; i++) {
+    s_state.quests[i] = s_state.quests[i + 1];
+  }
+  s_state.quest_count--;
+}
+
 void poi_store_set_xp(uint8_t level, uint16_t xp_in_level, uint16_t xp_for_next) {
   s_state.xp_level = level > 0 ? level : 1;
   s_state.xp_in_level = xp_in_level;
