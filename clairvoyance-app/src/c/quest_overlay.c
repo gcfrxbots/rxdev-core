@@ -10,8 +10,8 @@
 #define EMERY_W       200
 #define EMERY_H       228
 #define COMPASS_H     58
-#define XP_BAR_H      12
-#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 70px compact top header
+#define XP_BAR_H      13
+#define HEADER_TOTAL  (COMPASS_H + XP_BAR_H) // 71px compact top header
 #define RAIL_W        6
 #define RAIL_X        (EMERY_W - RAIL_W)     // 194
 #define CARD_X        10
@@ -783,7 +783,7 @@ static inline void fb_put_rgb_dither(uint8_t *fb_data, uint16_t stride,
 
 static void fb_draw_xp_finial_diamond(uint8_t *fb_data, uint16_t stride,
                                       int16_t cx, int16_t cy) {
-  // Vibrant warm gold outline (216,136,32) & bright antique brass center (246,184,64)
+  // Solid Pebble hardware gold outline (170,85,0) & bold metallic gold center (255,170,0)
   for (int16_t dy = -3; dy <= 3; dy++) {
     int16_t ady = (dy < 0) ? -dy : dy;
     for (int16_t dx = -3; dx <= 3; dx++) {
@@ -791,16 +791,16 @@ static void fb_draw_xp_finial_diamond(uint8_t *fb_data, uint16_t stride,
       int16_t dist = (int16_t)(adx + ady);
       if (dist > 3) continue;
       if (dist == 3) {
-        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 216, 136, 32);
+        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 170, 85, 0);
       } else {
-        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 246, 184, 64);
+        fb_put_rgb_dither(fb_data, stride, (int16_t)(cx + dx), (int16_t)(cy + dy), 255, 170, 0);
       }
     }
   }
 }
 
-// Slimmer RPG-styled beveled XP bar with thicker vibrant 2px INNER gold stroke (same 10x180 outer bounds!),
-// diamond finials, quarter notches, warm stone-grey track, and translucent crimson fill.
+// Slimmer RPG-styled beveled XP bar (+1px thicker: bar_h = 11, XP_BAR_H = 13) with bold solid
+// 2px INNER hardware gold stroke (#AA5500 outer / #FFAA00 inner, zero dithering speckle).
 static void draw_xp_bar(GContext *ctx, int16_t y) {
   const ClairvoyanceState *st = poi_store_get();
   if (y + XP_BAR_H <= 0 || y >= EMERY_H) return;
@@ -813,8 +813,8 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   const int16_t bar_w = EMERY_W - 20; // 180
   const int16_t bar_x1 = (int16_t)(bar_x + bar_w - 1); // 189
   const int16_t bar_y = (int16_t)(y + 1);
-  const int16_t bar_h = 10;
-  const int16_t bar_y1 = (int16_t)(bar_y + bar_h - 1); // bar_y + 9
+  const int16_t bar_h = 11;
+  const int16_t bar_y1 = (int16_t)(bar_y + bar_h - 1); // bar_y + 10
   const int16_t inner_x0 = (int16_t)(bar_x + 2); // 12 (2px inner stroke)
   const int16_t inner_x1 = (int16_t)(bar_x1 - 2); // 187
   const int16_t inner_w = (int16_t)(bar_w - 4);  // 176
@@ -837,27 +837,27 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
   const int16_t fill_g = (int16_t)((trk_g * (100 - alpha_pct) + src_g * alpha_pct) / 100);
   const int16_t fill_b = (int16_t)((trk_b * (100 - alpha_pct) + src_b * alpha_pct) / 100);
 
-  const int16_t gold_r = 216, gold_g = 136, gold_b = 32;     // #D88820 vibrant outer gold (R > G > B)
-  const int16_t gold_hi_r = 246, gold_hi_g = 184, gold_hi_b = 64; // #F6B840 bright inner top/left bevel
-  const int16_t gold_lo_r = 198, gold_lo_g = 120, gold_lo_b = 26; // #C6781A inner bottom/right gold
+  // Exact Pebble RGB222 hardware gold values for 100% solid unbroken bold lines (zero Bayer speckle)
+  const int16_t gold_outer_r = 170, gold_outer_g = 85, gold_outer_b = 0;   // #AA5500 WindsorTan
+  const int16_t gold_inner_r = 255, gold_inner_g = 170, gold_inner_b = 0;  // #FFAA00 ChromeYellow
 
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (fb) {
     uint8_t *fb_data = gbitmap_get_data(fb);
     uint16_t stride = gbitmap_get_bytes_per_row(fb);
 
-    // Flanking filigree spines + diamond end-finials
+    // Flanking filigree spines + diamond end-finials (dead-center at spine_y = bar_y + 5)
     int16_t spine_y = (int16_t)(bar_y + bar_h / 2);
     for (int16_t x = 1; x <= 9; x++) {
-      fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_r, gold_g, gold_b);
+      fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_outer_r, gold_outer_g, gold_outer_b);
     }
     for (int16_t x = 190; x <= 198; x++) {
-      fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_r, gold_g, gold_b);
+      fb_put_rgb_dither(fb_data, stride, x, spine_y, gold_outer_r, gold_outer_g, gold_outer_b);
     }
     fb_draw_xp_finial_diamond(fb_data, stride, 5, spine_y);
     fb_draw_xp_finial_diamond(fb_data, stride, 194, spine_y);
 
-    // Interior fill shrunk inside the 2px inner gold border (rows bar_y+2..bar_y1-2, height 6px)
+    // Interior fill shrunk inside the 2px inner gold border (rows bar_y+2..bar_y1-2, height 7px)
     for (int16_t py = (int16_t)(bar_y + 2); py <= (int16_t)(bar_y1 - 2); py++) {
       for (int16_t px = inner_x0; px <= inner_x1; px++) {
         int16_t rel_x = (int16_t)(px - inner_x0);
@@ -878,46 +878,44 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
       }
     }
 
-    // Quarter-bar RPG segmentation ticks (25%, 50%, 75%) inside the 2px stroke
+    // Quarter-bar RPG segmentation ticks (25%, 50%, 75%) in solid bold gold
     static const int16_t k_ticks[3] = { 55, 100, 145 };
     for (int i = 0; i < 3; i++) {
       int16_t tx = k_ticks[i];
       if (has_label) {
-        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y + 2), gold_r, gold_g, gold_b);
-        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y1 - 2), gold_r, gold_g, gold_b);
+        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y + 2), gold_inner_r, gold_inner_g, gold_inner_b);
+        fb_put_rgb_dither(fb_data, stride, tx, (int16_t)(bar_y1 - 2), gold_inner_r, gold_inner_g, gold_inner_b);
       } else {
         for (int16_t py = (int16_t)(bar_y + 2); py <= (int16_t)(bar_y1 - 2); py++) {
-          fb_put_rgb_dither(fb_data, stride, tx, py, gold_r, gold_g, gold_b);
+          fb_put_rgb_dither(fb_data, stride, tx, py, gold_inner_r, gold_inner_g, gold_inner_b);
         }
       }
     }
 
-    // 2px vibrant INNER gold border strictly within bar_x..bar_x1, bar_y..bar_y1
-    // Outer 1px chamfered rim
+    // Bold 2px solid hardware-gold INNER border strictly within bar_x..bar_x1, bar_y..bar_y1
+    // Outer 1px chamfered rim: solid deep dark gold #AA5500
     for (int16_t px = (int16_t)(bar_x + 2); px <= (int16_t)(bar_x1 - 2); px++) {
-      fb_put_rgb_dither(fb_data, stride, px, bar_y, gold_r, gold_g, gold_b);
-      fb_put_rgb_dither(fb_data, stride, px, bar_y1, gold_r, gold_g, gold_b);
+      fb_put_rgb_dither(fb_data, stride, px, bar_y, gold_outer_r, gold_outer_g, gold_outer_b);
+      fb_put_rgb_dither(fb_data, stride, px, bar_y1, gold_outer_r, gold_outer_g, gold_outer_b);
     }
     for (int16_t py = (int16_t)(bar_y + 2); py <= (int16_t)(bar_y1 - 2); py++) {
-      fb_put_rgb_dither(fb_data, stride, bar_x, py, gold_r, gold_g, gold_b);
-      fb_put_rgb_dither(fb_data, stride, bar_x1, py, gold_r, gold_g, gold_b);
+      fb_put_rgb_dither(fb_data, stride, bar_x, py, gold_outer_r, gold_outer_g, gold_outer_b);
+      fb_put_rgb_dither(fb_data, stride, bar_x1, py, gold_outer_r, gold_outer_g, gold_outer_b);
     }
-    // Inner 1px vibrant bevel rim (grows inward, never expands bar bounds!)
+    // Inner 1px rim (all 4 sides): solid bold metallic gold #FFAA00
     for (int16_t px = (int16_t)(bar_x + 1); px <= (int16_t)(bar_x1 - 1); px++) {
-      fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y + 1), gold_hi_r, gold_hi_g, gold_hi_b);
-      fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y1 - 1), gold_lo_r, gold_lo_g, gold_lo_b);
+      fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y + 1), gold_inner_r, gold_inner_g, gold_inner_b);
+      fb_put_rgb_dither(fb_data, stride, px, (int16_t)(bar_y1 - 1), gold_inner_r, gold_inner_g, gold_inner_b);
     }
     for (int16_t py = (int16_t)(bar_y + 1); py <= (int16_t)(bar_y1 - 1); py++) {
-      fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x + 1), py, gold_hi_r, gold_hi_g, gold_hi_b);
-      if (py >= bar_y + 2) {
-        fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), py, gold_lo_r, gold_lo_g, gold_lo_b);
-      }
+      fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x + 1), py, gold_inner_r, gold_inner_g, gold_inner_b);
+      fb_put_rgb_dither(fb_data, stride, (int16_t)(bar_x1 - 1), py, gold_inner_r, gold_inner_g, gold_inner_b);
     }
 
     // Subtle brass center pips on border when bar has no label
     if (!has_label) {
-      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y, gold_hi_r, gold_hi_g, gold_hi_b);
-      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y1, gold_hi_r, gold_hi_g, gold_hi_b);
+      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y, gold_inner_r, gold_inner_g, gold_inner_b);
+      fb_put_rgb_dither(fb_data, stride, EMERY_W / 2, bar_y1, gold_inner_r, gold_inner_g, gold_inner_b);
     }
 
     graphics_release_frame_buffer(ctx, fb);
@@ -935,12 +933,12 @@ static void draw_xp_bar(GContext *ctx, int16_t y) {
 
   if (has_label) {
     GFont lbl_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-    // Crisp white label with subtle 1px drop shadow (reduced stroke for cleaner look)
+    // Crisp white label with subtle 1px drop shadow centered cleanly in the 11px bar
     graphics_context_set_text_color(ctx, GColorBlack);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 7, bar_y - 4, bar_w - 12, 15),
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 7, bar_y - 3, bar_w - 12, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 6, bar_y - 5, bar_w - 12, 15),
+    graphics_draw_text(ctx, label, lbl_font, GRect(bar_x + 6, bar_y - 4, bar_w - 12, 15),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }

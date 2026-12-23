@@ -81,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -90,7 +91,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -110,6 +114,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 // TES Oblivion / Skyrim brass & parchment accents
@@ -183,8 +188,15 @@ fun ClairvoyanceMainScreen(
         )
     }
     var placePromptAnswer by remember { mutableStateOf("") }
+    val compassCanvasBounds = remember { mutableStateOf(Rect.Zero) }
+    val compassDisplayDeg = remember { mutableFloatStateOf(state.headingDeg) }
+    var overlayRootOffset by remember { mutableStateOf(Offset.Zero) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { overlayRootOffset = it.positionInRoot() },
+    ) {
     if (showSettingsDialog) {
         ClairvoyanceSettingsScreen(
             state = state,
@@ -291,6 +303,8 @@ fun ClairvoyanceMainScreen(
                 headingMode = state.settings.headingMode,
                 watchActive = state.watchActive,
                 activeQuestAppearKey = "${state.settings.activeQuestId.orEmpty()}_$compassAppearTick",
+                onCompassCanvasBounds = { compassCanvasBounds.value = it },
+                onDisplayHeadingChanged = { compassDisplayDeg.floatValue = it },
                 onSelectPoi = { poi -> pendingCompassDest = poi },
             )
 
@@ -1024,6 +1038,10 @@ fun ClairvoyanceMainScreen(
         activatingQuest?.let { q ->
             ActiveQuestLaunchOverlay(
                 quest = q,
+                state = state,
+                compassCanvasBounds = compassCanvasBounds.value,
+                overlayRootOffset = overlayRootOffset,
+                compassDisplayDegProvider = { compassDisplayDeg.floatValue },
                 onFinished = { activatingQuest = null },
             )
         }
@@ -1782,6 +1800,8 @@ private fun ClairvoyanceCompassHeader(
     headingMode: Int = 0,
     watchActive: Boolean = false,
     activeQuestAppearKey: String = "",
+    onCompassCanvasBounds: (Rect) -> Unit = {},
+    onDisplayHeadingChanged: (Float) -> Unit = {},
     onSelectPoi: (ClairvoyanceProtocol.NearbyPoi) -> Unit,
 ) {
     val calibMessage: String? = when {
@@ -1828,9 +1848,13 @@ private fun ClairvoyanceCompassHeader(
     var canvasWidthPx by remember { mutableFloatStateOf(1f) }
     val lastRenderedPois = remember { mutableListOf<Pair<Float, ClairvoyanceProtocol.NearbyPoi>>() }
 
+    val onDisplayHeadingCb = rememberUpdatedState(onDisplayHeadingChanged)
+
     // 60fps two-stage circular EMA glide + smooth 1s tap-to-pause ramp + 2s auto-recenter
     LaunchedEffect(Unit) {
         var lastNs = 0L
+        var lastReportedDeg = -1000f
+        onDisplayHeadingCb.value(displayDeg)
         while (true) {
             withFrameNanos { ns ->
                 val dtMs = if (lastNs == 0L) 16f else ((ns - lastNs) / 1_000_000f).coerceIn(1f, 50f)
@@ -1874,6 +1898,12 @@ private fun ClairvoyanceCompassHeader(
                     if (d2 > 180f) d2 -= 360f
                     if (d2 < -180f) d2 += 360f
                     displayDeg = (displayDeg + d2 * alpha + 360f) % 360f
+                    var deltaRep = abs(displayDeg - lastReportedDeg)
+                    if (deltaRep > 180f) deltaRep = 360f - deltaRep
+                    if (deltaRep >= 0.15f) {
+                        lastReportedDeg = displayDeg
+                        onDisplayHeadingCb.value(displayDeg)
+                    }
                 }
             }
         }
@@ -1945,6 +1975,7 @@ private fun ClairvoyanceCompassHeader(
                 .fillMaxWidth()
                 .height(60.dp)
                 .padding(horizontal = 14.dp)
+                .onGloballyPositioned { coords -> onCompassCanvasBounds(coords.boundsInRoot()) }
                 .onSizeChanged { canvasWidthPx = it.width.toFloat().coerceAtLeast(1f) },
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -3293,6 +3324,10 @@ private fun FigureEightCalibIcon(size: Dp, color: Color, accent: Color) {
 @Composable
 private fun ActiveQuestLaunchOverlay(
     quest: CvQuest,
+    state: CvUiState,
+    compassCanvasBounds: Rect,
+    overlayRootOffset: Offset,
+    compassDisplayDegProvider: () -> Float,
     onFinished: () -> Unit,
 ) {
     val prog = remember(quest.id) { Animatable(0f) }
@@ -3318,7 +3353,84 @@ private fun ActiveQuestLaunchOverlay(
             val u = with(density) { 1.dp.toPx() }
             val cx = size.width / 2f
             val centerY = size.height * 0.47f
-            val compassTargetY = 122f * u
+
+            // Use the exact measured bounds of the compass Canvas relative to this overlay
+            val left: Float
+            val top: Float
+            val w: Float
+            val h: Float
+            if (compassCanvasBounds != Rect.Zero) {
+                left = compassCanvasBounds.left - overlayRootOffset.x
+                top = compassCanvasBounds.top - overlayRootOffset.y
+                w = compassCanvasBounds.width
+                h = compassCanvasBounds.height
+            } else {
+                left = 14f * u
+                top = 92f * u
+                w = size.width - 28f * u
+                h = 60f * u
+            }
+
+            // Compute exact destination bearing/distance matching ClairvoyanceCompassHeader
+            val questLoc = when {
+                quest.location != null && (quest.location.lat != 0.0 || quest.location.lon != 0.0) -> quest.location
+                quest.location?.isHome == true && state.settings.homeLocation != null -> state.settings.homeLocation
+                else -> null
+            }
+            val matchedDestPoi = state.pois.firstOrNull { p ->
+                (p.isDestination || p.iconId == ClairvoyanceProtocol.ICON_QUEST_MARKER) && (
+                    p.id == "quest_${quest.id}" ||
+                        (quest.id == "temp_parked_car" && p.isParking) ||
+                        (questLoc != null && (
+                            (questLoc.isHome && p.isHome) ||
+                                ClairvoyanceProtocol.haversineMeters(p.lat, p.lon, questLoc.lat, questLoc.lon) <= 65.0 ||
+                                p.name.equals(questLoc.label, ignoreCase = true)
+                            ))
+                    )
+            }
+            val anchorLat = state.userLat ?: state.settings.homeLocation?.lat
+            val anchorLon = state.userLon ?: state.settings.homeLocation?.lon
+            val bearingDist: Pair<Float, Float>? = when {
+                matchedDestPoi != null -> matchedDestPoi.bearingDeg.toFloat() to matchedDestPoi.distanceMeters.toFloat()
+                questLoc != null && anchorLat != null && anchorLon != null -> {
+                    ClairvoyanceProtocol.initialBearingDeg(anchorLat, anchorLon, questLoc.lat, questLoc.lon).toFloat() to
+                        ClairvoyanceProtocol.haversineMeters(anchorLat, anchorLon, questLoc.lat, questLoc.lon).toFloat()
+                }
+                else -> null
+            }
+
+            val targetX: Float
+            val targetY: Float
+            val targetMarkerH: Float
+            if (bearingDist != null) {
+                val (bearingDeg, distMeters) = bearingDist
+                val displayDeg = compassDisplayDegProvider()
+                val fovDeg = 90f
+                val halfFov = fovDeg / 2f
+                var delta = bearingDeg - displayDeg
+                if (delta > 180f) delta -= 360f
+                if (delta < -180f) delta += 360f
+                val xInCanvas = when {
+                    delta < -halfFov -> 16f * u
+                    delta > halfFov -> w - 16f * u
+                    else -> w / 2f + (delta / halfFov) * (w / 2f)
+                }
+                val rangeF = state.rangeMeters.coerceAtLeast(100).toFloat()
+                val closeness = (1f - (distMeters / rangeF)).coerceIn(0f, 1f)
+                val baseR = (8.5f + closeness * 5.5f) * u
+                val centerProximity = (1f - (abs(delta) / halfFov).coerceIn(0f, 1f))
+                val offCenterScale = 0.56f + 0.44f * centerProximity
+                val drawR = baseR.coerceAtLeast(11f * u) * offCenterScale
+                val cy = h / 2f + 4f * u
+                targetX = left + xInCanvas
+                targetY = top + cy - drawR - 4f * u
+                targetMarkerH = 16f * u * offCenterScale
+            } else {
+                // No compass coordinates: fly to the Active Quest row's left marker slot
+                targetX = left + 22f * u
+                targetY = top + h + 86f * u
+                targetMarkerH = 22f * u
+            }
 
             if (t < 0.34f) {
                 if (t < 0.12f) {
@@ -3361,38 +3473,55 @@ private fun ActiveQuestLaunchOverlay(
                     drawLine(CvBrassDark, Offset(cx + sp, centerY + sp), Offset(cx + sp + rayLen, centerY + sp + rayLen), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
                 }
             } else if (t < 0.68f) {
-                // Beat 2: Marker lifts smoothly upward to compass band with 3 crisp wind streaks
+                // Beat 2: Marker flies smoothly along exact diagonal path to compass destination (or quest row)
                 val p = easeOutCubic(((t - 0.34f) / 0.34f).coerceIn(0f, 1f))
-                val my = centerY + (compassTargetY - centerY) * p
-                val mh = (64f + (26f - 64f) * p) * u
-                drawLine(CvCrimson, Offset(cx - 18f * u, my + 24f * u), Offset(cx - 18f * u, my + 48f * u), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
-                drawLine(CvBrass, Offset(cx, my + 26f * u), Offset(cx, my + 56f * u), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
-                drawLine(CvCrimson, Offset(cx + 18f * u, my + 24f * u), Offset(cx + 18f * u, my + 48f * u), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
-                drawSkyrimMarkerCanvas(cx, my, mh)
+                val dx = targetX - cx
+                val dy = targetY - centerY
+                val dist = hypot(dx, dy).coerceAtLeast(1f)
+                val ux = dx / dist
+                val uy = dy / dist
+                val px = -uy
+                val py = ux
+                val mx = cx + dx * p
+                val my = centerY + dy * p
+                val mh = (64f * u) + (targetMarkerH - 64f * u) * p
+
+                val trailStart = 24f * u
+                val sideOffsets = floatArrayOf(-14f * u, 0f, 14f * u)
+                val trailLengths = floatArrayOf(24f * u, 34f * u, 24f * u)
+                val trailColors = arrayOf(CvCrimson, CvBrass, CvCrimson)
+                for (i in 0..2) {
+                    val sx = mx - ux * trailStart + px * sideOffsets[i]
+                    val sy = my - uy * trailStart + py * sideOffsets[i]
+                    val ex = sx - ux * trailLengths[i]
+                    val ey = sy - uy * trailLengths[i]
+                    drawLine(trailColors[i], Offset(sx, sy), Offset(ex, ey), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
+                }
+                drawSkyrimMarkerCanvas(mx, my, mh)
             } else {
-                // Beat 3: Double diamond shockwave burst landing at compass center
+                // Beat 3: Double diamond shockwave burst landing at exact destination coordinates
                 val p = ((t - 0.68f) / 0.32f).coerceIn(0f, 1f)
                 val outerR = (12f + 44f * easeOutCubic(p)) * u
                 val innerR = outerR * 0.62f
                 val alpha = (1f - p).coerceIn(0f, 1f)
                 val outer = Path().apply {
-                    moveTo(cx, compassTargetY - outerR)
-                    lineTo(cx + outerR * 0.72f, compassTargetY)
-                    lineTo(cx, compassTargetY + outerR)
-                    lineTo(cx - outerR * 0.72f, compassTargetY)
+                    moveTo(targetX, targetY - outerR)
+                    lineTo(targetX + outerR * 0.72f, targetY)
+                    lineTo(targetX, targetY + outerR)
+                    lineTo(targetX - outerR * 0.72f, targetY)
                     close()
                 }
                 val inner = Path().apply {
-                    moveTo(cx, compassTargetY - innerR)
-                    lineTo(cx + innerR * 0.72f, compassTargetY)
-                    lineTo(cx, compassTargetY + innerR)
-                    lineTo(cx - innerR * 0.72f, compassTargetY)
+                    moveTo(targetX, targetY - innerR)
+                    lineTo(targetX + innerR * 0.72f, targetY)
+                    lineTo(targetX, targetY + innerR)
+                    lineTo(targetX - innerR * 0.72f, targetY)
                     close()
                 }
                 drawPath(outer, CvCrimson.copy(alpha = alpha), style = Stroke(width = 3f * u))
                 drawPath(inner, CvBrass.copy(alpha = alpha), style = Stroke(width = 2f * u))
                 if (p < 0.7f) {
-                    drawSkyrimMarkerCanvas(cx, compassTargetY, (26f * (1f - p * 0.25f)) * u)
+                    drawSkyrimMarkerCanvas(targetX, targetY, targetMarkerH * (1f - p * 0.25f))
                 }
             }
         }
