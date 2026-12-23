@@ -90,16 +90,22 @@ class GeminiLocationClientTest {
             assertTrue(okRes.isSuccess)
             assertTrue(okRes.getOrThrow().contains("Interactions API"))
 
-            // 2. Interactions returns 404, generateContent returns valid PONG
+            // 2. Interactions returns 404, generateContent returns valid PONG (via x-goog-api-key header, never URL query)
+            server.takeRequest()
             server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"message":"Not found"}}"""))
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(
                     """{"candidates":[{"content":{"parts":[{"text":"{\"status\":\"ok\",\"reply\":\"PONG\"}"}]}}]}""",
                 ),
             )
-            val fallbackRes = testClient.testConnection("AIza_test")
+            val fallbackRes = testClient.testConnection("AQ_test_header")
             assertTrue(fallbackRes.isSuccess)
             assertTrue(fallbackRes.getOrThrow().contains("generateContent"))
+            val interReq = server.takeRequest()
+            val genReq = server.takeRequest()
+            assertEquals("AQ_test_header", interReq.getHeader("x-goog-api-key"))
+            assertEquals("AQ_test_header", genReq.getHeader("x-goog-api-key"))
+            assertTrue(!genReq.path.orEmpty().contains("key="))
 
             // 3. Interactions returns unexpected reply
             server.enqueue(

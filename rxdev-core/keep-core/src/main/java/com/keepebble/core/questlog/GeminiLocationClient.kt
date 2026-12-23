@@ -426,7 +426,8 @@ class GeminiLocationClient(
         }
 
         val primary = callGeminiEndpoint(
-            url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
+            url = geminiBaseUrl,
+            apiKey = key,
             prompt = prompt,
         )
         if (primary.isSuccess) {
@@ -462,7 +463,8 @@ class GeminiLocationClient(
         }
 
         val genRes = callGeminiEndpoint(
-            url = "$geminiBaseUrl?key=${URLEncoder.encode(key, "UTF-8")}",
+            url = geminiBaseUrl,
+            apiKey = key,
             prompt = prompt,
         )
         if (genRes.isSuccess) {
@@ -558,6 +560,7 @@ class GeminiLocationClient(
 
     private fun callGeminiEndpoint(
         url: String,
+        apiKey: String,
         prompt: String,
     ): Result<String> {
         val payload = buildJsonObject {
@@ -587,6 +590,7 @@ class GeminiLocationClient(
 
         val req = Request.Builder()
             .url(url)
+            .header("x-goog-api-key", apiKey)
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 

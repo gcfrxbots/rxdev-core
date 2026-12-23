@@ -3,8 +3,11 @@ package com.rxdev.clairvoyance
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,8 +39,11 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,11 +88,14 @@ internal fun ClairvoyanceSettingsScreen(
     onBack: () -> Unit,
     onRequestPermission: (String) -> Unit,
     onShowTokenGuide: (TokenGuide) -> Unit,
+    onStartGoogleSignIn: (includeTasks: Boolean?, includeGmail: Boolean?) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) }
     var pebbleExpanded by remember { mutableStateOf(true) }
+    var showGoogleSetupDialog by remember { mutableStateOf(false) }
+    val appSha1 = remember { GoogleAuthManager.getAppSigningSha1(context) }
     val tabs = listOf("Watch", "Compass", "Parking", "Sources", "Keys")
 
     // Snappy local state for smooth toggles & sliders
@@ -107,23 +117,26 @@ internal fun ClairvoyanceSettingsScreen(
     var smsOn by remember { mutableStateOf(state.settings.smsContextEnabled) }
     var contactsOn by remember { mutableStateOf(state.settings.contactsContextEnabled) }
 
+    LaunchedEffect(state.settings.googleTasksEnabled, state.settings.gmailContextEnabled) {
+        gtasksOn = state.settings.googleTasksEnabled
+        gmailOn = state.settings.gmailContextEnabled
+    }
+
     var geminiInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()) }
     var todoistInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()) }
     var ticktickInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()) }
-    var gtasksInput by remember { mutableStateOf(repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()) }
     var keysSavedNote by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.storedTokenKeys) {
         geminiInput = repo.store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
         todoistInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()
         ticktickInput = repo.store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()
-        gtasksInput = repo.store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()
     }
 
     val geminiGuide = remember {
         TokenGuide(
             title = "Gemini API Key",
-            steps = "1. Open Google AI Studio via the link below.\n2. Sign in with Google.\n3. Tap 'Create API key' and copy the key (starts with AIza...).\n4. Paste it here and tap Save Keys.",
+            steps = "1. Open Google AI Studio via the link below.\n2. Sign in with Google.\n3. Tap 'Create API key' and copy the key (starts with AQ. or AIza...).\n4. Paste it here and tap Save Keys. This key does not expire hourly.",
             url = "https://aistudio.google.com/apikey",
         )
     }
@@ -139,13 +152,6 @@ internal fun ClairvoyanceSettingsScreen(
             title = "TickTick OAuth Token",
             steps = "1. Open the TickTick Developer Portal → Manage Apps.\n2. Create a personal app (redirect URL: https://localhost).\n3. Authorize your account to generate an OAuth access token.\n4. Paste it here and tap Save Keys.",
             url = "https://developer.ticktick.com/manage",
-        )
-    }
-    val gtasksGuide = remember {
-        TokenGuide(
-            title = "Google Tasks & Gmail Token",
-            steps = "1. Open Google OAuth 2.0 Playground below.\n2. Select Google Tasks API v1 (tasks) and optionally Gmail API v1 (gmail.readonly).\n3. Click 'Authorize APIs' → 'Exchange authorization code for tokens'.\n4. Copy the Access token (powers both Tasks & Gmail!) and paste it here.",
-            url = "https://developers.google.com/oauthplayground",
         )
     }
 
@@ -857,12 +863,16 @@ internal fun ClairvoyanceSettingsScreen(
                             ToggleRow("Google Tasks", gtasksOn) {
                                 gtasksOn = it
                                 repo.updateSettings { s -> s.copy(googleTasksEnabled = it) }
-                                if (it && gtasksInput.isBlank()) onShowTokenGuide(gtasksGuide)
+                                if (it && (!state.settings.googleSignedIn || GoogleAuthManager.SCOPE_TASKS !in state.settings.googleGrantedScopes)) {
+                                    onStartGoogleSignIn(true, state.settings.gmailContextEnabled)
+                                }
                             }
                             ToggleRow("Gmail Oracle Context", gmailOn) {
                                 gmailOn = it
                                 repo.updateSettings { s -> s.copy(gmailContextEnabled = it) }
-                                if (it && gtasksInput.isBlank()) onShowTokenGuide(gtasksGuide)
+                                if (it && (!state.settings.googleSignedIn || GoogleAuthManager.SCOPE_GMAIL_READONLY !in state.settings.googleGrantedScopes)) {
+                                    onStartGoogleSignIn(state.settings.googleTasksEnabled, true)
+                                }
                             }
                             ToggleRow("SMS Context (contacts only)", smsOn) {
                                 smsOn = it
@@ -880,6 +890,130 @@ internal fun ClairvoyanceSettingsScreen(
 
                 // ── TAB 4: KEYS ─────────────────────────────────────────────────
                 4 -> {
+                    // Native Google Sign-In Card (replaces manual expiring Google OAuth tokens)
+                    val gSignedIn = state.settings.googleSignedIn
+                    val badgeShape = remember { OblivionShape(4f) }
+                    OblivionCard(
+                        containerColor = CvParchmentLight,
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = if (gSignedIn) CvSage else CvBrassDark.copy(alpha = 0.7f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(
+                                        imageVector = Icons.Default.Security,
+                                        contentDescription = null,
+                                        tint = if (gSignedIn) CvSage else CvCrimson,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Google Account",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = CvObsidian,
+                                    )
+                                    IconButton(
+                                        onClick = { showGoogleSetupDialog = true },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = "Google Sign-In Setup",
+                                            tint = CvBrassDark,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (gSignedIn) "Connected ✓" else "Not signed in",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (gSignedIn) Color.White else CvMutedInk,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .background(if (gSignedIn) CvSage else CvParchment, badgeShape)
+                                        .border(0.8.dp, if (gSignedIn) CvSage else CvBrassDark.copy(alpha = 0.4f), badgeShape)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                            Text(
+                                text = "Replaces manual expiring OAuth tokens for Google Tasks & Gmail Oracle. Play Services refreshes silently — zero Google OAuth tokens are stored on disk.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CvMutedInk,
+                            )
+                            if (gSignedIn) {
+                                val scopesLabel = buildList {
+                                    if (GoogleAuthManager.SCOPE_TASKS in state.settings.googleGrantedScopes) add("Tasks")
+                                    if (GoogleAuthManager.SCOPE_GMAIL_READONLY in state.settings.googleGrantedScopes) add("Gmail Read-Only")
+                                }.ifEmpty { listOf("Active") }.joinToString(" · ")
+                                Text(
+                                    text = "${state.settings.googleAccountEmail ?: "Google Account"} ($scopesLabel)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CvObsidian,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OblivionButton(
+                                        onClick = { onStartGoogleSignIn(true, true) },
+                                        containerColor = CvParchment,
+                                        contentColor = CvObsidian,
+                                        enabled = !state.googleAuthBusy,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Update Scopes", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                    }
+                                    OblivionButton(
+                                        onClick = { repo.disconnectGoogle() },
+                                        containerColor = CvCrimson,
+                                        contentColor = CvParchmentLight,
+                                        enabled = !state.googleAuthBusy,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Disconnect", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                    }
+                                }
+                            } else {
+                                OblivionButton(
+                                    onClick = { onStartGoogleSignIn(true, true) },
+                                    containerColor = CvCrimson,
+                                    contentColor = CvParchmentLight,
+                                    enabled = !state.googleAuthBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(modifier = Modifier.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (state.googleAuthBusy) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CvBrass)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Connecting...", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        } else {
+                                            Text("Sign in with Google", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            state.googleAuthStatus?.let { status ->
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (status.startsWith("Connected")) CvSage else CvCrimson,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
                     OblivionCard(
                         containerColor = CvParchmentLight,
                         modifier = Modifier.fillMaxWidth(),
@@ -889,9 +1023,9 @@ internal fun ClairvoyanceSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text("API Keys & Tokens", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = CvObsidian)
-                            Text("Tap ⓘ next to any field for step-by-step instructions.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
+                            Text("Tap ⓘ next to any field for step-by-step instructions. Keys are encrypted at rest via Android Keystore.", style = MaterialTheme.typography.bodySmall, color = CvMutedInk)
 
-                            KeyStatusHeader("Gemini API Key", ClairvoyanceStore.TOKEN_GEMINI in state.storedTokenKeys)
+                            KeyStatusHeader("Gemini API Key (AQ. / AIza...)", ClairvoyanceStore.TOKEN_GEMINI in state.storedTokenKeys)
                             TokenFieldWithInfo("Gemini API Key", geminiInput, { geminiInput = it }, { onShowTokenGuide(geminiGuide) })
 
                             KeyStatusHeader("Todoist Token", ClairvoyanceStore.TOKEN_TODOIST in state.storedTokenKeys)
@@ -900,17 +1034,12 @@ internal fun ClairvoyanceSettingsScreen(
                             KeyStatusHeader("TickTick Token", ClairvoyanceStore.TOKEN_TICKTICK in state.storedTokenKeys)
                             TokenFieldWithInfo("TickTick Token", ticktickInput, { ticktickInput = it }, { onShowTokenGuide(ticktickGuide) })
 
-                            val hasGoogleTok = ClairvoyanceStore.TOKEN_GTASKS in state.storedTokenKeys || ClairvoyanceStore.TOKEN_GMAIL in state.storedTokenKeys
-                            KeyStatusHeader("Google Tasks / Gmail Token", hasGoogleTok)
-                            TokenFieldWithInfo("Google Tasks / Gmail Token", gtasksInput, { gtasksInput = it }, { onShowTokenGuide(gtasksGuide) })
-
                             Spacer(Modifier.height(2.dp))
                             OblivionButton(
                                 onClick = {
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_GEMINI, geminiInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TICKTICK, ticktickInput)
-                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, gtasksInput)
                                     repo.refreshStoredTokenKeys()
                                     keysSavedNote = "Keys saved & syncing..."
                                     scope.launch {
@@ -951,7 +1080,6 @@ internal fun ClairvoyanceSettingsScreen(
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_GEMINI, geminiInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TODOIST, todoistInput)
                                     repo.store.saveToken(ClairvoyanceStore.TOKEN_TICKTICK, ticktickInput)
-                                    repo.store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, gtasksInput)
                                     repo.refreshStoredTokenKeys()
                                     repo.runIntegrationTests()
                                 },
@@ -1044,6 +1172,61 @@ internal fun ClairvoyanceSettingsScreen(
                 }
             }
         }
+    }
+
+    if (showGoogleSetupDialog) {
+        AlertDialog(
+            onDismissRequest = { showGoogleSetupDialog = false },
+            shape = OblivionShape(10f),
+            containerColor = CvParchmentLight,
+            title = {
+                Text("Google Sign-In Setup", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvObsidian)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "One-time Google Cloud Console setup (no client secret stored in app):",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CvObsidian,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "1. Enable Google Tasks API & Gmail API.\n2. Under OAuth consent screen, add your Google account as a Test user.\n3. Under Credentials → Create OAuth client ID → Android, enter the package name and SHA-1 below:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CvMutedInk,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CvParchment, OblivionShape(5f))
+                            .border(1.dp, CvBrassDark.copy(alpha = 0.5f), OblivionShape(5f))
+                            .padding(8.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Package: com.rxdev.clairvoyance", style = MaterialTheme.typography.labelSmall, color = CvObsidian, fontWeight = FontWeight.Bold)
+                            Text("SHA-1: $appSha1", style = MaterialTheme.typography.labelSmall, color = CvCrimson, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    OblivionButton(
+                        onClick = {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("Clairvoyance SHA-1", appSha1))
+                            Toast.makeText(context, "SHA-1 copied to clipboard", Toast.LENGTH_SHORT).show()
+                        },
+                        containerColor = CvParchment,
+                        contentColor = CvObsidian,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Copy SHA-1", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 7.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGoogleSetupDialog = false }) {
+                    Text("Close", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = CvCrimson)
+                }
+            },
+        )
     }
 }
 

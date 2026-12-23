@@ -1,7 +1,10 @@
 package com.rxdev.clairvoyance
 
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.google.android.gms.common.api.Scope
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -86,6 +89,8 @@ data class CvUiState(
     val watchSyncStatus: String? = null,
     val testingIntegrations: Boolean = false,
     val integrationTestResults: List<IntegrationTestResult> = emptyList(),
+    val googleAuthBusy: Boolean = false,
+    val googleAuthStatus: String? = null,
 )
 
 class ClairvoyanceRepository(
@@ -101,6 +106,7 @@ class ClairvoyanceRepository(
     private var cachedWatchArtifact: WatchappReleaseArtifact? = null
 
     private val appContext = context.applicationContext
+    val googleAuth = GoogleAuthManager(appContext)
     private val sensorManager = appContext.getSystemService(SensorManager::class.java)
     private var bridge: ClairvoyancePebbleBridge? = null
     private var foregroundActive = false
@@ -418,7 +424,6 @@ class ClairvoyanceRepository(
 
         val todoistTok = store.getToken(ClairvoyanceStore.TOKEN_TODOIST)
         val tickTok = store.getToken(ClairvoyanceStore.TOKEN_TICKTICK)
-        val gtasksTok = store.getToken(ClairvoyanceStore.TOKEN_GTASKS)
 
         val fetchedExternal = coroutineScope {
             val calJob = async {
@@ -462,46 +467,44 @@ class ClairvoyanceRepository(
                 } else emptyList()
             }
             val gtJob = async {
-                if (st.googleTasksEnabled && !gtasksTok.isNullOrBlank()) {
-                    val res = todoClient.fetchGoogleTasks(gtasksTok, nowMs)
-                    if (res.isFailure) {
-                        val err = res.exceptionOrNull()
-                        val msg = err?.message.orEmpty()
-                        if (err is GoogleTasksScopeException ||
-                            msg.contains("insufficient authentication scopes", ignoreCase = true) ||
-                            msg.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true)
-                        ) {
-                            store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, null)
-                            _uiState.update { it.copy(storedTokenKeys = store.getStoredTokenKeys()) }
-                            errors.add(
-                                "Tasks: Token missing Google Tasks scope — cleared. Add a valid Tasks OAuth token in Settings → Keys.",
-                            )
-                        } else if (err is GoogleTasksAuthException ||
-                            msg.contains("invalid authentication credentials", ignoreCase = true) ||
-                            msg.contains("UNAUTHENTICATED", ignoreCase = true) ||
-                            msg.contains("HTTP 401", ignoreCase = true)
-                        ) {
-                            store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, null)
-                            _uiState.update { it.copy(storedTokenKeys = store.getStoredTokenKeys()) }
-                            errors.add(
-                                "Tasks: Google Tasks token expired or invalid — cleared. Paste a fresh OAuth token in Settings → Keys.",
-                            )
-                        } else {
-                            errors.add("Tasks: $msg")
+                if (st.googleTasksEnabled && st.googleSignedIn) {
+                    val res = withGoogleAutoRefresh(
+                        requiredScope = GoogleAuthManager.SCOPE_TASKS,
+                        st = st,
+                        call = { tok -> todoClient.fetchGoogleTasks(tok, nowMs) },
+                        isAuthFailure = { err -> isGoogleAuthError(err) },
+                    )
+                    if (res == null) {
+                        errors.add("Tasks: Sign in with Google in Settings → Keys to reconnect.")
+                        emptyList()
+                    } else {
+                        if (res.isFailure) {
+                            val err = res.exceptionOrNull()
+                            val msg = err?.message.orEmpty()
+                            if (err is GoogleTasksScopeException ||
+                                msg.contains("insufficient authentication scopes", ignoreCase = true) ||
+                                msg.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true)
+                            ) {
+                                errors.add("Tasks: Missing Google Tasks permission — tap Update Scopes in Settings → Keys.")
+                            } else if (err is GoogleTasksAuthException || isGoogleAuthError(err)) {
+                                errors.add("Tasks: Google session expired — tap Sign in with Google in Settings → Keys.")
+                            } else {
+                                errors.add("Tasks: $msg")
+                            }
                         }
-                    }
-                    res.getOrDefault(emptyList()).map { item ->
-                        val dueMs = item.dueEpochMs ?: (nowMs + 86_400_000L)
-                        CvQuest(
-                            id = item.id,
-                            title = item.title,
-                            notes = item.description,
-                            source = "gtasks",
-                            dueEpochMs = dueMs,
-                            dueLabel = TodoIntegrationsClient.formatDueLabel(dueMs, nowMs).first,
-                            importance = 2,
-                            externalListId = item.externalListId,
-                        )
+                        res.getOrDefault(emptyList()).map { item ->
+                            val dueMs = item.dueEpochMs ?: (nowMs + 86_400_000L)
+                            CvQuest(
+                                id = item.id,
+                                title = item.title,
+                                notes = item.description,
+                                source = "gtasks",
+                                dueEpochMs = dueMs,
+                                dueLabel = TodoIntegrationsClient.formatDueLabel(dueMs, nowMs).first,
+                                importance = 2,
+                                externalListId = item.externalListId,
+                            )
+                        }
                     }
                 } else emptyList()
             }
@@ -1032,9 +1035,16 @@ class ClairvoyanceRepository(
                     if (!tok.isNullOrBlank() && !pid.isNullOrBlank()) todoClient.completeTickTickTask(tok, pid, quest.id)
                 }
                 "gtasks" -> {
-                    val tok = store.getToken(ClairvoyanceStore.TOKEN_GTASKS)
+                    val stNow = store.load()
                     val lid = quest.externalListId
-                    if (!tok.isNullOrBlank() && !lid.isNullOrBlank()) todoClient.completeGoogleTask(tok, lid, quest.id)
+                    if (stNow.googleSignedIn && !lid.isNullOrBlank()) {
+                        withGoogleAutoRefresh(
+                            requiredScope = GoogleAuthManager.SCOPE_TASKS,
+                            st = stNow,
+                            call = { tok -> todoClient.completeGoogleTask(tok, lid, quest.id) },
+                            isAuthFailure = { err -> isGoogleAuthError(err) },
+                        )
+                    }
                 }
             }
             if (watchActive) {
@@ -1059,8 +1069,9 @@ class ClairvoyanceRepository(
             val st = store.load()
             val sms = if (st.smsContextEnabled) ClairvoyanceDeviceReaders.readRecentSavedContactSms(appContext) else emptyList()
             val contacts = if (st.contactsContextEnabled) ClairvoyanceDeviceReaders.readContactAddresses(appContext) else emptyList()
-            val gmailTok = store.getToken(ClairvoyanceStore.TOKEN_GMAIL)
-                ?: store.getToken(ClairvoyanceStore.TOKEN_GTASKS)
+            val gmailTok = if (st.gmailContextEnabled && st.googleSignedIn) {
+                resolveGoogleToken(GoogleAuthManager.SCOPE_GMAIL_READONLY, st)
+            } else null
             val gmail = if (st.gmailContextEnabled && !gmailTok.isNullOrBlank()) {
                 geminiClient.fetchRecentGmailSnippets(gmailTok, maxMessages = 15)
             } else emptyList()
@@ -1431,8 +1442,6 @@ class ClairvoyanceRepository(
             val geminiKey = store.getToken(ClairvoyanceStore.TOKEN_GEMINI).orEmpty()
             val todoistTok = store.getToken(ClairvoyanceStore.TOKEN_TODOIST).orEmpty()
             val tickTok = store.getToken(ClairvoyanceStore.TOKEN_TICKTICK).orEmpty()
-            val gtasksTok = store.getToken(ClairvoyanceStore.TOKEN_GTASKS).orEmpty()
-            val gmailTok = store.getToken(ClairvoyanceStore.TOKEN_GMAIL).orEmpty().ifBlank { gtasksTok }
             val loc = updateLastKnownLocation()
             val lat = loc?.latitude ?: st.homeLocation?.lat ?: 37.7749
             val lon = loc?.longitude ?: st.homeLocation?.lon ?: -122.4194
@@ -1474,14 +1483,23 @@ class ClairvoyanceRepository(
                 launch {
                     publish(
                         timed("Google Tasks") {
-                            if (gtasksTok.isBlank()) {
-                                IntegrationTestStatus.WARN to "Not set"
+                            if (!st.googleSignedIn) {
+                                IntegrationTestStatus.WARN to "Sign in with Google in Keys"
                             } else {
-                                val res = todoClient.fetchGoogleTasks(gtasksTok)
-                                res.fold(
-                                    onSuccess = { IntegrationTestStatus.OK to "Returned ${it.size} active task(s)" },
-                                    onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                val res = withGoogleAutoRefresh(
+                                    requiredScope = GoogleAuthManager.SCOPE_TASKS,
+                                    st = st,
+                                    call = { tok -> todoClient.fetchGoogleTasks(tok) },
+                                    isAuthFailure = { err -> isGoogleAuthError(err) },
                                 )
+                                if (res == null) {
+                                    IntegrationTestStatus.WARN to "Tasks scope not granted (tap Update Scopes)"
+                                } else {
+                                    res.fold(
+                                        onSuccess = { IntegrationTestStatus.OK to "Returned ${it.size} active task(s)" },
+                                        onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                    )
+                                }
                             }
                         },
                     )
@@ -1489,14 +1507,23 @@ class ClairvoyanceRepository(
                 launch {
                     publish(
                         timed("Gmail (Oracle)") {
-                            if (gmailTok.isBlank()) {
-                                IntegrationTestStatus.WARN to "Not set"
+                            if (!st.googleSignedIn) {
+                                IntegrationTestStatus.WARN to "Sign in with Google in Keys"
                             } else {
-                                val res = geminiClient.testGmailConnection(gmailTok)
-                                res.fold(
-                                    onSuccess = { IntegrationTestStatus.OK to it },
-                                    onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                val res = withGoogleAutoRefresh(
+                                    requiredScope = GoogleAuthManager.SCOPE_GMAIL_READONLY,
+                                    st = st,
+                                    call = { tok -> geminiClient.testGmailConnection(tok) },
+                                    isAuthFailure = { err -> isGoogleAuthError(err) },
                                 )
+                                if (res == null) {
+                                    IntegrationTestStatus.WARN to "Gmail scope not granted (tap Update Scopes)"
+                                } else {
+                                    res.fold(
+                                        onSuccess = { IntegrationTestStatus.OK to it },
+                                        onFailure = { IntegrationTestStatus.FAIL to (it.message ?: "Failed") },
+                                    )
+                                }
                             }
                         },
                     )
@@ -1611,6 +1638,160 @@ class ClairvoyanceRepository(
             }
 
             _uiState.update { it.copy(testingIntegrations = false) }
+        }
+    }
+
+    private fun isGoogleAuthError(err: Throwable?): Boolean {
+        if (err is GoogleTasksAuthException) return true
+        val msg = err?.message.orEmpty()
+        return msg.contains("HTTP 401", ignoreCase = true) ||
+            msg.contains("UNAUTHENTICATED", ignoreCase = true) ||
+            msg.contains("invalid authentication credentials", ignoreCase = true) ||
+            msg.contains("Token expired", ignoreCase = true)
+    }
+
+    private suspend fun resolveGoogleToken(requiredScope: String, st: CvSettings): String? {
+        if (!st.googleSignedIn) return null
+        val includeTasks = st.googleTasksEnabled || GoogleAuthManager.SCOPE_TASKS in st.googleGrantedScopes
+        val includeGmail = st.gmailContextEnabled || GoogleAuthManager.SCOPE_GMAIL_READONLY in st.googleGrantedScopes
+        return googleAuth.getSilentAccessToken(
+            requiredScope = requiredScope,
+            accountEmail = st.googleAccountEmail,
+            includeTasks = includeTasks || requiredScope == GoogleAuthManager.SCOPE_TASKS,
+            includeGmail = includeGmail || requiredScope == GoogleAuthManager.SCOPE_GMAIL_READONLY,
+        )
+    }
+
+    private suspend fun <T> withGoogleAutoRefresh(
+        requiredScope: String,
+        st: CvSettings,
+        call: suspend (String) -> Result<T>,
+        isAuthFailure: (Throwable?) -> Boolean,
+    ): Result<T>? {
+        val initialTok = resolveGoogleToken(requiredScope, st) ?: return null
+        val firstRes = call(initialTok)
+        if (firstRes.isSuccess || !isAuthFailure(firstRes.exceptionOrNull())) {
+            return firstRes
+        }
+        val includeTasks = st.googleTasksEnabled || GoogleAuthManager.SCOPE_TASKS in st.googleGrantedScopes
+        val includeGmail = st.gmailContextEnabled || GoogleAuthManager.SCOPE_GMAIL_READONLY in st.googleGrantedScopes
+        val freshTok = googleAuth.clearAndRefreshToken(
+            staleToken = initialTok,
+            requiredScope = requiredScope,
+            accountEmail = st.googleAccountEmail,
+            includeTasks = includeTasks || requiredScope == GoogleAuthManager.SCOPE_TASKS,
+            includeGmail = includeGmail || requiredScope == GoogleAuthManager.SCOPE_GMAIL_READONLY,
+        ) ?: return firstRes
+        return call(freshTok)
+    }
+
+    fun startGoogleSignIn(
+        launchConsent: (PendingIntent) -> Unit,
+        includeTasks: Boolean? = null,
+        includeGmail: Boolean? = null,
+    ) {
+        if (_uiState.value.googleAuthBusy) return
+        val cur = store.load()
+        val reqTasks = includeTasks ?: if (cur.googleSignedIn) true else true
+        val reqGmail = includeGmail ?: if (cur.googleSignedIn) true else true
+        _uiState.update { it.copy(googleAuthBusy = true, googleAuthStatus = "Connecting to Google...") }
+        scope.launch(Dispatchers.IO) {
+            val scopes = googleAuth.buildRequestedScopes(includeTasks = reqTasks, includeGmail = reqGmail)
+            when (val outcome = googleAuth.authorize(scopes, accountEmail = cur.googleAccountEmail)) {
+                is GoogleAuthManager.AuthOutcome.Authorized -> {
+                    completeGoogleSignIn(outcome.accessToken, outcome.grantedScopes)
+                }
+                is GoogleAuthManager.AuthOutcome.NeedsConsent -> {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        launchConsent(outcome.pendingIntent)
+                    }
+                }
+                is GoogleAuthManager.AuthOutcome.Error -> {
+                    _uiState.update { it.copy(googleAuthBusy = false, googleAuthStatus = outcome.message) }
+                }
+            }
+        }
+    }
+
+    fun handleGoogleAuthResult(activity: Activity, data: Intent?) {
+        scope.launch(Dispatchers.IO) {
+            when (val outcome = googleAuth.parseActivityResult(activity, data)) {
+                is GoogleAuthManager.AuthOutcome.Authorized -> {
+                    completeGoogleSignIn(outcome.accessToken, outcome.grantedScopes)
+                }
+                is GoogleAuthManager.AuthOutcome.Error -> {
+                    _uiState.update { it.copy(googleAuthBusy = false, googleAuthStatus = outcome.message) }
+                }
+                is GoogleAuthManager.AuthOutcome.NeedsConsent -> {
+                    _uiState.update { it.copy(googleAuthBusy = false, googleAuthStatus = "Additional consent required.") }
+                }
+            }
+        }
+    }
+
+    fun onGoogleAuthCancelled() {
+        _uiState.update { it.copy(googleAuthBusy = false, googleAuthStatus = "Google sign-in cancelled.") }
+    }
+
+    private suspend fun completeGoogleSignIn(accessToken: String, grantedScopes: Set<String>) {
+        val fetchedEmail = googleAuth.fetchSignedInEmail(accessToken)
+        // Purge any legacy manually-pasted Google OAuth tokens from disk immediately
+        store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, null)
+        store.saveToken(ClairvoyanceStore.TOKEN_GMAIL, null)
+        val hasTasks = GoogleAuthManager.SCOPE_TASKS in grantedScopes || grantedScopes.isEmpty()
+        val hasGmail = GoogleAuthManager.SCOPE_GMAIL_READONLY in grantedScopes || grantedScopes.isEmpty()
+        val next = store.update { cur ->
+            val mergedScopes = if (grantedScopes.isNotEmpty()) grantedScopes else cur.googleGrantedScopes
+            cur.copy(
+                googleSignedIn = true,
+                googleAccountEmail = fetchedEmail ?: cur.googleAccountEmail,
+                googleGrantedScopes = mergedScopes,
+                googleTasksEnabled = cur.googleTasksEnabled || hasTasks,
+                gmailContextEnabled = cur.gmailContextEnabled || hasGmail,
+            )
+        }
+        val label = next.googleAccountEmail ?: "Google account"
+        _uiState.update {
+            it.copy(
+                settings = next,
+                storedTokenKeys = store.getStoredTokenKeys(),
+                googleAuthBusy = false,
+                googleAuthStatus = "Connected as $label (auto-refresh active).",
+            )
+        }
+        refreshAll(pushToWatch = watchActive)
+    }
+
+    fun disconnectGoogle() {
+        _uiState.update { it.copy(googleAuthBusy = true, googleAuthStatus = "Revoking Google access...") }
+        scope.launch(Dispatchers.IO) {
+            val cur = store.load()
+            val scopesToRevoke = (cur.googleGrantedScopes + setOf(
+                GoogleAuthManager.SCOPE_EMAIL,
+                GoogleAuthManager.SCOPE_TASKS,
+                GoogleAuthManager.SCOPE_GMAIL_READONLY,
+            )).map { Scope(it) }
+            googleAuth.revokeAndClear(cur.googleAccountEmail, scopesToRevoke)
+            store.saveToken(ClairvoyanceStore.TOKEN_GTASKS, null)
+            store.saveToken(ClairvoyanceStore.TOKEN_GMAIL, null)
+            val next = store.update {
+                it.copy(
+                    googleSignedIn = false,
+                    googleAccountEmail = null,
+                    googleGrantedScopes = emptySet(),
+                    googleTasksEnabled = false,
+                    gmailContextEnabled = false,
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    settings = next,
+                    storedTokenKeys = store.getStoredTokenKeys(),
+                    googleAuthBusy = false,
+                    googleAuthStatus = "Disconnected and revoked Google access.",
+                )
+            }
+            refreshAll(pushToWatch = watchActive)
         }
     }
 

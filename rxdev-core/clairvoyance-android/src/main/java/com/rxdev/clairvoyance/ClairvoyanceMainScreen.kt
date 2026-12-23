@@ -134,6 +134,7 @@ fun ClairvoyanceMainScreen(
     arrivalPromptQuestId: String?,
     repo: ClairvoyanceRepository,
     onRequestPermission: (String) -> Unit,
+    onStartGoogleSignIn: (includeTasks: Boolean?, includeGmail: Boolean?) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -158,6 +159,7 @@ fun ClairvoyanceMainScreen(
             onBack = { showSettingsDialog = false },
             onRequestPermission = onRequestPermission,
             onShowTokenGuide = { activeTokenGuide = it },
+            onStartGoogleSignIn = onStartGoogleSignIn,
         )
     } else Scaffold(
         containerColor = CvParchment,

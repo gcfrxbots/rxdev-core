@@ -95,8 +95,6 @@ class ClairvoyanceSettingsReceiver : BroadcastReceiver() {
         const val ACTION_APPLY_SETTINGS = "com.rxdev.clairvoyance.ACTION_APPLY_SETTINGS"
         private val TOKEN_KEYS = listOf(
             ClairvoyanceStore.TOKEN_GEMINI,
-            ClairvoyanceStore.TOKEN_GMAIL,
-            ClairvoyanceStore.TOKEN_GTASKS,
             ClairvoyanceStore.TOKEN_TODOIST,
             ClairvoyanceStore.TOKEN_TICKTICK,
         )

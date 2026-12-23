@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-22T23:07:01Z",
+    "updatedAtUtc":  "2026-12-23T00:08:45Z",
     "core":  {
                  "versionCode":  42,
                  "versionName":  "2.0.3-dev",
@@ -17,13 +17,13 @@
                               "id":  "clairvoyance_android",
                               "name":  "Clairvoyance",
                               "packageName":  "com.rxdev.clairvoyance",
-                              "versionCode":  13,
-                              "versionName":  "2.5.2",
+                              "versionCode":  14,
+                              "versionName":  "2.6.0",
                               "file":  "clairvoyance.apk",
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
-                              "sha256":  "6916a95fcbee32d4861317952715e18bc86d4299d4ab8137b9c4759cd167de58",
-                              "sizeBytes":  13255754,
-                              "notes":  "Add live Test Integrations diagnostics verifying Gemini PONG reply, Tasks, Gmail, Todoist, TickTick, OSM, Calendar, SMS, Contacts, and Pebble watch"
+                              "sha256":  "3fc2203398ceb4f7f5233de699900e11528b187e7eac18e336e9a6178df62211",
+                              "sizeBytes":  13990342,
+                              "notes":  "Replace manual expiring Google Tasks/Gmail OAuth tokens with native Sign in with Google (Play Services AuthorizationClient, ephemeral in-memory tokens, auto-refresh, upstream revoke) and send Gemini API keys via x-goog-api-key header"
                           }
                       ],
     "watchapps":  [

@@ -75,6 +75,9 @@ data class CvSettings(
     val updateChannel: String = "main",
     val installedWatchVersion: String = "",
     val installedWatchSha256: String = "",
+    val googleAccountEmail: String? = null,
+    val googleSignedIn: Boolean = false,
+    val googleGrantedScopes: Set<String> = emptySet(),
     val sortMode: String = "CHRONOLOGICAL",
     val totalXp: Int = 0,
     val activeQuestId: String? = null,
@@ -135,8 +138,6 @@ class ClairvoyanceStore(context: Context) {
 
     fun getStoredTokenKeys(): Set<String> = listOf(
         TOKEN_GEMINI,
-        TOKEN_GMAIL,
-        TOKEN_GTASKS,
         TOKEN_TODOIST,
         TOKEN_TICKTICK,
     ).filter { !getToken(it).isNullOrBlank() }.toSet()

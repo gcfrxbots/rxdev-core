@@ -1,11 +1,13 @@
 package com.rxdev.clairvoyance
 
 import android.Manifest
+import android.app.Activity
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,6 +20,16 @@ class ClairvoyanceMainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         app.repository.setForegroundActive(true)
+    }
+
+    private val googleConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            app.repository.handleGoogleAuthResult(this, result.data)
+        } else {
+            app.repository.onGoogleAuthCancelled()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,6 +57,15 @@ class ClairvoyanceMainActivity : ComponentActivity() {
                     arrivalPromptQuestId = arrivalQuestId,
                     repo = app.repository,
                     onRequestPermission = { p -> permLauncher.launch(arrayOf(p)) },
+                    onStartGoogleSignIn = { includeTasks, includeGmail ->
+                        app.repository.startGoogleSignIn(
+                            launchConsent = { pi ->
+                                googleConsentLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                            },
+                            includeTasks = includeTasks,
+                            includeGmail = includeGmail,
+                        )
+                    },
                 )
             }
         }
