@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T00:54:54Z",
+    "updatedAtUtc":  "2026-12-23T00:59:30Z",
     "core":  {
-                 "versionCode":  42,
-                 "versionName":  "2.0.3-dev",
+                 "versionCode":  43,
+                 "versionName":  "2.0.3",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "ed0fc4f5cb254e0eea9de33d4b4cd3bd338ddf7aa856a59b33bb45624be46911",
+                 "sha256":  "d3049c1a4abab1436d8af3dd7423d02511bd6f14cfd5adc313b06eab3fc9236b",
                  "sizeBytes":  13692650,
-                 "notes":  "RxDev Core release"
+                 "notes":  "RxDev Core v2.0.3 production release"
              },
     "companionApps":  [
                           {
@@ -23,7 +23,7 @@
                               "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.apk",
                               "sha256":  "b6c05eb651d7da59b88304a5f89216dea62d8b80126d6767cdd36bd375cd304e",
                               "sizeBytes":  13990342,
-                              "notes":  "Add direct Open APIs \u0026 Services button in Google Sign-In Setup dialog"
+                              "notes":  "Clairvoyance Android v2.6.2: native Sign in with Google, Open APIs \u0026 Services link, live Test Integrations, watch sync \u0026 dynamic range"
                           }
                       ],
     "watchapps":  [
@@ -70,7 +70,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
                           "sha256":  "321bdd585d83a974489b1aaec3cd7a5d4785f542e690a704986791beeb5ea47c",
                           "sizeBytes":  47822,
-                          "notes":  "Clairvoyance watchapp release"
+                          "notes":  "Clairvoyance Pebble v2.10.1: no startup animation, Home pin, direct icon tap, 2s auto-recenter"
                       }
                   ]
 }
