@@ -5,8 +5,21 @@
 #include "compass_ui.h"
 #include "quest_overlay.h"
 
+static bool s_backlight_forced = false;
+
+static void sync_backlight_state(void) {
+  bool want_on = poi_store_get()->keep_backlight;
+  if (want_on && !s_backlight_forced) {
+    light_enable(true);
+    s_backlight_forced = true;
+  } else if (!want_on && s_backlight_forced) {
+    light_enable(false);
+    s_backlight_forced = false;
+  }
+}
+
 static void on_data_updated(void) {
-  light_enable(poi_store_get()->keep_backlight);
+  sync_backlight_state();
   compass_ui_sync_range(poi_store_get()->range_m);
   quest_overlay_mark_dirty();
 }
@@ -41,13 +54,16 @@ static void init(void) {
   comm_set_quest_callbacks(on_xp_awarded, on_oracle_item, on_voice_preview);
   compass_service_set_heading_filter(DEG_TO_TRIGANGLE(2));
   compass_service_subscribe(on_compass_heading);
-  light_enable(poi_store_get()->keep_backlight);
+  sync_backlight_state();
   quest_overlay_init();
   comm_send_start();
 }
 
 static void deinit(void) {
-  light_enable(false);
+  if (s_backlight_forced) {
+    light_enable(false);
+    s_backlight_forced = false;
+  }
   compass_service_unsubscribe();
   comm_send_stop();
   comm_deinit();

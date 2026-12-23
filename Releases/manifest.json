@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-23T15:19:26Z",
+    "updatedAtUtc":  "2026-12-23T16:17:20Z",
     "core":  {
                  "versionCode":  44,
                  "versionName":  "2.0.4",
@@ -62,14 +62,14 @@
                           "id":  "clairvoyance",
                           "name":  "Clairvoyance",
                           "watchappUuid":  "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003",
-                          "version":  "2.10.9",
+                          "version":  "2.10.10",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "clairvoyance.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/clairvoyance.pbw",
-                          "sha256":  "63ff1625cc0f67c1ffadf54849699a42d88898d228a1343c1199b8bd4ba9893a",
-                          "sizeBytes":  53362,
+                          "sha256":  "d184197d851ae71eb0c0935f8d0be8175d175eeb11e0ba0009b0784f92906c46",
+                          "sizeBytes":  53409,
                           "notes":  "Clairvoyance watchapp release"
                       }
                   ]
