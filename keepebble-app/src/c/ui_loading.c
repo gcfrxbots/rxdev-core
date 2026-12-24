@@ -532,25 +532,6 @@ static void anim_timer_cb(void *ctx) {
   s_anim_timer = app_timer_register(ANIM_MS, anim_timer_cb, NULL);
 }
 
-static void back_click_cb(ClickRecognizerRef recognizer, void *context) {
-  (void)recognizer;
-  (void)context;
-  start_close(true);
-}
-
-static void noop_click_cb(ClickRecognizerRef recognizer, void *context) {
-  (void)recognizer;
-  (void)context;
-}
-
-static void loading_click_config_provider(void *context) {
-  (void)context;
-  window_single_click_subscribe(BUTTON_ID_BACK, back_click_cb);
-  window_single_click_subscribe(BUTTON_ID_SELECT, noop_click_cb);
-  window_single_click_subscribe(BUTTON_ID_UP, noop_click_cb);
-  window_single_click_subscribe(BUTTON_ID_DOWN, noop_click_cb);
-}
-
 static void mount_overlay_on_host(void) {
   if (!s_host_window || s_overlay_layer) return;
   Layer *root = window_get_root_layer(s_host_window);
@@ -563,7 +544,7 @@ static void mount_overlay_on_host(void) {
   s_overlay_layer = layer_create(bounds);
   layer_set_update_proc(s_overlay_layer, overlay_update_proc);
   layer_add_child(root, s_overlay_layer);
-  window_set_click_config_provider(s_host_window, loading_click_config_provider);
+  ui_list_restore_click_config();
 }
 
 void ui_loading_attach_to_window(Window *window) {
@@ -620,6 +601,10 @@ void ui_loading_notify_sync_done(void) {
       layer_mark_dirty(s_overlay_layer);
     }
   }
+}
+
+void ui_loading_cancel(void) {
+  start_close(true);
 }
 
 void ui_loading_hide(void) {
