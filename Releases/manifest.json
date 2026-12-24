@@ -2,13 +2,13 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-24T01:52:32Z",
+    "updatedAtUtc":  "2026-12-24T02:07:01Z",
     "core":  {
-                 "versionCode":  46,
-                 "versionName":  "2.1.0",
+                 "versionCode":  47,
+                 "versionName":  "2.1.1",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "51a2def28a82fcb25745057f883f44f5d9437263208d271ee84b8144e0593617",
+                 "sha256":  "86a8411fb1f21e6b6960d74a340a397a3e9d7768c413da16351e36ed4dd3f77d",
                  "sizeBytes":  13807338,
                  "notes":  "RxDev Core release"
              },
@@ -51,14 +51,14 @@
                           "id":  "launchpad",
                           "name":  "Launchpad",
                           "watchappUuid":  "b27d5143-ae60-4c9d-8f81-4a1d6c0e5004",
-                          "version":  "1.0.0",
+                          "version":  "1.1.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "launchpad.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
-                          "sha256":  "1e0abd3e8974e09da75554dd61b8cdfc6883f2858367b9be93f0acb352a2ab24",
-                          "sizeBytes":  21123,
+                          "sha256":  "2aebeb8af9ca4a09394ad370479717c5b7bedd4338afd271d03cc3342b5443b7",
+                          "sizeBytes":  23802,
                           "notes":  "Launchpad 3-button quick launcher watchapp"
                       }
                   ]

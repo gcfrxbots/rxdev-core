@@ -33,6 +33,8 @@ data class SavedWatchapp(
 data class LaunchpadSettings(
     val enabled: Boolean = true,
     val themeSource: String = LaunchpadPreferences.THEME_SYSTEM,
+    val accentColor8: Int = LaunchpadProtocol.ACCENT_CRIMSON,
+    val launchDelayMs: Int = LaunchpadProtocol.LAUNCH_DELAY_DEFAULT_MS,
     val slots: List<LaunchpadSlot> = LaunchpadProtocol.defaultSlots(),
     val savedApps: List<SavedWatchapp> = emptyList(),
 )
@@ -44,9 +46,9 @@ data class ResolvedWatchTheme(
     val accent2: UByte,
     val mode: UByte,
     val label: String,
+    val bgArgb: Int = LaunchpadProtocol.pebbleColor8ToArgb(bg),
+    val fgArgb: Int = LaunchpadProtocol.pebbleColor8ToArgb(fg),
 ) {
-    val bgArgb: Int get() = LaunchpadProtocol.pebbleColor8ToArgb(bg)
-    val fgArgb: Int get() = LaunchpadProtocol.pebbleColor8ToArgb(fg)
     val accentArgb: Int get() = LaunchpadProtocol.pebbleColor8ToArgb(accent)
     val accent2Argb: Int get() = LaunchpadProtocol.pebbleColor8ToArgb(accent2)
 }
@@ -61,12 +63,22 @@ class LaunchpadPreferences(context: Context) {
         val raw = prefs.getString(KEY_SETTINGS_JSON, null) ?: return LaunchpadSettings()
         val decoded = runCatching { json.decodeFromString<LaunchpadSettings>(raw) }
             .getOrDefault(LaunchpadSettings())
-        return decoded.copy(slots = LaunchpadProtocol.normalizeSlots(decoded.slots))
+        val preset = LaunchpadProtocol.findAccentPreset(decoded.accentColor8)
+        return decoded.copy(
+            accentColor8 = preset.color8,
+            launchDelayMs = LaunchpadProtocol.clampLaunchDelayMs(decoded.launchDelayMs),
+            slots = LaunchpadProtocol.normalizeSlots(decoded.slots),
+        )
     }
 
     fun update(transform: (LaunchpadSettings) -> LaunchpadSettings): LaunchpadSettings {
         val next = transform(load()).let {
-            it.copy(slots = LaunchpadProtocol.normalizeSlots(it.slots))
+            val preset = LaunchpadProtocol.findAccentPreset(it.accentColor8)
+            it.copy(
+                accentColor8 = preset.color8,
+                launchDelayMs = LaunchpadProtocol.clampLaunchDelayMs(it.launchDelayMs),
+                slots = LaunchpadProtocol.normalizeSlots(it.slots),
+            )
         }
         prefs.edit().putString(KEY_SETTINGS_JSON, json.encodeToString(next)).apply()
         return next
@@ -125,73 +137,23 @@ class LaunchpadPreferences(context: Context) {
         private const val PREFS_NAME = "rxdev_launchpad_prefs"
         private const val KEY_SETTINGS_JSON = "settings_json"
 
-        fun resolveWatchTheme(context: Context, themeSource: String): ResolvedWatchTheme {
-            return when (themeSource) {
-                THEME_RXDEV -> ResolvedWatchTheme(
-                    bg = LaunchpadProtocol.argbToPebbleColor8(0xFFF7E5CA.toInt()),
-                    fg = LaunchpadProtocol.argbToPebbleColor8(0xFF0C0910.toInt()),
-                    accent = 0xE0u, // GColorDarkCandyAppleRed (#AA0000)
-                    accent2 = 0xE8u, // Bronze (#AA5500)
-                    mode = LaunchpadProtocol.THEME_MODE_PHONE,
-                    label = "RxDev Palette",
-                )
-                THEME_WATCH_CASE -> ResolvedWatchTheme(
-                    bg = LaunchpadProtocol.argbToPebbleColor8(0xFFF7E5CA.toInt()),
-                    fg = LaunchpadProtocol.argbToPebbleColor8(0xFF0C0910.toInt()),
-                    accent = 0xE0u,
-                    accent2 = 0xE8u,
-                    mode = LaunchpadProtocol.THEME_MODE_WATCH_CASE,
-                    label = "Watch Case Auto",
-                )
-                else -> resolveSystemTheme(context)
-            }
+        fun resolveWatchTheme(accentColor8: Int): ResolvedWatchTheme {
+            val preset = LaunchpadProtocol.findAccentPreset(accentColor8)
+            return ResolvedWatchTheme(
+                bg = 0xFFu,
+                fg = 0xC0u,
+                accent = preset.color8.toUByte(),
+                accent2 = preset.secondary8.toUByte(),
+                mode = LaunchpadProtocol.THEME_MODE_PHONE,
+                label = preset.name,
+                bgArgb = 0xFFF7E5CA.toInt(),
+                fgArgb = 0xFF0C0910.toInt(),
+            )
         }
 
-        private fun resolveSystemTheme(context: Context): ResolvedWatchTheme {
-            val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-            val bg: UByte = if (isDark) 0xC0u else 0xFFu // GColorBlack vs GColorWhite
-            val fg: UByte = if (isDark) 0xFFu else 0xC0u
-
-            val rawAccent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val resId = if (isDark) {
-                    android.R.color.system_accent1_300
-                } else {
-                    android.R.color.system_accent1_500
-                }
-                runCatching { context.getColor(resId) }.getOrDefault(0xFFAA0000.toInt())
-            } else {
-                0xFFAA0000.toInt()
-            }
-            val rawAccent2 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val resId = if (isDark) {
-                    android.R.color.system_accent2_300
-                } else {
-                    android.R.color.system_accent2_500
-                }
-                runCatching { context.getColor(resId) }.getOrDefault(Color.rgb(0xAA, 0x55, 0x00))
-            } else {
-                Color.rgb(0xAA, 0x55, 0x00)
-            }
-
-            val qAccent = LaunchpadProtocol.ensureDistinctAccent(
-                bg = bg,
-                fg = fg,
-                accent = LaunchpadProtocol.argbToPebbleColor8(rawAccent),
-            )
-            val qAccent2 = LaunchpadProtocol.ensureDistinctAccent(
-                bg = bg,
-                fg = fg,
-                accent = LaunchpadProtocol.argbToPebbleColor8(rawAccent2),
-            )
-            return ResolvedWatchTheme(
-                bg = bg,
-                fg = fg,
-                accent = qAccent,
-                accent2 = qAccent2,
-                mode = LaunchpadProtocol.THEME_MODE_PHONE,
-                label = if (isDark) "System Dark" else "System Light",
-            )
+        fun resolveWatchTheme(context: Context, themeSource: String): ResolvedWatchTheme {
+            val prefs = LaunchpadPreferences(context)
+            return resolveWatchTheme(prefs.load().accentColor8)
         }
     }
 }

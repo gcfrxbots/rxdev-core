@@ -207,6 +207,34 @@ class LaunchpadProtocolTest {
         }
     }
 
+    @Test
+    fun `clampLaunchDelayMs snaps to 50ms steps and clamps bounds`() {
+        assertEquals(LaunchpadProtocol.LAUNCH_DELAY_MIN_MS, LaunchpadProtocol.clampLaunchDelayMs(0))
+        assertEquals(LaunchpadProtocol.LAUNCH_DELAY_MIN_MS, LaunchpadProtocol.clampLaunchDelayMs(249))
+        assertEquals(250, LaunchpadProtocol.clampLaunchDelayMs(260))
+        assertEquals(300, LaunchpadProtocol.clampLaunchDelayMs(280))
+        assertEquals(500, LaunchpadProtocol.clampLaunchDelayMs(500))
+        assertEquals(750, LaunchpadProtocol.clampLaunchDelayMs(740))
+        assertEquals(LaunchpadProtocol.LAUNCH_DELAY_MAX_MS, LaunchpadProtocol.clampLaunchDelayMs(1500))
+        assertEquals(LaunchpadProtocol.LAUNCH_DELAY_MAX_MS, LaunchpadProtocol.clampLaunchDelayMs(5000))
+    }
+
+    @Test
+    fun `accent presets round-trip through Pebble 64-color quantization`() {
+        assertEquals(12, LaunchpadProtocol.ACCENT_PRESETS.size)
+        for (preset in LaunchpadProtocol.ACCENT_PRESETS) {
+            assertEquals(
+                preset.color8,
+                LaunchpadProtocol.argbToPebbleColor8(preset.argb).toInt(),
+                "Mismatch for preset ${preset.name}",
+            )
+            assertEquals(preset, LaunchpadProtocol.findAccentPreset(preset.color8))
+        }
+        assertEquals("Orange", LaunchpadProtocol.findAccentPreset(0xF4).name)
+        assertEquals("Pebble Orange", LaunchpadProtocol.findAccentPreset(0xF8).name)
+        assertEquals("Crimson", LaunchpadProtocol.findAccentPreset(0x00).name)
+    }
+
     private fun buildZip(vararg entries: Pair<String, String>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

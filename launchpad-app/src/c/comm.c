@@ -128,6 +128,10 @@ static void inbox_received_cb(DictionaryIterator *iter, void *ctx) {
           acc2_t ? (uint8_t)tuple_to_i32(acc2_t) : (uint8_t)tuple_to_i32(acc_t),
           mode_t ? (uint8_t)tuple_to_i32(mode_t) : THEME_MODE_PHONE);
     }
+    Tuple *delay_t = dict_find(iter, KEY_LAUNCH_DELAY_MS);
+    if (delay_t) {
+      store_set_launch_delay((uint16_t)tuple_to_i32(delay_t));
+    }
     if (s_config_cb) s_config_cb();
   } else if (msg_type == MSG_P2W_LAUNCH_RESULT) {
     Tuple *st_t = dict_find(iter, KEY_LAUNCH_STATUS);

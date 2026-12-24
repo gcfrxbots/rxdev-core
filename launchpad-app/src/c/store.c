@@ -3,60 +3,28 @@
 
 #define PERSIST_KEY_SLOTS 1
 #define PERSIST_KEY_THEME 2
+#define PERSIST_KEY_DELAY 3
 
 static LaunchpadState s_state;
 
-static bool color_is_dark(GColor c) {
-  uint8_t r = (c.argb >> 4) & 3;
-  uint8_t g = (c.argb >> 2) & 3;
-  uint8_t b = c.argb & 3;
-  // Weighted luminance (max 3*2 + 3*5 + 3*1 = 24)
-  return (r * 2 + g * 5 + b) <= 11;
+static uint16_t clamp_delay(uint16_t ms) {
+  if (ms < LAUNCH_DELAY_MIN_MS) return LAUNCH_DELAY_MIN_MS;
+  if (ms > LAUNCH_DELAY_MAX_MS) return LAUNCH_DELAY_MAX_MS;
+  return ms;
 }
 
 static void apply_resolved_colors(uint8_t bg_a, uint8_t fg_a, uint8_t acc_a,
                                   uint8_t acc2_a, uint8_t mode) {
-  GColor bg = (GColor){ .argb = (uint8_t)(bg_a | 0xC0) };
-  GColor fg = (GColor){ .argb = (uint8_t)(fg_a | 0xC0) };
+  (void)bg_a;
+  (void)fg_a;
+  // Always keep the warm RxDev / Clairvoyance parchment + obsidian theme;
+  // only the accent color changes per the user's picker.
+  GColor bg = GColorWhite;
+  GColor fg = GColorFromRGB(0x0C, 0x09, 0x10);
   GColor acc = (GColor){ .argb = (uint8_t)(acc_a | 0xC0) };
   GColor acc2 = (GColor){ .argb = (uint8_t)(acc2_a | 0xC0) };
 
-  if (mode == THEME_MODE_WATCH_CASE) {
-    bg = GColorFromRGB(0xF7, 0xE5, 0xCA);
-    fg = GColorFromRGB(0x0C, 0x09, 0x10);
-    acc = GColorDarkCandyAppleRed;
-    acc2 = GColorFromRGB(0xAA, 0x55, 0x00);
-    switch (watch_info_get_color()) {
-      case WATCH_INFO_COLOR_BLUE:
-      case WATCH_INFO_COLOR_COREDEVICES_PT2_SILVER_BLUE:
-        acc = GColorCobaltBlue;
-        acc2 = GColorPictonBlue;
-        break;
-      case WATCH_INFO_COLOR_TIME_STEEL_GOLD:
-      case WATCH_INFO_COLOR_TIME_ROUND_ROSE_GOLD_14:
-      case WATCH_INFO_COLOR_PEBBLE_TIME_2_GOLD:
-      case WATCH_INFO_COLOR_COREDEVICES_PR2_GOLD_14:
-        acc = GColorFromRGB(0xAA, 0x55, 0x00);
-        acc2 = GColorDarkCandyAppleRed;
-        break;
-      case WATCH_INFO_COLOR_BLACK:
-      case WATCH_INFO_COLOR_MATTE_BLACK:
-      case WATCH_INFO_COLOR_TIME_BLACK:
-      case WATCH_INFO_COLOR_TIME_STEEL_BLACK:
-      case WATCH_INFO_COLOR_PEBBLE_2_HR_BLACK:
-      case WATCH_INFO_COLOR_PEBBLE_TIME_2_BLACK:
-      case WATCH_INFO_COLOR_COREDEVICES_PT2_BLACK_GREY:
-        bg = GColorWhite;
-        fg = GColorBlack;
-        acc = GColorDarkCandyAppleRed;
-        acc2 = GColorDarkGray;
-        break;
-      default:
-        break;
-    }
-  }
-
-  if (gcolor_equal(acc, bg) || gcolor_equal(acc, fg)) {
+  if (gcolor_equal(acc, GColorWhite) || gcolor_equal(acc, GColorBlack) || gcolor_equal(acc, fg)) {
     acc = GColorDarkCandyAppleRed;
   }
   s_state.theme.bg = bg;
@@ -64,7 +32,7 @@ static void apply_resolved_colors(uint8_t bg_a, uint8_t fg_a, uint8_t acc_a,
   s_state.theme.accent = acc;
   s_state.theme.accent2 = acc2;
   s_state.theme.accent_fg = gcolor_legible_over(acc);
-  s_state.theme.muted = color_is_dark(bg) ? GColorLightGray : GColorDarkGray;
+  s_state.theme.muted = GColorDarkGray;
   s_state.theme.mode = mode;
 }
 
@@ -111,12 +79,16 @@ void store_init(void) {
       persist_read_data(PERSIST_KEY_THEME, &raw, sizeof(raw)) == (int)sizeof(raw)) {
     apply_resolved_colors(raw.bg_argb, raw.fg_argb, raw.accent_argb, raw.accent2_argb, raw.mode);
   } else {
-    // Default crisp RxDev parchment/crimson/obsidian until phone pushes live system theme
-    GColor def_bg = GColorFromRGB(0xF7, 0xE5, 0xCA);
-    GColor def_fg = GColorFromRGB(0x0C, 0x09, 0x10);
     GColor def_acc = GColorDarkCandyAppleRed;
     GColor def_acc2 = GColorFromRGB(0xAA, 0x55, 0x00);
-    apply_resolved_colors(def_bg.argb, def_fg.argb, def_acc.argb, def_acc2.argb, THEME_MODE_PHONE);
+    apply_resolved_colors(GColorWhite.argb, GColorBlack.argb, def_acc.argb, def_acc2.argb, THEME_MODE_PHONE);
+  }
+
+  if (persist_exists(PERSIST_KEY_DELAY)) {
+    int saved = persist_read_int(PERSIST_KEY_DELAY);
+    s_state.launch_delay_ms = clamp_delay((saved > 0) ? (uint16_t)saved : LAUNCH_DELAY_MS);
+  } else {
+    s_state.launch_delay_ms = LAUNCH_DELAY_MS;
   }
 }
 
@@ -165,6 +137,11 @@ void store_set_theme(uint8_t bg_argb, uint8_t fg_argb, uint8_t accent_argb,
   };
   apply_resolved_colors(bg_argb, fg_argb, accent_argb, accent2_argb, mode);
   persist_write_data(PERSIST_KEY_THEME, &raw, sizeof(raw));
+}
+
+void store_set_launch_delay(uint16_t ms) {
+  s_state.launch_delay_ms = clamp_delay(ms);
+  persist_write_int(PERSIST_KEY_DELAY, (int32_t)s_state.launch_delay_ms);
 }
 
 uint8_t store_row_count(uint8_t row) {

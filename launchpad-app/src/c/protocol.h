@@ -11,8 +11,9 @@
 #define KEY_THEME_ACCENT  6
 #define KEY_THEME_ACCENT2 7
 #define KEY_THEME_MODE    8
-#define KEY_LAUNCH_STATUS 9
-#define KEY_TEXT          10
+#define KEY_LAUNCH_STATUS   9
+#define KEY_TEXT            10
+#define KEY_LAUNCH_DELAY_MS 11
 
 // Watch -> Phone opcodes
 #define MSG_W2P_INIT        1
@@ -30,10 +31,12 @@
 #define LAUNCH_OK  0
 #define LAUNCH_ERR 1
 
-#define SLOT_COUNT     9
-#define SLOTS_PER_ROW  3
-#define MAX_NAME_BYTES 14
-#define LAUNCH_DELAY_MS 500
+#define SLOT_COUNT          9
+#define SLOTS_PER_ROW       3
+#define MAX_NAME_BYTES      14
+#define LAUNCH_DELAY_MS     500
+#define LAUNCH_DELAY_MIN_MS 250
+#define LAUNCH_DELAY_MAX_MS 1500
 
 // 16 procedural vector icon IDs (0..15)
 #define ICON_ROCKET   0

@@ -97,7 +97,7 @@ class LaunchpadModule(
     private val _uiState = MutableStateFlow(
         LaunchpadUiState(
             settings = initialSettings,
-            resolvedTheme = LaunchpadPreferences.resolveWatchTheme(appContext, initialSettings.themeSource),
+            resolvedTheme = LaunchpadPreferences.resolveWatchTheme(initialSettings.accentColor8),
             rxdevApps = buildRxDevApps(initialSettings, updateManager.uiState.value),
         ),
     )
@@ -152,7 +152,7 @@ class LaunchpadModule(
 
     fun refreshTheme() {
         val st = prefs.load()
-        val resolved = LaunchpadPreferences.resolveWatchTheme(appContext, st.themeSource)
+        val resolved = LaunchpadPreferences.resolveWatchTheme(st.accentColor8)
         _uiState.update {
             it.copy(
                 settings = st,
@@ -172,14 +172,27 @@ class LaunchpadModule(
         }
     }
 
-    fun setThemeSource(source: String) {
-        val next = prefs.update { it.copy(themeSource = source) }
-        val resolved = LaunchpadPreferences.resolveWatchTheme(appContext, next.themeSource)
+    fun setAccentColor(color8: Int) {
+        val preset = LaunchpadProtocol.findAccentPreset(color8)
+        val next = prefs.update { it.copy(accentColor8 = preset.color8) }
+        val resolved = LaunchpadPreferences.resolveWatchTheme(next.accentColor8)
         _uiState.update {
             it.copy(
                 settings = next,
                 resolvedTheme = resolved,
-                lastStatusNote = "Theme set to ${resolved.label}",
+                lastStatusNote = "Accent set to ${resolved.label}",
+            )
+        }
+        scope.launch(Dispatchers.IO) { pushConfigToWatch(activeWatch) }
+    }
+
+    fun setLaunchDelayMs(delayMs: Int) {
+        val clamped = LaunchpadProtocol.clampLaunchDelayMs(delayMs)
+        val next = prefs.update { it.copy(launchDelayMs = clamped) }
+        _uiState.update {
+            it.copy(
+                settings = next,
+                lastStatusNote = "Launch delay set to ${next.launchDelayMs} ms",
             )
         }
         scope.launch(Dispatchers.IO) { pushConfigToWatch(activeWatch) }
@@ -482,7 +495,7 @@ class LaunchpadModule(
 
     suspend fun pushConfigToWatch(targetWatch: WatchIdentifier? = activeWatch): Boolean {
         val st = prefs.load()
-        val theme = LaunchpadPreferences.resolveWatchTheme(appContext, st.themeSource)
+        val theme = LaunchpadPreferences.resolveWatchTheme(st.accentColor8)
         _uiState.update {
             it.copy(
                 settings = st,
@@ -498,12 +511,13 @@ class LaunchpadModule(
             LaunchpadProtocol.KEY_THEME_ACCENT to PebbleDictionaryItem.UInt8(theme.accent),
             LaunchpadProtocol.KEY_THEME_ACCENT2 to PebbleDictionaryItem.UInt8(theme.accent2),
             LaunchpadProtocol.KEY_THEME_MODE to PebbleDictionaryItem.UInt8(theme.mode),
+            LaunchpadProtocol.KEY_LAUNCH_DELAY_MS to PebbleDictionaryItem.UInt16(st.launchDelayMs.toUShort()),
         )
         val ok = sendDict(LaunchpadProtocol.WATCHAPP_UUID, payload, targetWatch)
         _uiState.update {
             it.copy(
                 lastStatusNote = if (ok) {
-                    "Synced ${st.slots.count { s -> s.isConfigured }} app(s) & ${theme.label} theme"
+                    "Synced ${st.slots.count { s -> s.isConfigured }} app(s) · ${st.launchDelayMs} ms · ${theme.label}"
                 } else {
                     "Open Launchpad on watch to sync"
                 },
@@ -676,7 +690,7 @@ class LaunchpadModule(
             watchappUuid = watchappUuid,
             status = if (st.settings.enabled) ModuleStatus.ACTIVE else ModuleStatus.PAUSED,
             statusLabel = if (st.settings.enabled) "Active" else "Paused",
-            detailMetric = "$configured/9 slots · ${st.resolvedTheme.label}",
+            detailMetric = "$configured/9 slots · ${st.settings.launchDelayMs}ms · ${st.resolvedTheme.label}",
             isEnabled = st.settings.enabled,
         )
     }

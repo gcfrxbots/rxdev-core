@@ -620,7 +620,8 @@ private fun RxDevCoreApp(
                 connectedWatch = connectedWatches.firstOrNull(),
                 onBack = { currentRoute = CoreRoute.DASHBOARD },
                 onToggleEnabled = { enabled -> launchpadModule.setEnabled(enabled) },
-                onThemeSourceChange = { src -> launchpadModule.setThemeSource(src) },
+                onAccentColorChange = { c8 -> launchpadModule.setAccentColor(c8) },
+                onLaunchDelayChange = { ms -> launchpadModule.setLaunchDelayMs(ms) },
                 onUpdateSlot = { idx, slot, source, author, isWatchface ->
                     launchpadModule.updateSlot(idx, slot, source, author, isWatchface)
                 },

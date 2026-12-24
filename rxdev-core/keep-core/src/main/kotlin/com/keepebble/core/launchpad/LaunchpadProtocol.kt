@@ -32,6 +32,7 @@ object LaunchpadProtocol {
     const val KEY_THEME_MODE: UInt = 8u
     const val KEY_LAUNCH_STATUS: UInt = 9u
     const val KEY_TEXT: UInt = 10u
+    const val KEY_LAUNCH_DELAY_MS: UInt = 11u
 
     // Watch -> Phone opcodes
     const val MSG_W2P_INIT: UByte = 1u
@@ -52,7 +53,47 @@ object LaunchpadProtocol {
     const val SLOT_COUNT = 9
     const val SLOTS_PER_ROW = 3
     const val MAX_NAME_BYTES = 14
-    const val LAUNCH_DELAY_MS = 500
+    const val LAUNCH_DELAY_DEFAULT_MS = 500
+    const val LAUNCH_DELAY_MIN_MS = 250
+    const val LAUNCH_DELAY_MAX_MS = 1500
+    const val LAUNCH_DELAY_STEP_MS = 50
+    const val LAUNCH_DELAY_MS = LAUNCH_DELAY_DEFAULT_MS
+
+    const val ACCENT_CRIMSON = 0xE0
+
+    data class AccentColorPreset(
+        val name: String,
+        val color8: Int,
+        val argb: Int,
+        val secondary8: Int,
+    )
+
+    val ACCENT_PRESETS: List<AccentColorPreset> = listOf(
+        AccentColorPreset("Crimson", 0xE0, 0xFFAA0000.toInt(), 0xE4),
+        AccentColorPreset("Orange", 0xF4, 0xFFFF5500.toInt(), 0xE4),
+        AccentColorPreset("Pebble Orange", 0xF8, 0xFFFFAA00.toInt(), 0xF4),
+        AccentColorPreset("Sunset Red", 0xF5, 0xFFFF5555.toInt(), 0xE0),
+        AccentColorPreset("Bronze", 0xE4, 0xFFAA5500.toInt(), 0xF4),
+        AccentColorPreset("Vivid Blue", 0xCB, 0xFF00AAFF.toInt(), 0xC7),
+        AccentColorPreset("Cobalt", 0xC7, 0xFF0055FF.toInt(), 0xCB),
+        AccentColorPreset("Cyan", 0xCF, 0xFF00FFFF.toInt(), 0xCB),
+        AccentColorPreset("Purple", 0xE7, 0xFFAA55FF.toInt(), 0xD3),
+        AccentColorPreset("Magenta", 0xF7, 0xFFFF55FF.toInt(), 0xE7),
+        AccentColorPreset("Pink", 0xF6, 0xFFFF55AA.toInt(), 0xF5),
+        AccentColorPreset("Teal", 0xC9, 0xFF00AA55.toInt(), 0xCE),
+    )
+
+    fun clampLaunchDelayMs(ms: Int): Int {
+        val clamped = ms.coerceIn(LAUNCH_DELAY_MIN_MS, LAUNCH_DELAY_MAX_MS)
+        val steps = Math.round((clamped - LAUNCH_DELAY_MIN_MS).toFloat() / LAUNCH_DELAY_STEP_MS)
+        return (LAUNCH_DELAY_MIN_MS + steps * LAUNCH_DELAY_STEP_MS)
+            .coerceIn(LAUNCH_DELAY_MIN_MS, LAUNCH_DELAY_MAX_MS)
+    }
+
+    fun findAccentPreset(color8: Int): AccentColorPreset {
+        val norm = color8 or 0xC0
+        return ACCENT_PRESETS.firstOrNull { it.color8 == norm } ?: ACCENT_PRESETS.first()
+    }
 
     // 16 procedural vector icon IDs (0..15)
     const val ICON_ROCKET = 0

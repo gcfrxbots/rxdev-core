@@ -52,6 +52,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -62,6 +64,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,9 +80,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.keepebble.companion.core.LaunchpadAppOption
 import com.keepebble.companion.core.LaunchpadUiState
 import com.keepebble.companion.core.PebbleModuleSummary
@@ -101,6 +106,11 @@ private enum class PickerTab(val label: String) {
     CUSTOM("Custom"),
 }
 
+private fun contrastTextColor(bg: Color): Color {
+    val lum = 0.299f * bg.red + 0.587f * bg.green + 0.114f * bg.blue
+    return if (lum > 0.58f) Color(0xFF0C0910) else Color.White
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LaunchpadScreen(
@@ -109,7 +119,8 @@ fun LaunchpadScreen(
     connectedWatch: ConnectedWatch?,
     onBack: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
-    onThemeSourceChange: (String) -> Unit,
+    onAccentColorChange: (Int) -> Unit,
+    onLaunchDelayChange: (Int) -> Unit,
     onUpdateSlot: (Int, LaunchpadSlot, String, String, Boolean) -> Unit,
     onClearSlot: (Int) -> Unit,
     onResetDefaults: () -> Unit,
@@ -127,6 +138,11 @@ fun LaunchpadScreen(
     onClearStoreSearch: () -> Unit,
 ) {
     var editingSlotIdx by remember { mutableStateOf<Int?>(null) }
+    val chosenAccent = Color(state.resolvedTheme.accentArgb)
+    val chosenAccentFg = contrastTextColor(chosenAccent)
+    var sliderDelay by remember(state.settings.launchDelayMs) {
+        mutableFloatStateOf(state.settings.launchDelayMs.toFloat())
+    }
 
     val multiPbwLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -178,7 +194,7 @@ fun LaunchpadScreen(
 
             // Module status & actions
             item {
-                LaunchpadCard(borderColor = if (state.settings.enabled) RxRedDeep else RxBorder) {
+                LaunchpadCard(borderColor = if (state.settings.enabled) chosenAccent.copy(alpha = 0.7f) else RxBorder) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -193,16 +209,16 @@ fun LaunchpadScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(RxRedContainer),
+                                    .background(chosenAccent.copy(alpha = 0.22f)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Default.RocketLaunch, contentDescription = null, tint = RxRedBright)
+                                Icon(Icons.Default.RocketLaunch, contentDescription = null, tint = chosenAccent)
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Launchpad Bridge", fontWeight = FontWeight.Bold, color = RxTextPrimary)
                                 Text(
-                                    text = "Press UP/SELECT/DOWN 1–3×, auto-launches after 500ms",
+                                    text = "Press UP/SELECT/DOWN 1–3× (right → left), auto-launches after ${state.settings.launchDelayMs} ms",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = RxTextSecondary,
                                 )
@@ -210,14 +226,20 @@ fun LaunchpadScreen(
                             Switch(
                                 checked = state.settings.enabled,
                                 onCheckedChange = onToggleEnabled,
-                                colors = SwitchDefaults.colors(checkedTrackColor = RxRed),
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = chosenAccent,
+                                    checkedThumbColor = chosenAccentFg,
+                                ),
                             )
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = onLaunchWatchapp,
-                                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = chosenAccent,
+                                    contentColor = chosenAccentFg,
+                                ),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -245,39 +267,145 @@ fun LaunchpadScreen(
                 }
             }
 
-            // Inherited Color Theme selector + live Pebble 64-color swatch preview
+            // Launch delay slider (250ms - 1500ms, 50ms steps)
             item {
                 LaunchpadCard {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("COLOR THEME", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = RxRedBright)
+                        val previewMs = LaunchpadProtocol.clampLaunchDelayMs(sliderDelay.roundToInt())
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "LAUNCH DELAY",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = chosenAccent,
+                            )
+                            Text(
+                                text = "$previewMs ms",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = RxTextPrimary,
+                            )
+                        }
                         Text(
-                            text = "Quantized to Pebble 64-color and synced live to Launchpad.",
+                            text = "How long Launchpad waits after your last button press before swooshing into the app.",
                             style = MaterialTheme.typography.bodySmall,
                             color = RxTextSecondary,
                         )
+                        Slider(
+                            value = sliderDelay,
+                            onValueChange = { sliderDelay = it },
+                            onValueChangeFinished = {
+                                onLaunchDelayChange(LaunchpadProtocol.clampLaunchDelayMs(sliderDelay.roundToInt()))
+                            },
+                            valueRange = LaunchpadProtocol.LAUNCH_DELAY_MIN_MS.toFloat()..LaunchpadProtocol.LAUNCH_DELAY_MAX_MS.toFloat(),
+                            steps = ((LaunchpadProtocol.LAUNCH_DELAY_MAX_MS - LaunchpadProtocol.LAUNCH_DELAY_MIN_MS) / LaunchpadProtocol.LAUNCH_DELAY_STEP_MS) - 1,
+                            colors = SliderDefaults.colors(
+                                thumbColor = chosenAccent,
+                                activeTrackColor = chosenAccent,
+                                inactiveTrackColor = RxBorder,
+                            ),
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            listOf(
-                                LaunchpadPreferences.THEME_SYSTEM to "System Theme",
-                                LaunchpadPreferences.THEME_RXDEV to "RxDev",
-                                LaunchpadPreferences.THEME_WATCH_CASE to "Watch Case",
-                            ).forEach { (key, label) ->
-                                FilterChip(
-                                    selected = state.settings.themeSource == key,
-                                    onClick = { onThemeSourceChange(key) },
-                                    label = { Text(label, maxLines = 1) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = RxRedContainer,
-                                        selectedLabelColor = RxTextPrimary,
-                                    ),
-                                )
+                            Text("${LaunchpadProtocol.LAUNCH_DELAY_MIN_MS} ms", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+                            Text("Default 500 ms", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+                            Text("${LaunchpadProtocol.LAUNCH_DELAY_MAX_MS} ms", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+                        }
+                    }
+                }
+            }
+
+            // Accent Color Picker (keeps RxDev / Clairvoyance parchment + obsidian theme)
+            item {
+                LaunchpadCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "ACCENT COLOR",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = chosenAccent,
+                        )
+                        Text(
+                            text = "PebbleOS doesn't expose your watch's Settings theme color to apps — pick your accent below to replace RxDev red (try Orange or Pebble Orange!).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LaunchpadProtocol.ACCENT_PRESETS.chunked(4).forEach { rowPresets ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    rowPresets.forEach { preset ->
+                                        val swatchColor = Color(preset.argb)
+                                        val isSelected = state.settings.accentColor8 == preset.color8
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isSelected) swatchColor.copy(alpha = 0.22f) else RxBgDark,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 2.dp else 1.dp,
+                                                color = if (isSelected) swatchColor else RxBorder,
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onAccentColorChange(preset.color8) },
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(swatchColor)
+                                                        .border(
+                                                            width = if (isSelected) 2.dp else 1.dp,
+                                                            color = if (isSelected) Color.White else RxBorder,
+                                                            shape = CircleShape,
+                                                        ),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = preset.name,
+                                                            tint = contrastTextColor(swatchColor),
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = preset.name,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isSelected) RxTextPrimary else RxTextSecondary,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         Row(
@@ -285,12 +413,11 @@ fun LaunchpadScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ThemeSwatch("BG", Color(state.resolvedTheme.bgArgb))
-                            ThemeSwatch("FG", Color(state.resolvedTheme.fgArgb))
-                            ThemeSwatch("Rail", Color(state.resolvedTheme.accentArgb))
-                            ThemeSwatch("Accent", Color(state.resolvedTheme.accent2Argb))
+                            ThemeSwatch("Ink", Color(state.resolvedTheme.fgArgb))
+                            ThemeSwatch("Accent", chosenAccent)
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = state.resolvedTheme.label,
+                                text = "Parchment · ${state.resolvedTheme.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = RxTextSecondary,
                             )
@@ -299,19 +426,26 @@ fun LaunchpadScreen(
                 }
             }
 
-            // 3 Button Row Cards (UP, SELECT, DOWN — 3 slots each = 9 apps)
+            // 3 Button Row Cards (UP, SELECT, DOWN — 3 slots each, right-to-left)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "BUTTON SLOTS (9 APPS)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = RxRedBright,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "BUTTON SLOTS (9 APPS)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = chosenAccent,
+                        )
+                        Text(
+                            text = "Right → Left (1× is closest to the watch button)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RxTextSecondary,
+                        )
+                    }
                     TextButton(onClick = onResetDefaults) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -334,14 +468,16 @@ fun LaunchpadScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            for (col in 0 until 3) {
+                            // Right-to-left: left side shows 3×, middle 2×, rightmost 1× next to physical button
+                            for (col in 2 downTo 0) {
                                 val slotIdx = base + col
                                 val slot = state.settings.slots.getOrNull(slotIdx) ?: LaunchpadSlot()
                                 SlotTile(
                                     pressLabel = "${col + 1}×",
                                     slot = slot,
-                                    accentColor = Color(state.resolvedTheme.accentArgb),
+                                    accentColor = chosenAccent,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         onClearCapturedApp()
@@ -351,6 +487,13 @@ fun LaunchpadScreen(
                                     },
                                 )
                             }
+                            Box(
+                                modifier = Modifier
+                                    .width(6.dp)
+                                    .height(52.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(chosenAccent),
+                            )
                         }
                     }
                 }
@@ -626,7 +769,7 @@ private fun SlotTile(
             Text(
                 text = pressLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (slot.isConfigured) RxRedBright else RxTextSecondary,
+                color = if (slot.isConfigured) accentColor else RxTextSecondary,
                 fontWeight = FontWeight.Bold,
             )
             if (slot.isConfigured) {
@@ -1026,7 +1169,10 @@ private fun EditSlotDialog(
                     )
                 },
                 enabled = name.isNotBlank() && isLaunchableUuid,
-                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentColor,
+                    contentColor = contrastTextColor(accentColor),
+                ),
             ) {
                 Text("Save")
             }
