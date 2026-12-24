@@ -105,7 +105,7 @@ object LaunchpadProtocol {
         return ACCENT_PRESETS.firstOrNull { it.color8 == norm } ?: ACCENT_PRESETS.first()
     }
 
-    // 32 procedural vector icon IDs (0..31)
+    // 36 procedural vector icon IDs (0..35)
     const val ICON_ROCKET = 0
     const val ICON_NOTES = 1
     const val ICON_CAMERA = 2
@@ -138,8 +138,12 @@ object LaunchpadProtocol {
     const val ICON_CALC = 29
     const val ICON_LOCK = 30
     const val ICON_FLAME = 31
+    const val ICON_DIAMOND = 32
+    const val ICON_BOOK = 33
+    const val ICON_CART = 34
+    const val ICON_CHECK = 35
 
-    const val ICON_COUNT = 32
+    const val ICON_COUNT = 36
 
     val ICON_LABELS: List<String> = listOf(
         "Rocket",
@@ -174,6 +178,10 @@ object LaunchpadProtocol {
         "Calc",
         "Lock",
         "Flame",
+        "Quest Gem",
+        "Book",
+        "Shop",
+        "Tasks",
     )
 
     @Serializable
@@ -196,8 +204,8 @@ object LaunchpadProtocol {
 
     val PRESETS: List<LaunchpadPreset> = listOf(
         // RxDev watchapps
-        LaunchpadPreset("Clairvoyance", "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003", ICON_COMPASS, "RxDev"),
-        LaunchpadPreset("Keepebble", "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01", ICON_NOTES, "RxDev"),
+        LaunchpadPreset("Clairvoyance", "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003", ICON_DIAMOND, "RxDev"),
+        LaunchpadPreset("Keepebble", "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01", ICON_BULB, "RxDev"),
         LaunchpadPreset("Shutterbeam", "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02", ICON_CAMERA, "RxDev"),
         // System apps (official Core Devices SystemAppIDs.kt)
         LaunchpadPreset("Music", "1f03293d-47af-4f28-b960-f2b02a6dd757", ICON_MUSIC, "System Apps"),
@@ -236,8 +244,8 @@ object LaunchpadProtocol {
 
     fun defaultSlots(): List<LaunchpadSlot> = listOf(
         // UP button
-        LaunchpadSlot("Clairvoyance", "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003", ICON_COMPASS),
-        LaunchpadSlot("Keepebble", "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01", ICON_NOTES),
+        LaunchpadSlot("Clairvoyance", "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003", ICON_DIAMOND),
+        LaunchpadSlot("Keepebble", "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01", ICON_BULB),
         LaunchpadSlot("Shutterbeam", "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02", ICON_CAMERA),
         // SELECT button
         LaunchpadSlot("Music", "1f03293d-47af-4f28-b960-f2b02a6dd757", ICON_MUSIC),
@@ -381,9 +389,14 @@ object LaunchpadProtocol {
     fun suggestIconId(name: String, category: String = "", isWatchface: Boolean = false): Int {
         val hay = "$name $category".lowercase()
         return when {
-            listOf("note", "keep", "todo", "list", "task", "remind", "check").any { it in hay } -> ICON_NOTES
+            "clairvoyance" in hay -> ICON_DIAMOND
+            "keepebble" in hay -> ICON_BULB
+            listOf("todo", "task", "check").any { it in hay } -> ICON_CHECK
+            listOf("book", "read", "doc", "journal").any { it in hay } -> ICON_BOOK
+            listOf("shop", "cart", "grocer", "store", "buy").any { it in hay } -> ICON_CART
+            listOf("note", "list", "remind").any { it in hay } -> ICON_NOTES
             listOf("camera", "shutter", "photo", "snap", "pic").any { it in hay } -> ICON_CAMERA
-            listOf("compass", "clairvoyance").any { it in hay } -> ICON_COMPASS
+            "compass" in hay -> ICON_COMPASS
             listOf("timer", "stopwatch", "chrono", "countdown").any { it in hay } -> ICON_TIMER
             listOf("alarm", "clock").any { it in hay } -> ICON_ALARM
             listOf("home", "hue", "nest", "house", "smart home").any { it in hay } -> ICON_HOME

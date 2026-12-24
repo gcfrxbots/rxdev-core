@@ -280,12 +280,7 @@ class LaunchpadModule(
 
     fun resetDefaults() {
         val next = prefs.update { cur ->
-            val defaults = LaunchpadProtocol.defaultSlots().map { slot ->
-                val b64 = AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, slot.uuid))
-                    ?: cur.savedApps.firstOrNull { it.uuid.equals(slot.uuid, ignoreCase = true) }?.customIconBase64
-                slot.copy(customIconBase64 = b64)
-            }
-            cur.copy(slots = defaults)
+            cur.copy(slots = LaunchpadProtocol.defaultSlots())
         }
         _uiState.update {
             it.copy(
@@ -377,12 +372,17 @@ class LaunchpadModule(
             ?: "App ${uuidStr.take(8)}"
 
         val isWatchface = watchapp.type == Watchapp.Type.WATCHFACE
-        val resolvedIcon = existing?.iconId
+        val rxDevVectorIcon = RXDEV_VECTOR_DEFAULTS[uuidStr]
+        val resolvedIcon = rxDevVectorIcon
+            ?: existing?.iconId
             ?: presetMatch?.iconId
             ?: LaunchpadProtocol.suggestIconId(resolvedName, "", isWatchface)
 
-        val bundledB64 = existing?.customIconBase64?.takeIf { it.isNotBlank() }
-            ?: AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, uuidStr))
+        val bundledB64 = if (rxDevVectorIcon != null) {
+            null
+        } else {
+            existing?.customIconBase64?.takeIf { it.isNotBlank() }
+        }
 
         val next = prefs.upsertSavedApp(
             SavedWatchapp(
@@ -414,7 +414,7 @@ class LaunchpadModule(
         }
 
         val isSystemKnown = knownSystemName != null && presetMatch != null
-        if (resolvedName.startsWith("App ") || (bundledB64 == null && !isSystemKnown)) {
+        if (resolvedName.startsWith("App ") || (rxDevVectorIcon == null && bundledB64 == null && !isSystemKnown)) {
             scope.launch(Dispatchers.IO) {
                 enrichSavedApp(uuidStr)
             }
@@ -425,21 +425,21 @@ class LaunchpadModule(
         scope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(resolvingApps = true) }
             try {
-                // 1) Attach/refresh bundled RxDev icons offline (migrates cached icons on version bump)
+                // 1) Migrate RxDev apps off old pixel-art bitmaps to unified bold line-art vectors
                 var refreshedBundled = false
                 var updated = prefs.update { cur ->
-                    val forceRefreshBundled = cur.bundledIconsVersion < BUNDLED_ICONS_VERSION
+                    val forceMigrate = cur.bundledIconsVersion < BUNDLED_ICONS_VERSION
                     val nextSlots = cur.slots.map { slot ->
                         if (!slot.isConfigured) return@map slot
-                        val bundled = AndroidIconLoader.toBase64(
-                            AndroidIconLoader.loadBundledRxDevIcon(appContext, slot.uuid),
-                        )
+                        val rxDevIcon = RXDEV_VECTOR_DEFAULTS[slot.uuid.lowercase()]
                         when {
-                            bundled != null && (forceRefreshBundled || slot.customIconBase64 == null) -> {
-                                if (bundled != slot.customIconBase64) refreshedBundled = true
-                                slot.copy(customIconBase64 = bundled)
+                            rxDevIcon != null && forceMigrate -> {
+                                if (slot.customIconBase64 != null || slot.iconId != rxDevIcon) {
+                                    refreshedBundled = true
+                                }
+                                slot.copy(iconId = rxDevIcon, customIconBase64 = null)
                             }
-                            slot.customIconBase64 == null -> {
+                            rxDevIcon == null && slot.customIconBase64 == null -> {
                                 val cached = cur.savedApps.firstOrNull {
                                     it.uuid.equals(slot.uuid, ignoreCase = true)
                                 }?.customIconBase64
@@ -449,12 +449,12 @@ class LaunchpadModule(
                         }
                     }
                     val nextSaved = cur.savedApps.map { saved ->
-                        val bundled = AndroidIconLoader.toBase64(
-                            AndroidIconLoader.loadBundledRxDevIcon(appContext, saved.uuid),
-                        )
-                        if (bundled != null && (forceRefreshBundled || saved.customIconBase64 == null)) {
-                            if (bundled != saved.customIconBase64) refreshedBundled = true
-                            saved.copy(customIconBase64 = bundled)
+                        val rxDevIcon = RXDEV_VECTOR_DEFAULTS[saved.uuid.lowercase()]
+                        if (rxDevIcon != null && forceMigrate) {
+                            if (saved.customIconBase64 != null || saved.iconId != rxDevIcon) {
+                                refreshedBundled = true
+                            }
+                            saved.copy(iconId = rxDevIcon, customIconBase64 = null)
                         } else {
                             saved
                         }
@@ -484,10 +484,11 @@ class LaunchpadModule(
                 val candidates = LinkedHashSet<String>()
                 for (saved in updated.savedApps) {
                     val key = saved.uuid.lowercase()
-                    val isSys = LaunchpadProtocol.KNOWN_SYSTEM_NAMES.containsKey(key)
+                    val skipIcon = LaunchpadProtocol.KNOWN_SYSTEM_NAMES.containsKey(key) ||
+                        RXDEV_VECTOR_DEFAULTS.containsKey(key)
                     if (saved.name.startsWith("App ") ||
-                        (saved.iconUrl.isNotBlank() && saved.customIconBase64 == null) ||
-                        (!isSys && saved.customIconBase64 == null)
+                        (!skipIcon && saved.iconUrl.isNotBlank() && saved.customIconBase64 == null) ||
+                        (!skipIcon && saved.customIconBase64 == null)
                     ) {
                         candidates.add(key)
                     }
@@ -495,8 +496,9 @@ class LaunchpadModule(
                 for (slot in updated.slots) {
                     if (!slot.isConfigured) continue
                     val key = slot.uuid.lowercase()
-                    val isSys = LaunchpadProtocol.KNOWN_SYSTEM_NAMES.containsKey(key)
-                    if (slot.name.startsWith("App ") || (!isSys && slot.customIconBase64 == null)) {
+                    val skipIcon = LaunchpadProtocol.KNOWN_SYSTEM_NAMES.containsKey(key) ||
+                        RXDEV_VECTOR_DEFAULTS.containsKey(key)
+                    if (slot.name.startsWith("App ") || (!skipIcon && slot.customIconBase64 == null)) {
                         candidates.add(key)
                     }
                 }
@@ -530,11 +532,18 @@ class LaunchpadModule(
             val cur = prefs.load()
             val existing = cur.savedApps.firstOrNull { it.uuid.equals(key, ignoreCase = true) }
             val hit = storeClient.lookupByUuid(key).getOrNull()
-            val iconUrl = forceIconUrl.ifBlank { hit?.iconUrl.orEmpty() }.ifBlank { existing?.iconUrl.orEmpty() }
-            val fetchedB64 = if (existing?.customIconBase64 == null && iconUrl.isNotBlank()) {
-                AndroidIconLoader.toBase64(AndroidIconLoader.downloadIconFromUrl(iconUrl))
+            val rxDevVectorIcon = RXDEV_VECTOR_DEFAULTS[key]
+            val iconUrl = if (rxDevVectorIcon != null) {
+                ""
             } else {
-                existing?.customIconBase64
+                forceIconUrl.ifBlank { hit?.iconUrl.orEmpty() }.ifBlank { existing?.iconUrl.orEmpty() }
+            }
+            val fetchedB64 = when {
+                rxDevVectorIcon != null -> null
+                existing?.customIconBase64 == null && iconUrl.isNotBlank() -> {
+                    AndroidIconLoader.toBase64(AndroidIconLoader.downloadIconFromUrl(iconUrl))
+                }
+                else -> existing?.customIconBase64
             }
 
             if (hit == null && fetchedB64 == null) return false
@@ -544,7 +553,10 @@ class LaunchpadModule(
                 ?: knownName
                 ?: existing?.name
                 ?: "App ${key.take(8)}"
-            val resolvedIconId = hit?.suggestedIconId ?: existing?.iconId ?: LaunchpadProtocol.suggestIconId(resolvedName)
+            val resolvedIconId = rxDevVectorIcon
+                ?: hit?.suggestedIconId
+                ?: existing?.iconId
+                ?: LaunchpadProtocol.suggestIconId(resolvedName)
             val resolvedAuthor = hit?.author?.ifBlank { existing?.author.orEmpty() } ?: existing?.author.orEmpty()
             val resolvedWatchface = hit?.isWatchface ?: existing?.isWatchface ?: false
 
@@ -970,12 +982,12 @@ class LaunchpadModule(
             val art = manifestByUuid[key]
             val installed = (art != null && updateState.installedWatchapps.containsKey(art.id)) ||
                 seenOnWatch.contains(key)
-            val iconB64 = savedByUuid[key]?.customIconBase64
-                ?: AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, key))
+            val rxDevIcon = RXDEV_VECTOR_DEFAULTS[key]
+            val iconB64 = if (rxDevIcon != null) null else savedByUuid[key]?.customIconBase64
             merged[key] = LaunchpadAppOption(
                 name = preset.name,
                 uuid = key,
-                iconId = preset.iconId,
+                iconId = rxDevIcon ?: preset.iconId,
                 subtitle = art?.let { "RxDev · v${it.version}" } ?: "RxDev watchapp",
                 badge = if (installed) "Installed" else null,
                 isInstalledOnWatch = installed,
@@ -986,12 +998,12 @@ class LaunchpadModule(
             val key = art.watchappUuid.lowercase()
             if (!LaunchpadProtocol.isValidLaunchableUuid(key) || merged.containsKey(key)) continue
             val installed = updateState.installedWatchapps.containsKey(art.id) || seenOnWatch.contains(key)
-            val iconB64 = savedByUuid[key]?.customIconBase64
-                ?: AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, key))
+            val rxDevIcon = RXDEV_VECTOR_DEFAULTS[key]
+            val iconB64 = if (rxDevIcon != null) null else savedByUuid[key]?.customIconBase64
             merged[key] = LaunchpadAppOption(
                 name = art.name,
                 uuid = key,
-                iconId = LaunchpadProtocol.suggestIconId(art.name),
+                iconId = rxDevIcon ?: LaunchpadProtocol.suggestIconId(art.name),
                 subtitle = "RxDev · v${art.version}",
                 badge = if (installed) "Installed" else null,
                 isInstalledOnWatch = installed,
@@ -1019,6 +1031,11 @@ class LaunchpadModule(
         const val MODULE_ID = "launchpad"
         private const val TAG = "LaunchpadModule"
         private const val LEARN_MODE_TIMEOUT_MS = 5L * 60L * 1000L
-        private const val BUNDLED_ICONS_VERSION = 2
+        private const val BUNDLED_ICONS_VERSION = 3
+        private val RXDEV_VECTOR_DEFAULTS: Map<String, Int> = mapOf(
+            "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003" to LaunchpadProtocol.ICON_DIAMOND, // Clairvoyance
+            "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01" to LaunchpadProtocol.ICON_BULB,    // Keepebble
+            "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02" to LaunchpadProtocol.ICON_CAMERA,  // Shutterbeam
+        )
     }
 }

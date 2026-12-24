@@ -40,8 +40,8 @@ static void apply_resolved_colors(uint8_t bg_a, uint8_t fg_a, uint8_t acc_a,
 
 static void load_default_slots(void) {
   static const struct { uint8_t icon; const char *name; } k_defaults[SLOT_COUNT] = {
-    { ICON_COMPASS, "Clairvoyance" },
-    { ICON_NOTES,   "Keepebble" },
+    { ICON_DIAMOND, "Clairvoyance" },
+    { ICON_BULB,    "Keepebble" },
     { ICON_CAMERA,  "Shutterbeam" },
     { ICON_MUSIC,   "Music" },
     { ICON_BELL,    "Notifications" },

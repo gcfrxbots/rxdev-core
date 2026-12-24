@@ -91,11 +91,15 @@ class LaunchpadProtocolTest {
 
     @Test
     fun `suggestIconId maps common watchapp keywords`() {
-        assertEquals(32, LaunchpadProtocol.ICON_COUNT)
-        assertEquals(32, LaunchpadProtocol.ICON_LABELS.size)
-        assertEquals(LaunchpadProtocol.ICON_NOTES, LaunchpadProtocol.suggestIconId("Keepebble"))
+        assertEquals(36, LaunchpadProtocol.ICON_COUNT)
+        assertEquals(36, LaunchpadProtocol.ICON_LABELS.size)
+        assertEquals(LaunchpadProtocol.ICON_BULB, LaunchpadProtocol.suggestIconId("Keepebble"))
+        assertEquals(LaunchpadProtocol.ICON_DIAMOND, LaunchpadProtocol.suggestIconId("Clairvoyance"))
         assertEquals(LaunchpadProtocol.ICON_TIMER, LaunchpadProtocol.suggestIconId("Timer+"))
         assertEquals(LaunchpadProtocol.ICON_CAMERA, LaunchpadProtocol.suggestIconId("Shutterbeam"))
+        assertEquals(LaunchpadProtocol.ICON_CHECK, LaunchpadProtocol.suggestIconId("Todoist"))
+        assertEquals(LaunchpadProtocol.ICON_CART, LaunchpadProtocol.suggestIconId("Groceries"))
+        assertEquals(LaunchpadProtocol.ICON_BOOK, LaunchpadProtocol.suggestIconId("Journal"))
         assertEquals(LaunchpadProtocol.ICON_PIN, LaunchpadProtocol.suggestIconId("Trail Map"))
         assertEquals(LaunchpadProtocol.ICON_MIC, LaunchpadProtocol.suggestIconId("Snowy"))
         assertEquals(LaunchpadProtocol.ICON_HOME, LaunchpadProtocol.suggestIconId("Home Assistant"))
@@ -125,7 +129,7 @@ class LaunchpadProtocolTest {
         assertEquals("8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01", parsed.uuid)
         assertEquals("RxDev", parsed.companyName)
         assertFalse(parsed.isWatchface)
-        assertEquals(LaunchpadProtocol.ICON_NOTES, parsed.suggestedIconId)
+        assertEquals(LaunchpadProtocol.ICON_BULB, parsed.suggestedIconId)
 
         val facePbw = buildZip(
             "nested/appinfo.json" to """

@@ -1597,10 +1597,6 @@ private fun LaunchpadPreviewIcon(
                 drawCircle(accent, radius = r * 0.72f, center = Offset(cx - r * 0.08f, cy))
                 drawCircle(RxCharcoal, radius = r * 0.58f, center = Offset(cx + r * 0.25f, cy - r * 0.22f))
             }
-            LaunchpadProtocol.ICON_MOON -> {
-                drawCircle(accent, radius = r * 0.72f, center = Offset(cx - r * 0.08f, cy))
-                drawCircle(RxCharcoal, radius = r * 0.58f, center = Offset(cx + r * 0.25f, cy - r * 0.22f))
-            }
             LaunchpadProtocol.ICON_TIMER -> {
                 drawRoundRect(accent, Offset(cx - r * 0.26f, cy - r * 0.9f), Size(r * 0.52f, r * 0.22f), CornerRadius(2f))
                 drawCircle(stroke, radius = r * 0.72f, center = Offset(cx, cy + r * 0.08f), style = sw)
@@ -1638,12 +1634,21 @@ private fun LaunchpadPreviewIcon(
                 drawCircle(stroke, radius = r * 0.14f, center = Offset(cx + r * 0.44f, cy + r * 0.18f))
             }
             LaunchpadProtocol.ICON_BULB -> {
-                drawCircle(accent, radius = r * 0.52f, center = Offset(cx, cy - r * 0.2f))
-                drawCircle(stroke, radius = r * 0.52f, center = Offset(cx, cy - r * 0.2f), style = sw)
-                drawRoundRect(stroke, Offset(cx - r * 0.26f, cy + r * 0.3f), Size(r * 0.52f, r * 0.36f), CornerRadius(2f), style = sw)
-                drawLine(accent, Offset(cx, cy - r * 0.8f), Offset(cx, cy - r * 0.96f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(accent, Offset(cx - r * 0.72f, cy - r * 0.2f), Offset(cx - r * 0.9f, cy - r * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(accent, Offset(cx + r * 0.72f, cy - r * 0.2f), Offset(cx + r * 0.9f, cy - r * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                val bcy = cy - r * 0.18f
+                drawLine(accent, Offset(cx, bcy - r * 0.78f), Offset(cx, bcy - r * 0.98f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx - r * 0.78f, bcy), Offset(cx - r * 0.98f, bcy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx + r * 0.78f, bcy), Offset(cx + r * 0.98f, bcy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(stroke, radius = r * 0.52f, center = Offset(cx, bcy), style = sw)
+                val fx = r * 0.18f
+                val fyTop = bcy - r * 0.02f
+                val fyMid = bcy + r * 0.18f
+                val fyBot = cy + r * 0.32f
+                drawLine(accent, Offset(cx - fx, fyTop), Offset(cx, fyMid), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx + fx, fyTop), Offset(cx, fyMid), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx, fyMid), Offset(cx, fyBot), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                drawRoundRect(RxCharcoal, Offset(cx - r * 0.22f, cy + r * 0.32f), Size(r * 0.44f, r * 0.36f), CornerRadius(3f))
+                drawRoundRect(stroke, Offset(cx - r * 0.22f, cy + r * 0.32f), Size(r * 0.44f, r * 0.36f), CornerRadius(3f), style = Stroke(width = 1.6.dp.toPx()))
+                drawLine(stroke, Offset(cx - r * 0.14f, cy + r * 0.50f), Offset(cx + r * 0.14f, cy + r * 0.50f), strokeWidth = 1.2.dp.toPx(), cap = StrokeCap.Round)
             }
             LaunchpadProtocol.ICON_SHIELD -> {
                 val sh = Path().apply {
@@ -1736,6 +1741,67 @@ private fun LaunchpadPreviewIcon(
                     lineTo(cx, cy + r * 0.62f); lineTo(cx - r * 0.26f, cy + r * 0.28f); close()
                 }
                 drawPath(inner, stroke)
+            }
+            LaunchpadProtocol.ICON_DIAMOND -> {
+                val outer = Path().apply {
+                    moveTo(cx, cy - r * 0.76f)
+                    lineTo(cx + r * 0.62f, cy)
+                    lineTo(cx, cy + r * 0.76f)
+                    lineTo(cx - r * 0.62f, cy)
+                    close()
+                }
+                drawPath(outer, stroke, style = sw)
+                val inner = Path().apply {
+                    moveTo(cx, cy - r * 0.38f)
+                    lineTo(cx + r * 0.30f, cy)
+                    lineTo(cx, cy + r * 0.38f)
+                    lineTo(cx - r * 0.30f, cy)
+                    close()
+                }
+                drawPath(inner, accent)
+                drawPath(inner, stroke, style = Stroke(width = 1.5.dp.toPx()))
+                drawCircle(RxCharcoal, radius = r * 0.08f, center = Offset(cx, cy))
+                drawLine(stroke, Offset(cx, cy - r * 0.82f), Offset(cx, cy - r * 0.96f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx, cy + r * 0.82f), Offset(cx, cy + r * 0.96f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.68f, cy), Offset(cx - r * 0.86f, cy), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx + r * 0.68f, cy), Offset(cx + r * 0.86f, cy), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_BOOK -> {
+                val bx = cx - r * 0.56f
+                val by = cy - r * 0.70f
+                val bw = r * 1.12f
+                val bh = r * 1.36f
+                drawRoundRect(accent, Offset(bx, by), Size(r * 0.30f, bh), CornerRadius(3f))
+                drawRoundRect(stroke, Offset(bx, by), Size(bw, bh), CornerRadius(3f), style = sw)
+                drawLine(stroke, Offset(bx + r * 0.30f, by), Offset(bx + r * 0.30f, by + bh), strokeWidth = 2.dp.toPx())
+                drawLine(stroke, Offset(bx + r * 0.46f, by + r * 0.40f), Offset(bx + bw - r * 0.18f, by + r * 0.40f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(bx + r * 0.46f, by + r * 0.68f), Offset(bx + bw - r * 0.24f, by + r * 0.68f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                drawRect(accent, Offset(bx + bw - r * 0.38f, by + bh - 2f), Size(r * 0.22f, r * 0.22f))
+                drawRect(stroke, Offset(bx + bw - r * 0.38f, by + bh - 2f), Size(r * 0.22f, r * 0.22f), style = Stroke(width = 1.2.dp.toPx()))
+            }
+            LaunchpadProtocol.ICON_CART -> {
+                drawRoundRect(accent, Offset(cx - r * 0.08f, cy - r * 0.64f), Size(r * 0.44f, r * 0.36f), CornerRadius(2f))
+                drawLine(stroke, Offset(cx - r * 0.78f, cy - r * 0.54f), Offset(cx - r * 0.56f, cy - r * 0.54f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.56f, cy - r * 0.54f), Offset(cx - r * 0.48f, cy - r * 0.34f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                val basket = Path().apply {
+                    moveTo(cx - r * 0.50f, cy - r * 0.34f)
+                    lineTo(cx + r * 0.68f, cy - r * 0.34f)
+                    lineTo(cx + r * 0.50f, cy + r * 0.22f)
+                    lineTo(cx - r * 0.34f, cy + r * 0.22f)
+                    close()
+                }
+                drawPath(basket, stroke, style = sw)
+                drawLine(stroke, Offset(cx - r * 0.34f, cy + r * 0.22f), Offset(cx - r * 0.30f, cy + r * 0.40f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.30f, cy + r * 0.40f), Offset(cx + r * 0.46f, cy + r * 0.40f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(accent, radius = r * 0.16f, center = Offset(cx - r * 0.20f, cy + r * 0.58f))
+                drawCircle(stroke, radius = r * 0.16f, center = Offset(cx - r * 0.20f, cy + r * 0.58f), style = sw)
+                drawCircle(accent, radius = r * 0.16f, center = Offset(cx + r * 0.38f, cy + r * 0.58f))
+                drawCircle(stroke, radius = r * 0.16f, center = Offset(cx + r * 0.38f, cy + r * 0.58f), style = sw)
+            }
+            LaunchpadProtocol.ICON_CHECK -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.62f, cy - r * 0.60f), Size(r * 1.24f, r * 1.24f), CornerRadius(5f), style = sw)
+                drawLine(accent, Offset(cx - r * 0.34f, cy + r * 0.04f), Offset(cx - r * 0.06f, cy + r * 0.34f), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx - r * 0.06f, cy + r * 0.34f), Offset(cx + r * 0.54f, cy - r * 0.36f), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
             }
             else -> {
                 val p = Path()
