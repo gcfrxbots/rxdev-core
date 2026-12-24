@@ -38,3 +38,7 @@ launchpad-app/build/
 launchpad-app/node_modules/
 launchpad-app/.waf*
 launchpad-app/.lock-waf*
+healthlog-app/build/
+healthlog-app/node_modules/
+healthlog-app/.waf*
+healthlog-app/.lock-waf*

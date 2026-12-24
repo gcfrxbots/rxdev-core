@@ -224,6 +224,7 @@ object LaunchpadProtocol {
         LaunchpadPreset("Clairvoyance", "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003", ICON_DIAMOND, "RxDev"),
         LaunchpadPreset("Keepebble", "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01", ICON_BULB, "RxDev"),
         LaunchpadPreset("Shutterbeam", "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02", ICON_CAMERA, "RxDev"),
+        LaunchpadPreset("HealthLog", "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005", ICON_HEART, "RxDev"),
         // System apps (official Core Devices SystemAppIDs.kt)
         LaunchpadPreset("Music", "1f03293d-47af-4f28-b960-f2b02a6dd757", ICON_MUSIC, "System Apps"),
         LaunchpadPreset("Notifications", "b2cae818-10f8-46df-ad2b-98ad2254a3c1", ICON_BELL, "System Apps"),

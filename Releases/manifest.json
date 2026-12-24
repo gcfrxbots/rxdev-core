@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-24T14:46:10Z",
+    "updatedAtUtc":  "2026-12-24T22:18:01Z",
     "core":  {
-                 "versionCode":  54,
-                 "versionName":  "2.2.6",
+                 "versionCode":  55,
+                 "versionName":  "2.3.0",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "cd857a889b579ac7044c305655b696b6d537828d9e1e0563b2d42761efccc78f",
-                 "sizeBytes":  13856490,
-                 "notes":  "RxDev Core release"
+                 "sha256":  "abd9b6a2d0f6c4152f4aa1993c6b9bf678a9758f60c2f34a9f17236c84b39815",
+                 "sizeBytes":  13889258,
+                 "notes":  "Add HealthLog module, settings \u0026 updater support"
              },
     "companionApps":  [
 
@@ -60,6 +60,20 @@
                           "sha256":  "0a2f9c56be8a1e5ae33f916650138dea46588ec9506591ae313c0373d261d84a",
                           "sizeBytes":  33809,
                           "notes":  "Launchpad 3-button quick launcher watchapp"
+                      },
+                      {
+                          "id":  "healthlog",
+                          "name":  "HealthLog",
+                          "watchappUuid":  "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
+                          "version":  "1.0.0",
+                          "platforms":  [
+                                            "emery"
+                                        ],
+                          "file":  "healthlog.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
+                          "sha256":  "57e82eb8e9765fdc8bfab27b2d267a82ae36d97fbfbd716ca309f49d2df97e71",
+                          "sizeBytes":  26665,
+                          "notes":  "Initial HealthLog v1.0.0: VitalGauge-style HRV stress, heart rate \u0026 activity graphs with outlier timestamps and touch scrubbing"
                       }
                   ]
 }

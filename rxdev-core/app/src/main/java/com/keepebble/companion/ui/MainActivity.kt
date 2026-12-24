@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -115,6 +116,7 @@ import com.keepebble.companion.KeepebbleApplication
 import com.keepebble.companion.R
 import com.keepebble.companion.core.ClairvoyanceModule
 import com.keepebble.companion.core.ClairvoyanceUiState
+import com.keepebble.companion.core.HealthLogModule
 import com.keepebble.companion.core.KeepebbleModule
 import com.keepebble.companion.core.LaunchpadModule
 import com.keepebble.companion.core.ModuleStatus
@@ -164,6 +166,7 @@ private enum class CoreRoute {
     KEEPEBBLE,
     SHUTTERBEAM,
     LAUNCHPAD,
+    HEALTHLOG,
     CLAIRVOYANCE,
     QUESTLOG,
     WATCH_CONNECTION,
@@ -189,6 +192,7 @@ class MainActivity : ComponentActivity() {
                     repository = app.keepRepository,
                     shutterbeamModule = app.shutterbeamModule,
                     launchpadModule = app.launchpadModule,
+                    healthLogModule = app.healthLogModule,
                     clairvoyanceModule = app.clairvoyanceModule,
                     questLogModule = app.questLogModule,
                     dispatcher = app.watchSyncDispatcher,
@@ -217,6 +221,7 @@ private fun RxDevCoreApp(
     repository: KeepRepository,
     shutterbeamModule: ShutterbeamModule,
     launchpadModule: LaunchpadModule,
+    healthLogModule: HealthLogModule,
     clairvoyanceModule: ClairvoyanceModule,
     questLogModule: QuestLogModule,
     dispatcher: WatchSyncDispatcher,
@@ -236,6 +241,7 @@ private fun RxDevCoreApp(
     val uiState by repository.uiState.collectAsStateWithLifecycle()
     val shutterState by shutterbeamModule.uiState.collectAsStateWithLifecycle()
     val launchpadState by launchpadModule.uiState.collectAsStateWithLifecycle()
+    val healthLogState by healthLogModule.uiState.collectAsStateWithLifecycle()
     val clairvoyanceState by clairvoyanceModule.uiState.collectAsStateWithLifecycle()
     val questLogState by questLogModule.uiState.collectAsStateWithLifecycle()
     val a11yConnected by RxShutterAccessibilityService.isConnected.collectAsStateWithLifecycle()
@@ -404,6 +410,7 @@ private fun RxDevCoreApp(
     val keepebbleSummary = modules.firstOrNull { it.id == KeepebbleModule.MODULE_ID }
     val shutterSummary = modules.firstOrNull { it.id == ShutterbeamModule.MODULE_ID }
     val launchpadSummary = modules.firstOrNull { it.id == LaunchpadModule.MODULE_ID }
+    val healthLogSummary = modules.firstOrNull { it.id == HealthLogModule.MODULE_ID }
     val clairvoyanceSummary = modules.firstOrNull { it.id == ClairvoyanceModule.MODULE_ID }
     val questLogSummary = modules.firstOrNull { it.id == QuestLogModule.MODULE_ID }
 
@@ -439,6 +446,7 @@ private fun RxDevCoreApp(
                         KeepebbleModule.MODULE_ID -> currentRoute = CoreRoute.KEEPEBBLE
                         ShutterbeamModule.MODULE_ID -> currentRoute = CoreRoute.SHUTTERBEAM
                         LaunchpadModule.MODULE_ID -> currentRoute = CoreRoute.LAUNCHPAD
+                        HealthLogModule.MODULE_ID -> currentRoute = CoreRoute.HEALTHLOG
                         ClairvoyanceModule.MODULE_ID -> currentRoute = CoreRoute.CLAIRVOYANCE
                         QuestLogModule.MODULE_ID -> currentRoute = CoreRoute.QUESTLOG
                     }
@@ -642,6 +650,24 @@ private fun RxDevCoreApp(
                 onRemoveSavedApp = { uuid -> launchpadModule.removeSavedApp(uuid) },
                 onStoreQueryChange = { q -> launchpadModule.searchStore(q) },
                 onClearStoreSearch = { launchpadModule.clearStoreSearch() },
+            )
+        }
+
+        CoreRoute.HEALTHLOG -> {
+            HealthLogScreen(
+                summary = healthLogSummary,
+                state = healthLogState,
+                onBack = { currentRoute = CoreRoute.DASHBOARD },
+                onToggleEnabled = { enabled -> healthLogModule.setEnabled(enabled) },
+                onAccentColorChange = { c8 -> healthLogModule.setAccentColor(c8) },
+                onWindowHoursChange = { hrs -> healthLogModule.setDefaultWindowHours(hrs) },
+                onSensitivityChange = { lvl -> healthLogModule.setSensitivity(lvl) },
+                onRestingHrOverrideChange = { bpm -> healthLogModule.setRestingHrOverride(bpm) },
+                onBaselineRmssdOverrideChange = { ms -> healthLogModule.setBaselineRmssdOverride(ms) },
+                onToggleBgWorker = { enabled -> healthLogModule.setBgWorkerEnabled(enabled) },
+                onCooldownChange = { mins -> healthLogModule.setHrvScanCooldownMin(mins) },
+                onPushConfig = { scope.launch { healthLogModule.pushConfigToWatch() } },
+                onLaunchWatchapp = { scope.launch { healthLogModule.launchWatchapp() } },
             )
         }
 
@@ -1409,6 +1435,7 @@ private fun ModuleMenuCard(
                     imageVector = when (summary.id) {
                         KeepebbleModule.MODULE_ID -> Icons.Default.Lightbulb
                         ShutterbeamModule.MODULE_ID -> Icons.Default.CameraAlt
+                        HealthLogModule.MODULE_ID -> Icons.Default.Favorite
                         ClairvoyanceModule.MODULE_ID -> Icons.Default.Explore
                         QuestLogModule.MODULE_ID -> Icons.Default.FormatListBulleted
                         else -> Icons.Default.Extension

@@ -1,0 +1,47 @@
+{
+  "name": "healthlog",
+  "author": "RxDev",
+  "version": "1.0.0",
+  "keywords": [
+    "healthlog",
+    "health",
+    "stress",
+    "hrv",
+    "rxdev"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "HealthLog",
+    "uuid": "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "companionApp": {
+      "android": {
+        "url": "https://github.com/gcfrxbots/rxdev-core",
+        "apps": [
+          {
+            "package": "com.keepebble.companion"
+          }
+        ]
+      }
+    },
+    "messageKeys": [],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}

@@ -1080,6 +1080,7 @@ class LaunchpadModule(
             "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003" to LaunchpadProtocol.ICON_DIAMOND, // Clairvoyance
             "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01" to LaunchpadProtocol.ICON_BULB,    // Keepebble
             "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02" to LaunchpadProtocol.ICON_CAMERA,  // Shutterbeam
+            "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005" to LaunchpadProtocol.ICON_HEART,   // HealthLog
         )
     }
 }
