@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,9 +77,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +91,7 @@ import kotlin.math.roundToInt
 import com.keepebble.companion.core.LaunchpadAppOption
 import com.keepebble.companion.core.LaunchpadUiState
 import com.keepebble.companion.core.PebbleModuleSummary
+import com.keepebble.companion.launchpad.AndroidIconLoader
 import com.keepebble.companion.launchpad.LaunchpadPreferences
 import com.keepebble.companion.launchpad.SavedWatchapp
 import com.keepebble.core.launchpad.LaunchpadProtocol
@@ -121,7 +125,7 @@ fun LaunchpadScreen(
     onToggleEnabled: (Boolean) -> Unit,
     onAccentColorChange: (Int) -> Unit,
     onLaunchDelayChange: (Int) -> Unit,
-    onUpdateSlot: (Int, LaunchpadSlot, String, String, Boolean) -> Unit,
+    onUpdateSlot: (Int, LaunchpadSlot, String, String, Boolean, String) -> Unit,
     onClearSlot: (Int) -> Unit,
     onResetDefaults: () -> Unit,
     onPushConfig: () -> Unit,
@@ -131,6 +135,7 @@ fun LaunchpadScreen(
     onCaptureActiveApp: (ConnectedWatch?) -> Unit,
     onClearCapturedApp: () -> Unit,
     onSetLearnMode: (Boolean) -> Unit,
+    onResolveApps: () -> Unit,
     onImportPbwUris: (List<Uri>, Boolean) -> Unit,
     onClearImportedApp: () -> Unit,
     onRemoveSavedApp: (String) -> Unit,
@@ -555,8 +560,8 @@ fun LaunchpadScreen(
                         if (state.learnModeActive) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = RxRedContainer,
-                                border = BorderStroke(1.dp, RxRedBright),
+                                color = chosenAccent.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, chosenAccent),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -567,17 +572,42 @@ fun LaunchpadScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
-                                        color = RxRedBright,
+                                        color = chosenAccent,
                                     )
                                     Text(
                                         text = if (state.lastLearnedName != null) {
-                                            "Listening — open any app on your Pebble (${state.learnedCount} learned, last: ${state.lastLearnedName})"
+                                            "Listening up to 5 min even if you switch apps or lock your phone — open any app on your Pebble (${state.learnedCount} learned, last: ${state.lastLearnedName})"
                                         } else {
-                                            "Listening on watch — open any app on your Pebble (${state.learnedCount} learned)"
+                                            "Listening up to 5 min even if you switch apps or lock your phone — open any app on your Pebble (${state.learnedCount} learned)"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = RxTextPrimary,
                                     )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = onResolveApps,
+                                enabled = !state.resolvingApps,
+                            ) {
+                                if (state.resolvingApps) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = chosenAccent,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Resolving...")
+                                } else {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Resolve Names & Icons")
                                 }
                             }
                         }
@@ -639,8 +669,8 @@ fun LaunchpadScreen(
                 onClearStoreSearch()
                 editingSlotIdx = null
             },
-            onSave = { updated, source, author, isWatchface ->
-                onUpdateSlot(slotIdx, updated, source, author, isWatchface)
+            onSave = { updated, source, author, isWatchface, iconUrl ->
+                onUpdateSlot(slotIdx, updated, source, author, isWatchface, iconUrl)
                 onClearCapturedApp()
                 onClearImportedApp()
                 onClearStoreSearch()
@@ -669,8 +699,9 @@ private fun SavedAppLibraryRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LaunchpadPreviewIcon(
+            SlotOrAppIcon(
                 iconId = app.iconId,
+                customIconBase64 = app.customIconBase64,
                 size = 24.dp,
                 stroke = RxTextPrimary,
                 accent = accentColor,
@@ -773,8 +804,9 @@ private fun SlotTile(
                 fontWeight = FontWeight.Bold,
             )
             if (slot.isConfigured) {
-                LaunchpadPreviewIcon(
+                SlotOrAppIcon(
                     iconId = slot.iconId,
+                    customIconBase64 = slot.customIconBase64,
                     size = 28.dp,
                     stroke = RxTextPrimary,
                     accent = accentColor,
@@ -820,12 +852,15 @@ private fun EditSlotDialog(
     onTestLaunchUuid: (String, String) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (LaunchpadSlot, String, String, Boolean) -> Unit,
+    onSave: (LaunchpadSlot, String, String, Boolean, String) -> Unit,
 ) {
     var activeTab by remember { mutableStateOf(PickerTab.MY_APPS) }
     var name by remember(initial) { mutableStateOf(initial.name) }
     var uuid by remember(initial) { mutableStateOf(initial.uuid) }
     var iconId by remember(initial) { mutableIntStateOf(initial.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)) }
+    var availableAppIconB64 by remember(initial) { mutableStateOf(initial.customIconBase64) }
+    var useAppIcon by remember(initial) { mutableStateOf(!initial.customIconBase64.isNullOrBlank()) }
+    var selectedIconUrl by remember(initial) { mutableStateOf("") }
     var selectedSource by remember(initial) { mutableStateOf(SavedWatchapp.SOURCE_CUSTOM) }
     var selectedAuthor by remember(initial) { mutableStateOf("") }
     var selectedWatchface by remember(initial) { mutableStateOf(false) }
@@ -833,14 +868,22 @@ private fun EditSlotDialog(
     val capturedApp = state.capturedApp
     LaunchedEffect(capturedApp) {
         if (capturedApp != null) {
+            val capturedUuid = capturedApp.id.toString().lowercase()
+            val savedMatch = state.settings.savedApps.firstOrNull { it.uuid.equals(capturedUuid, ignoreCase = true) }
             val capturedName = capturedApp.name.orEmpty().trim()
-            val resolvedName = capturedName.ifBlank { "App ${capturedApp.id.toString().take(8)}" }
+            val resolvedName = capturedName
+                .ifBlank { LaunchpadProtocol.KNOWN_SYSTEM_NAMES[capturedUuid].orEmpty() }
+                .ifBlank { savedMatch?.name.orEmpty() }
+                .ifBlank { "App ${capturedUuid.take(8)}" }
             name = resolvedName.take(LaunchpadProtocol.MAX_NAME_BYTES)
-            uuid = capturedApp.id.toString().lowercase()
+            uuid = capturedUuid
             selectedSource = SavedWatchapp.SOURCE_WATCH
-            selectedAuthor = ""
+            selectedAuthor = savedMatch?.author.orEmpty()
             selectedWatchface = capturedApp.type == Watchapp.Type.WATCHFACE
             iconId = LaunchpadProtocol.suggestIconId(resolvedName, "", selectedWatchface)
+            availableAppIconB64 = savedMatch?.customIconBase64
+            selectedIconUrl = savedMatch?.iconUrl.orEmpty()
+            useAppIcon = !availableAppIconB64.isNullOrBlank()
         }
     }
 
@@ -850,6 +893,9 @@ private fun EditSlotDialog(
             name = importedApp.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
             uuid = importedApp.uuid.lowercase()
             iconId = importedApp.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+            availableAppIconB64 = importedApp.customIconBase64
+            selectedIconUrl = importedApp.iconUrl
+            useAppIcon = !importedApp.customIconBase64.isNullOrBlank()
             selectedSource = SavedWatchapp.SOURCE_PBW
             selectedAuthor = importedApp.author
             selectedWatchface = importedApp.isWatchface
@@ -933,12 +979,16 @@ private fun EditSlotDialog(
                                         subtitle = sub,
                                         badge = badge,
                                         iconId = app.iconId,
+                                        customIconBase64 = app.customIconBase64,
                                         accentColor = accentColor,
                                         selected = uuid.equals(app.uuid, ignoreCase = true),
                                         onClick = {
                                             name = app.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
                                             uuid = app.uuid.lowercase()
                                             iconId = app.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+                                            availableAppIconB64 = app.customIconBase64
+                                            selectedIconUrl = app.iconUrl
+                                            useAppIcon = !app.customIconBase64.isNullOrBlank()
                                             selectedSource = app.source
                                             selectedAuthor = app.author
                                             selectedWatchface = app.isWatchface
@@ -964,6 +1014,9 @@ private fun EditSlotDialog(
                                         name = opt.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
                                         uuid = opt.uuid.lowercase()
                                         iconId = opt.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+                                        availableAppIconB64 = opt.customIconBase64
+                                        selectedIconUrl = ""
+                                        useAppIcon = !opt.customIconBase64.isNullOrBlank()
                                         selectedSource = SavedWatchapp.SOURCE_CUSTOM
                                         selectedAuthor = "RxDev"
                                         selectedWatchface = opt.isWatchface
@@ -1010,6 +1063,12 @@ private fun EditSlotDialog(
                                             name = hit.title.take(LaunchpadProtocol.MAX_NAME_BYTES)
                                             uuid = hit.uuid.lowercase()
                                             iconId = hit.suggestedIconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+                                            val savedMatch = state.settings.savedApps.firstOrNull {
+                                                it.uuid.equals(hit.uuid, ignoreCase = true)
+                                            }
+                                            availableAppIconB64 = savedMatch?.customIconBase64
+                                            selectedIconUrl = hit.iconUrl
+                                            useAppIcon = !availableAppIconB64.isNullOrBlank() || hit.iconUrl.isNotBlank()
                                             selectedSource = SavedWatchapp.SOURCE_STORE
                                             selectedAuthor = hit.author
                                             selectedWatchface = hit.isWatchface
@@ -1045,6 +1104,9 @@ private fun EditSlotDialog(
                                             name = preset.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
                                             uuid = preset.uuid.lowercase()
                                             iconId = preset.iconId
+                                            availableAppIconB64 = null
+                                            selectedIconUrl = ""
+                                            useAppIcon = false
                                             selectedSource = SavedWatchapp.SOURCE_CUSTOM
                                             selectedAuthor = "PebbleOS"
                                             selectedWatchface = false
@@ -1104,7 +1166,51 @@ private fun EditSlotDialog(
                     )
                 }
 
-                Text("Icon", style = MaterialTheme.typography.labelMedium, color = RxRedBright, fontWeight = FontWeight.Bold)
+                Text("Icon", style = MaterialTheme.typography.labelMedium, color = accentColor, fontWeight = FontWeight.Bold)
+                if (!availableAppIconB64.isNullOrBlank() || selectedIconUrl.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (useAppIcon) accentColor.copy(alpha = 0.22f) else RxBgDark,
+                        border = BorderStroke(1.dp, if (useAppIcon) accentColor else RxBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { useAppIcon = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SlotOrAppIcon(
+                                iconId = iconId,
+                                customIconBase64 = availableAppIconB64,
+                                size = 24.dp,
+                                stroke = RxTextPrimary,
+                                accent = accentColor,
+                            )
+                            Text(
+                                text = if (!availableAppIconB64.isNullOrBlank()) {
+                                    "Use Built-In App Icon"
+                                } else {
+                                    "Fetch Built-In Icon on Save"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RxTextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (useAppIcon) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (r in 0 until 4) {
                         Row(
@@ -1113,22 +1219,25 @@ private fun EditSlotDialog(
                         ) {
                             for (c in 0 until 4) {
                                 val id = r * 4 + c
-                                val sel = iconId == id
+                                val sel = !useAppIcon && iconId == id
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(42.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (sel) RxRedContainer else RxBgDark)
-                                        .border(1.dp, if (sel) RxRedBright else RxBorder, RoundedCornerShape(8.dp))
-                                        .clickable { iconId = id },
+                                        .background(if (sel) accentColor.copy(alpha = 0.22f) else RxBgDark)
+                                        .border(1.dp, if (sel) accentColor else RxBorder, RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            useAppIcon = false
+                                            iconId = id
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     LaunchpadPreviewIcon(
                                         iconId = id,
                                         size = 24.dp,
                                         stroke = RxTextPrimary,
-                                        accent = if (sel) RxRedBright else accentColor,
+                                        accent = if (sel) accentColor else accentColor.copy(alpha = 0.8f),
                                     )
                                 }
                             }
@@ -1161,11 +1270,19 @@ private fun EditSlotDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val chosenB64 = if (useAppIcon) availableAppIconB64 else null
+                    val chosenUrl = if (useAppIcon) selectedIconUrl else ""
                     onSave(
-                        LaunchpadSlot(name = name, uuid = uuid.lowercase(), iconId = iconId),
+                        LaunchpadSlot(
+                            name = name,
+                            uuid = uuid.lowercase(),
+                            iconId = iconId,
+                            customIconBase64 = chosenB64,
+                        ),
                         selectedSource,
                         selectedAuthor,
                         selectedWatchface,
+                        chosenUrl,
                     )
                 },
                 enabled = name.isNotBlank() && isLaunchableUuid,
@@ -1192,6 +1309,7 @@ private fun RxDevOptionRow(
         subtitle = opt.subtitle,
         badge = opt.badge,
         iconId = opt.iconId,
+        customIconBase64 = opt.customIconBase64,
         accentColor = accentColor,
         selected = selected,
         onClick = onClick,
@@ -1229,12 +1347,13 @@ private fun PickerAppRow(
     iconId: Int,
     accentColor: Color,
     selected: Boolean,
+    customIconBase64: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) RxRedContainer else RxBgDark,
-        border = BorderStroke(1.dp, if (selected) RxRedBright else RxBorder),
+        color = if (selected) accentColor.copy(alpha = 0.2f) else RxBgDark,
+        border = BorderStroke(1.dp, if (selected) accentColor else RxBorder),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
@@ -1247,11 +1366,12 @@ private fun PickerAppRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LaunchpadPreviewIcon(
+            SlotOrAppIcon(
                 iconId = iconId,
+                customIconBase64 = customIconBase64,
                 size = 24.dp,
                 stroke = RxTextPrimary,
-                accent = if (selected) RxRedBright else accentColor,
+                accent = if (selected) accentColor else accentColor.copy(alpha = 0.85f),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1294,6 +1414,35 @@ private fun PickerAppRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SlotOrAppIcon(
+    iconId: Int,
+    customIconBase64: String?,
+    size: Dp,
+    stroke: Color,
+    accent: Color,
+) {
+    val bmp = remember(customIconBase64) {
+        AndroidIconLoader.decodeCustomIconBitmap(customIconBase64)
+    }
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = null,
+            modifier = Modifier.size(size),
+            contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.None,
+        )
+    } else {
+        LaunchpadPreviewIcon(
+            iconId = iconId,
+            size = size,
+            stroke = stroke,
+            accent = accent,
+        )
     }
 }
 

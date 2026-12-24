@@ -20,6 +20,8 @@ data class SavedWatchapp(
     val author: String = "",
     val isWatchface: Boolean = false,
     val lastSeenMs: Long = 0L,
+    val iconUrl: String = "",
+    val customIconBase64: String? = null,
 ) {
     companion object {
         const val SOURCE_WATCH = "WATCH"
@@ -115,6 +117,8 @@ class LaunchpadPreferences(context: Context) {
                 author = app.author.ifBlank { existing?.author.orEmpty() },
                 isWatchface = app.isWatchface || (existing?.isWatchface == true && app.source == SavedWatchapp.SOURCE_CUSTOM),
                 lastSeenMs = maxOf(app.lastSeenMs, System.currentTimeMillis()),
+                iconUrl = app.iconUrl.ifBlank { existing?.iconUrl.orEmpty() },
+                customIconBase64 = app.customIconBase64?.takeIf { it.isNotBlank() } ?: existing?.customIconBase64,
             )
             val rest = cur.savedApps.filterNot { it.uuid.equals(key, ignoreCase = true) }
             cur.copy(savedApps = (listOf(merged) + rest).take(MAX_SAVED_APPS))

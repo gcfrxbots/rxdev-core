@@ -11,9 +11,11 @@
 #define KEY_THEME_ACCENT  6
 #define KEY_THEME_ACCENT2 7
 #define KEY_THEME_MODE    8
-#define KEY_LAUNCH_STATUS   9
-#define KEY_TEXT            10
-#define KEY_LAUNCH_DELAY_MS 11
+#define KEY_LAUNCH_STATUS    9
+#define KEY_TEXT             10
+#define KEY_LAUNCH_DELAY_MS  11
+#define KEY_CUSTOM_ICON_MASK 12
+#define KEY_ICON_BYTES       13
 
 // Watch -> Phone opcodes
 #define MSG_W2P_INIT        1
@@ -22,6 +24,13 @@
 // Phone -> Watch opcodes
 #define MSG_P2W_CONFIG        10
 #define MSG_P2W_LAUNCH_RESULT 11
+#define MSG_P2W_SLOT_ICON     12
+
+// Built-in icon binary format: [w(1), h(1), palette16(16), packedNibbles(200)] = 218 bytes
+#define CUSTOM_ICON_W           20
+#define CUSTOM_ICON_H           20
+#define CUSTOM_ICON_PALETTE_LEN 16
+#define CUSTOM_ICON_BYTES       218
 
 // Theme modes
 #define THEME_MODE_PHONE      0

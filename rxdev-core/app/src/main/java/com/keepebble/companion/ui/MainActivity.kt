@@ -622,8 +622,8 @@ private fun RxDevCoreApp(
                 onToggleEnabled = { enabled -> launchpadModule.setEnabled(enabled) },
                 onAccentColorChange = { c8 -> launchpadModule.setAccentColor(c8) },
                 onLaunchDelayChange = { ms -> launchpadModule.setLaunchDelayMs(ms) },
-                onUpdateSlot = { idx, slot, source, author, isWatchface ->
-                    launchpadModule.updateSlot(idx, slot, source, author, isWatchface)
+                onUpdateSlot = { idx, slot, source, author, isWatchface, iconUrl ->
+                    launchpadModule.updateSlot(idx, slot, source, author, isWatchface, iconUrl)
                 },
                 onClearSlot = { idx -> launchpadModule.clearSlot(idx) },
                 onResetDefaults = { launchpadModule.resetDefaults() },
@@ -634,6 +634,7 @@ private fun RxDevCoreApp(
                 onCaptureActiveApp = { watch -> launchpadModule.captureOpenWatchapp(watch) },
                 onClearCapturedApp = { launchpadModule.clearCapturedApp() },
                 onSetLearnMode = { active -> launchpadModule.setLearnModeActive(active) },
+                onResolveApps = { launchpadModule.resolvePendingApps() },
                 onImportPbwUris = { uris, fillDialog -> launchpadModule.importPbwUris(uris, fillDialog) },
                 onClearImportedApp = { launchpadModule.clearImportedApp() },
                 onRemoveSavedApp = { uuid -> launchpadModule.removeSavedApp(uuid) },

@@ -65,6 +65,22 @@ static int16_t lerp16(int16_t a, int16_t b, int16_t pct) {
   return (int16_t)(a + ((int32_t)(b - a) * pct) / 100);
 }
 
+static void draw_slot_visual(GContext *ctx, int8_t slot_idx, uint8_t fallback_icon_id,
+                             int16_t cx, int16_t cy, int16_t r,
+                             GColor stroke, GColor fill, GColor accent, uint8_t mp) {
+  if (r < 8) {
+    graphics_context_set_fill_color(ctx, stroke);
+    graphics_fill_circle(ctx, GPoint(cx, cy), (r < 2) ? 2 : r);
+    return;
+  }
+  if (slot_idx >= 0 && store_has_custom_icon((uint8_t)slot_idx)) {
+    launchpad_draw_custom_icon(ctx, store_get_custom_icon((uint8_t)slot_idx),
+                               cx, cy, (r >= 22) ? 2 : 1);
+    return;
+  }
+  launchpad_draw_icon(ctx, fallback_icon_id, cx, cy, r, stroke, fill, accent, mp);
+}
+
 static void draw_sparkle(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColor col) {
   if (arm <= 0) return;
   if (arm <= 2) {
@@ -443,8 +459,8 @@ static void draw_grid(GContext *ctx, GRect b) {
         graphics_context_set_stroke_width(ctx, 1);
         graphics_draw_round_rect(ctx, sel_box, 8);
 
-        launchpad_draw_icon(ctx, slot->icon_id, ix, icon_cy, r,
-                            th->fg, GColorWhite, th->accent, mp);
+        draw_slot_visual(ctx, slot_idx, slot->icon_id, ix, icon_cy, r,
+                         th->fg, GColorWhite, th->accent, mp);
 
         // Staggered corner micro-pop ticks when settled
         if (s_micro_tick >= 6 && s_micro_tick <= 12) {
@@ -479,8 +495,8 @@ static void draw_grid(GContext *ctx, GRect b) {
         }
       } else {
         int16_t r = (int16_t)((12 * intro_r_pct) / 100);
-        launchpad_draw_icon(ctx, slot->icon_id, ix, icon_cy, r,
-                            th->fg, GColorWhite, th->accent, 0);
+        draw_slot_visual(ctx, slot_idx, slot->icon_id, ix, icon_cy, r,
+                         th->fg, GColorWhite, th->accent, 0);
       }
     }
   }
@@ -541,8 +557,8 @@ static void draw_launching(GContext *ctx, GRect b) {
     int16_t ix = lerp16(s_launch_origin_x, cx, e);
     int16_t iy = lerp16(s_launch_origin_y, cy, e);
     int16_t r = lerp16(16, 4, e);
-    launchpad_draw_icon(ctx, s_launch_icon, ix, iy, r,
-                        ink, th->accent, ink, 0);
+    draw_slot_visual(ctx, s_launch_slot, s_launch_icon, ix, iy, r,
+                     ink, th->accent, ink, 0);
     return;
   }
 
@@ -590,8 +606,8 @@ static void draw_launching(GContext *ctx, GRect b) {
     graphics_draw_circle(ctx, GPoint(cx, cy), med_r);
 
     uint8_t mp = (uint8_t)((t * 100) / 11);
-    launchpad_draw_icon(ctx, s_launch_icon, cx, cy, icon_r,
-                        GColorBlack, GColorWhite, th->accent, mp);
+    draw_slot_visual(ctx, s_launch_slot, s_launch_icon, cx, cy, icon_r,
+                     GColorBlack, GColorWhite, th->accent, mp);
 
     // Bold app name slides crisply right-to-left underneath
     int16_t name_p = ease_out_pct((int16_t)((t * 100) / 7));
@@ -629,8 +645,8 @@ static void draw_launching(GContext *ctx, GRect b) {
     graphics_context_set_stroke_width(ctx, 2);
     graphics_draw_circle(ctx, GPoint(mx, cy), med_r);
 
-    launchpad_draw_icon(ctx, s_launch_icon, mx, cy, icon_r,
-                        GColorBlack, GColorWhite, th->accent, 100);
+    draw_slot_visual(ctx, s_launch_slot, s_launch_icon, mx, cy, icon_r,
+                     GColorBlack, GColorWhite, th->accent, 100);
 
     graphics_context_set_text_color(ctx, ink);
     graphics_draw_text(ctx, s_launch_name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
@@ -710,8 +726,8 @@ static void draw_launching(GContext *ctx, GRect b) {
     graphics_context_set_stroke_color(ctx, GColorBlack);
     graphics_context_set_stroke_width(ctx, 2);
     graphics_draw_circle(ctx, GPoint(mx, my), 34);
-    launchpad_draw_icon(ctx, s_launch_icon, mx, my, 25,
-                        GColorBlack, GColorWhite, th->accent, 100);
+    draw_slot_visual(ctx, s_launch_slot, s_launch_icon, mx, my, 25,
+                     GColorBlack, GColorWhite, th->accent, 100);
   }
 
   // Crisp locked app name + sharp right-to-left swoosh underline + stepping dots

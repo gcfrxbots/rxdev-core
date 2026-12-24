@@ -449,3 +449,48 @@ void launchpad_draw_icon(GContext *ctx, uint8_t icon_id, int16_t cx, int16_t cy,
     }
   }
 }
+
+void launchpad_draw_custom_icon(GContext *ctx, const uint8_t *icon_data,
+                                int16_t cx, int16_t cy, uint8_t scale) {
+  if (!icon_data || icon_data[0] != CUSTOM_ICON_W || icon_data[1] != CUSTOM_ICON_H) return;
+  uint8_t s = (scale >= 2) ? 2 : 1;
+  int16_t draw_w = (int16_t)(CUSTOM_ICON_W * s);
+  int16_t draw_h = (int16_t)(CUSTOM_ICON_H * s);
+  int16_t x0 = (int16_t)(cx - draw_w / 2);
+  int16_t y0 = (int16_t)(cy - draw_h / 2);
+
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return;
+  GRect fb_b = gbitmap_get_bounds(fb);
+  uint8_t *fb_data = gbitmap_get_data(fb);
+  uint16_t stride = gbitmap_get_bytes_per_row(fb);
+  const uint8_t *palette = &icon_data[2];
+  const uint8_t *packed = &icon_data[2 + CUSTOM_ICON_PALETTE_LEN];
+
+  for (int16_t iy = 0; iy < CUSTOM_ICON_H; iy++) {
+    int16_t py_base = (int16_t)(y0 + iy * s);
+    for (int16_t ix = 0; ix < CUSTOM_ICON_W; ix += 2) {
+      uint8_t byte = packed[(iy * CUSTOM_ICON_W + ix) >> 1];
+      uint8_t idxs[2] = { (uint8_t)((byte >> 4) & 0x0F), (uint8_t)(byte & 0x0F) };
+      for (int k = 0; k < 2; k++) {
+        uint8_t idx = idxs[k];
+        if (idx == 0) continue;
+        uint8_t raw_c = palette[idx];
+        if (raw_c == 0) continue;
+        uint8_t col = (uint8_t)(raw_c | 0xC0);
+        int16_t px_base = (int16_t)(x0 + (ix + k) * s);
+        for (int16_t sy = 0; sy < s; sy++) {
+          int16_t py = (int16_t)(py_base + sy);
+          if (py < 0 || py >= fb_b.size.h) continue;
+          uint8_t *row = &fb_data[py * stride];
+          for (int16_t sx = 0; sx < s; sx++) {
+            int16_t px = (int16_t)(px_base + sx);
+            if (px < 0 || px >= fb_b.size.w) continue;
+            row[px] = col;
+          }
+        }
+      }
+    }
+  }
+  graphics_release_frame_buffer(ctx, fb);
+}

@@ -3,6 +3,7 @@ package com.keepebble.companion.core
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.keepebble.companion.launchpad.AndroidIconLoader
 import com.keepebble.companion.launchpad.LaunchpadPreferences
 import com.keepebble.companion.launchpad.LaunchpadSettings
 import com.keepebble.companion.launchpad.ResolvedWatchTheme
@@ -13,6 +14,7 @@ import com.keepebble.companion.update.UpdateUiState
 import com.keepebble.core.launchpad.LaunchpadProtocol
 import com.keepebble.core.launchpad.LaunchpadProtocol.LaunchpadSlot
 import com.keepebble.core.launchpad.PebbleAppStoreClient
+import com.keepebble.core.launchpad.PebbleIconCodec
 import com.keepebble.core.launchpad.StoreSearchHit
 import io.rebble.pebblekit2.client.DefaultPebbleInfoRetriever
 import io.rebble.pebblekit2.client.DefaultPebbleSender
@@ -25,17 +27,22 @@ import io.rebble.pebblekit2.model.Watchapp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
 import java.util.UUID
 
 data class LaunchpadAppOption(
@@ -46,11 +53,12 @@ data class LaunchpadAppOption(
     val badge: String?,
     val isWatchface: Boolean = false,
     val isInstalledOnWatch: Boolean = false,
+    val customIconBase64: String? = null,
 )
 
 data class LaunchpadUiState(
     val settings: LaunchpadSettings = LaunchpadSettings(),
-    val resolvedTheme: ResolvedWatchTheme = ResolvedWatchTheme(0xFFu, 0xC0u, 0xE0u, 0xE8u, 0u, "System"),
+    val resolvedTheme: ResolvedWatchTheme = ResolvedWatchTheme(0xFFu, 0xC0u, 0xE0u, 0xE4u, 0u, "Crimson", 0xFFF7E5CA.toInt(), 0xFF0C0910.toInt()),
     val rxdevApps: List<LaunchpadAppOption> = emptyList(),
     val lastLaunchedName: String? = null,
     val lastStatusNote: String? = null,
@@ -59,6 +67,7 @@ data class LaunchpadUiState(
     val learnModeActive: Boolean = false,
     val learnedCount: Int = 0,
     val lastLearnedName: String? = null,
+    val resolvingApps: Boolean = false,
     val importedApp: SavedWatchapp? = null,
     val storeQuery: String = "",
     val storeResults: List<StoreSearchHit> = emptyList(),
@@ -71,9 +80,10 @@ data class LaunchpadUiState(
  * Configures 3 buttons × 3 slots (9 apps), maintains a persistent library of
  * installed/third-party watchapps (learned from watch, imported via .pbw,
  * searched from Pebble/Rebble App Store, RxDev manifest apps, system presets),
- * pushes layout + inherited system color theme to the watch, and launches target
- * watchapps on demand via PebbleKit Android 2.
+ * resolves missing watchapp names & built-in 20×20 16-color icons, and syncs
+ * layout + accent color + launch delay + icons to the watch via PebbleKit 2.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class LaunchpadModule(
     context: Context,
     private val prefs: LaunchpadPreferences,
@@ -84,8 +94,10 @@ class LaunchpadModule(
 
     private val appContext = context.applicationContext
     private val sendMutex = Mutex()
-    private val sessionLearnedUuids = HashSet<String>()
+    private val sessionLearnedUuids = Collections.synchronizedSet(HashSet<String>())
+    private val resolvingUuids = Collections.synchronizedSet(HashSet<String>())
     private var searchJob: Job? = null
+    private var learnJob: Job? = null
 
     @Volatile
     private var activeWatch: WatchIdentifier? = null
@@ -116,6 +128,9 @@ class LaunchpadModule(
                     cur.copy(rxdevApps = buildRxDevApps(cur.settings, upd))
                 }
             }
+        }
+        scope.launch(Dispatchers.IO) {
+            resolvePendingApps()
         }
     }
 
@@ -204,12 +219,15 @@ class LaunchpadModule(
         source: String = SavedWatchapp.SOURCE_CUSTOM,
         author: String = "",
         isWatchface: Boolean = false,
+        iconUrl: String = "",
     ) {
         if (index !in 0 until LaunchpadProtocol.SLOT_COUNT) return
+        val trimmedUuid = slot.uuid.trim().lowercase()
         val trimmedSlot = slot.copy(
             name = slot.name.trim(),
-            uuid = slot.uuid.trim().lowercase(),
+            uuid = trimmedUuid,
             iconId = slot.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1),
+            customIconBase64 = slot.customIconBase64?.takeIf { it.isNotBlank() },
         )
         if (trimmedSlot.isConfigured && !LaunchpadProtocol.isValidLaunchableUuid(trimmedSlot.uuid)) {
             _uiState.update { it.copy(lastStatusNote = "Invalid watchapp UUID") }
@@ -224,7 +242,7 @@ class LaunchpadModule(
 
         val isBuiltInPreset = trimmedSlot.isConfigured &&
             LaunchpadProtocol.PRESETS.any { it.uuid.equals(trimmedSlot.uuid, ignoreCase = true) }
-        if (trimmedSlot.isConfigured && !isBuiltInPreset) {
+        if (trimmedSlot.isConfigured && (!isBuiltInPreset || trimmedSlot.customIconBase64 != null)) {
             next = prefs.upsertSavedApp(
                 SavedWatchapp(
                     name = trimmedSlot.name,
@@ -234,6 +252,8 @@ class LaunchpadModule(
                     author = author,
                     isWatchface = isWatchface,
                     lastSeenMs = System.currentTimeMillis(),
+                    iconUrl = iconUrl,
+                    customIconBase64 = trimmedSlot.customIconBase64,
                 ),
             )
         }
@@ -246,6 +266,12 @@ class LaunchpadModule(
             )
         }
         scope.launch(Dispatchers.IO) { pushConfigToWatch(activeWatch) }
+
+        if (trimmedSlot.isConfigured && (trimmedSlot.name.startsWith("App ") || (trimmedSlot.customIconBase64 == null && iconUrl.isNotBlank()))) {
+            scope.launch(Dispatchers.IO) {
+                enrichSavedApp(trimmedSlot.uuid, forceIconUrl = iconUrl)
+            }
+        }
     }
 
     fun clearSlot(index: Int) {
@@ -253,7 +279,14 @@ class LaunchpadModule(
     }
 
     fun resetDefaults() {
-        val next = prefs.update { it.copy(slots = LaunchpadProtocol.defaultSlots()) }
+        val next = prefs.update { cur ->
+            val defaults = LaunchpadProtocol.defaultSlots().map { slot ->
+                val b64 = AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, slot.uuid))
+                    ?: cur.savedApps.firstOrNull { it.uuid.equals(slot.uuid, ignoreCase = true) }?.customIconBase64
+                slot.copy(customIconBase64 = b64)
+            }
+            cur.copy(slots = defaults)
+        }
         _uiState.update {
             it.copy(
                 settings = next,
@@ -273,20 +306,54 @@ class LaunchpadModule(
     }
 
     fun setLearnModeActive(active: Boolean) {
+        learnJob?.cancel()
+        learnJob = null
         if (active) {
             sessionLearnedUuids.clear()
-        }
-        _uiState.update {
-            it.copy(
-                learnModeActive = active,
-                learnedCount = if (active) 0 else it.learnedCount,
-                lastLearnedName = if (active) null else it.lastLearnedName,
-                lastStatusNote = if (active) {
-                    "Listening on watch — open any app on your Pebble"
-                } else {
-                    "Finished learning (${it.learnedCount} app(s) seen)"
-                },
-            )
+            _uiState.update {
+                it.copy(
+                    learnModeActive = true,
+                    learnedCount = 0,
+                    lastLearnedName = null,
+                    lastStatusNote = "Listening on watch (5 min) — open any app on your Pebble",
+                )
+            }
+            learnJob = scope.launch(Dispatchers.IO) {
+                try {
+                    val retriever = DefaultPebbleInfoRetriever(appContext)
+                    withTimeoutOrNull(LEARN_MODE_TIMEOUT_MS) {
+                        retriever.getConnectedWatches()
+                            .flatMapLatest { watches ->
+                                val w = watches.firstOrNull()
+                                if (w == null) flowOf(null) else retriever.getActiveApp(w.id)
+                            }
+                            .catch { }
+                            .collect { activeApp ->
+                                recordObservedWatchapp(activeApp)
+                            }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } finally {
+                    _uiState.update { cur ->
+                        if (cur.learnModeActive) {
+                            cur.copy(
+                                learnModeActive = false,
+                                lastStatusNote = "Finished learning (${cur.learnedCount} app(s) seen)",
+                            )
+                        } else {
+                            cur
+                        }
+                    }
+                }
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    learnModeActive = false,
+                    lastStatusNote = "Finished learning (${it.learnedCount} app(s) seen)",
+                )
+            }
         }
     }
 
@@ -300,8 +367,10 @@ class LaunchpadModule(
         val presetMatch = LaunchpadProtocol.PRESETS.firstOrNull { it.uuid.equals(uuidStr, ignoreCase = true) }
         val manifestMatch = updateManager.uiState.value.manifest?.watchapps
             ?.firstOrNull { it.watchappUuid.equals(uuidStr, ignoreCase = true) }
+        val knownSystemName = LaunchpadProtocol.KNOWN_SYSTEM_NAMES[uuidStr]
 
         val resolvedName = watchapp.name?.takeIf { it.isNotBlank() }?.trim()
+            ?: knownSystemName
             ?: presetMatch?.name
             ?: manifestMatch?.name
             ?: existing?.name?.takeIf { it.isNotBlank() }
@@ -312,6 +381,9 @@ class LaunchpadModule(
             ?: presetMatch?.iconId
             ?: LaunchpadProtocol.suggestIconId(resolvedName, "", isWatchface)
 
+        val bundledB64 = existing?.customIconBase64?.takeIf { it.isNotBlank() }
+            ?: AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, uuidStr))
+
         val next = prefs.upsertSavedApp(
             SavedWatchapp(
                 name = resolvedName,
@@ -321,6 +393,8 @@ class LaunchpadModule(
                 author = existing?.author.orEmpty(),
                 isWatchface = isWatchface,
                 lastSeenMs = System.currentTimeMillis(),
+                iconUrl = existing?.iconUrl.orEmpty(),
+                customIconBase64 = bundledB64,
             ),
         )
 
@@ -337,6 +411,191 @@ class LaunchpadModule(
                     cur.lastStatusNote
                 },
             )
+        }
+
+        val isSystemKnown = knownSystemName != null && presetMatch != null
+        if (resolvedName.startsWith("App ") || (bundledB64 == null && !isSystemKnown)) {
+            scope.launch(Dispatchers.IO) {
+                enrichSavedApp(uuidStr)
+            }
+        }
+    }
+
+    fun resolvePendingApps() {
+        scope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(resolvingApps = true) }
+            try {
+                // 1) Attach bundled RxDev icons offline to matching default slots & saved apps
+                var updated = prefs.update { cur ->
+                    val nextSlots = cur.slots.map { slot ->
+                        if (slot.isConfigured && slot.customIconBase64 == null) {
+                            val b64 = AndroidIconLoader.toBase64(
+                                AndroidIconLoader.loadBundledRxDevIcon(appContext, slot.uuid),
+                            ) ?: cur.savedApps.firstOrNull {
+                                it.uuid.equals(slot.uuid, ignoreCase = true)
+                            }?.customIconBase64
+                            if (b64 != null) slot.copy(customIconBase64 = b64) else slot
+                        } else {
+                            slot
+                        }
+                    }
+                    val nextSaved = cur.savedApps.map { saved ->
+                        if (saved.customIconBase64 == null) {
+                            val b64 = AndroidIconLoader.toBase64(
+                                AndroidIconLoader.loadBundledRxDevIcon(appContext, saved.uuid),
+                            )
+                            if (b64 != null) saved.copy(customIconBase64 = b64) else saved
+                        } else {
+                            saved
+                        }
+                    }
+                    cur.copy(slots = nextSlots, savedApps = nextSaved)
+                }
+
+                // 2) Resolve any known system names that were previously saved as "App xxxxxxxx"
+                for (saved in updated.savedApps) {
+                    val sysName = LaunchpadProtocol.KNOWN_SYSTEM_NAMES[saved.uuid.lowercase()]
+                    if (sysName != null && saved.name.startsWith("App ")) {
+                        updated = prefs.upsertSavedApp(saved.copy(name = sysName))
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        settings = updated,
+                        rxdevApps = buildRxDevApps(updated, updateManager.uiState.value),
+                    )
+                }
+
+                // 3) Query Pebble & Rebble stores for unresolved names or missing built-in icons
+                val candidates = LinkedHashSet<String>()
+                for (saved in updated.savedApps) {
+                    val key = saved.uuid.lowercase()
+                    val isSys = LaunchpadProtocol.KNOWN_SYSTEM_NAMES.containsKey(key)
+                    if (saved.name.startsWith("App ") ||
+                        (saved.iconUrl.isNotBlank() && saved.customIconBase64 == null) ||
+                        (!isSys && saved.customIconBase64 == null)
+                    ) {
+                        candidates.add(key)
+                    }
+                }
+                for (slot in updated.slots) {
+                    if (!slot.isConfigured) continue
+                    val key = slot.uuid.lowercase()
+                    val isSys = LaunchpadProtocol.KNOWN_SYSTEM_NAMES.containsKey(key)
+                    if (slot.name.startsWith("App ") || (!isSys && slot.customIconBase64 == null)) {
+                        candidates.add(key)
+                    }
+                }
+
+                var enrichedAny = false
+                for (uuid in candidates.take(25)) {
+                    if (enrichSavedApp(uuid)) enrichedAny = true
+                }
+                val latest = prefs.load()
+                _uiState.update {
+                    it.copy(
+                        settings = latest,
+                        rxdevApps = buildRxDevApps(latest, updateManager.uiState.value),
+                        lastStatusNote = if (enrichedAny) "Updated watchapp names & icons" else it.lastStatusNote,
+                    )
+                }
+                if (enrichedAny && activeWatch != null) {
+                    pushConfigToWatch(activeWatch)
+                }
+            } finally {
+                _uiState.update { it.copy(resolvingApps = false) }
+            }
+        }
+    }
+
+    private suspend fun enrichSavedApp(uuidStr: String, forceIconUrl: String = ""): Boolean {
+        val key = uuidStr.trim().lowercase()
+        if (!LaunchpadProtocol.isValidLaunchableUuid(key)) return false
+        if (!resolvingUuids.add(key)) return false
+        return try {
+            val cur = prefs.load()
+            val existing = cur.savedApps.firstOrNull { it.uuid.equals(key, ignoreCase = true) }
+            val hit = storeClient.lookupByUuid(key).getOrNull()
+            val iconUrl = forceIconUrl.ifBlank { hit?.iconUrl.orEmpty() }.ifBlank { existing?.iconUrl.orEmpty() }
+            val fetchedB64 = if (existing?.customIconBase64 == null && iconUrl.isNotBlank()) {
+                AndroidIconLoader.toBase64(AndroidIconLoader.downloadIconFromUrl(iconUrl))
+            } else {
+                existing?.customIconBase64
+            }
+
+            if (hit == null && fetchedB64 == null) return false
+
+            val knownName = LaunchpadProtocol.KNOWN_SYSTEM_NAMES[key]
+            val resolvedName = hit?.title?.takeIf { it.isNotBlank() }
+                ?: knownName
+                ?: existing?.name
+                ?: "App ${key.take(8)}"
+            val resolvedIconId = hit?.suggestedIconId ?: existing?.iconId ?: LaunchpadProtocol.suggestIconId(resolvedName)
+            val resolvedAuthor = hit?.author?.ifBlank { existing?.author.orEmpty() } ?: existing?.author.orEmpty()
+            val resolvedWatchface = hit?.isWatchface ?: existing?.isWatchface ?: false
+
+            var next = prefs.upsertSavedApp(
+                SavedWatchapp(
+                    name = resolvedName,
+                    uuid = key,
+                    iconId = resolvedIconId,
+                    source = existing?.source ?: SavedWatchapp.SOURCE_STORE,
+                    author = resolvedAuthor,
+                    isWatchface = resolvedWatchface,
+                    lastSeenMs = existing?.lastSeenMs ?: System.currentTimeMillis(),
+                    iconUrl = iconUrl,
+                    customIconBase64 = fetchedB64,
+                ),
+            )
+
+            // Also update any configured slot referencing this UUID if name was placeholder or icon was missing
+            var slotChanged = false
+            next = prefs.update { st ->
+                val mapped = st.slots.map { slot ->
+                    if (!slot.uuid.equals(key, ignoreCase = true)) {
+                        slot
+                    } else {
+                        val newName = if (slot.name.startsWith("App ") && !resolvedName.startsWith("App ")) {
+                            resolvedName.take(LaunchpadProtocol.MAX_NAME_BYTES)
+                        } else {
+                            slot.name
+                        }
+                        val newIconB64 = slot.customIconBase64 ?: fetchedB64
+                        val newIconId = if (slot.name.startsWith("App ")) resolvedIconId else slot.iconId
+                        if (newName != slot.name || newIconB64 != slot.customIconBase64 || newIconId != slot.iconId) {
+                            slotChanged = true
+                            slot.copy(name = newName, iconId = newIconId, customIconBase64 = newIconB64)
+                        } else {
+                            slot
+                        }
+                    }
+                }
+                st.copy(slots = mapped)
+            }
+
+            _uiState.update { st ->
+                val upgradedLearned = if (st.learnModeActive && st.lastLearnedName == "App ${key.take(8)}") {
+                    resolvedName
+                } else {
+                    st.lastLearnedName
+                }
+                st.copy(
+                    settings = next,
+                    rxdevApps = buildRxDevApps(next, updateManager.uiState.value),
+                    lastLearnedName = upgradedLearned,
+                )
+            }
+            if (slotChanged && activeWatch != null) {
+                pushConfigToWatch(activeWatch)
+            }
+            true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed enriching watchapp $key", t)
+            false
+        } finally {
+            resolvingUuids.remove(key)
         }
     }
 
@@ -356,6 +615,7 @@ class LaunchpadModule(
         scope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             var importedCount = 0
+            var iconCount = 0
             var lastImported: SavedWatchapp? = null
             var latestSettings = prefs.load()
 
@@ -366,6 +626,11 @@ class LaunchpadModule(
                     }
                 }.getOrNull() ?: continue
 
+                val iconB64 = parsed.menuIconPngBytes?.let { png ->
+                    AndroidIconLoader.toBase64(AndroidIconLoader.decodePngToCustomIcon(png))
+                }
+                if (iconB64 != null) iconCount++
+
                 val saved = SavedWatchapp(
                     name = parsed.name,
                     uuid = parsed.uuid,
@@ -374,6 +639,7 @@ class LaunchpadModule(
                     author = parsed.companyName,
                     isWatchface = parsed.isWatchface,
                     lastSeenMs = now,
+                    customIconBase64 = iconB64,
                 )
                 latestSettings = prefs.upsertSavedApp(saved)
                 lastImported = saved
@@ -386,8 +652,11 @@ class LaunchpadModule(
                     rxdevApps = buildRxDevApps(latestSettings, updateManager.uiState.value),
                     importedApp = if (fillDialog) lastImported else cur.importedApp,
                     lastStatusNote = when {
-                        importedCount == 1 && lastImported != null -> "Imported ${lastImported.name} from .pbw"
-                        importedCount > 1 -> "Imported $importedCount watchapps from .pbw"
+                        importedCount == 1 && lastImported != null -> {
+                            val iconNote = if (iconCount > 0) " (with built-in icon)" else ""
+                            "Imported ${lastImported.name} from .pbw$iconNote"
+                        }
+                        importedCount > 1 -> "Imported $importedCount watchapps ($iconCount with icons)"
                         else -> "No valid appinfo.json found in selected .pbw"
                     },
                 )
@@ -484,7 +753,11 @@ class LaunchpadModule(
                     capturingActiveApp = false,
                     capturedApp = found,
                     lastStatusNote = if (found != null) {
-                        "Captured: ${found.name?.takeIf { n -> n.isNotBlank() } ?: found.id.toString().take(8)}"
+                        val uuid = found.id.toString().lowercase()
+                        val display = found.name?.takeIf { n -> n.isNotBlank() }
+                            ?: LaunchpadProtocol.KNOWN_SYSTEM_NAMES[uuid]
+                            ?: uuid.take(8)
+                        "Captured: $display"
                     } else {
                         "Could not read active watchapp"
                     },
@@ -503,6 +776,19 @@ class LaunchpadModule(
                 rxdevApps = buildRxDevApps(st, updateManager.uiState.value),
             )
         }
+
+        val iconPayloads = ArrayList<Pair<Int, ByteArray>>()
+        var customMask = 0
+        st.slots.forEachIndexed { idx, slot ->
+            if (slot.isConfigured) {
+                val iconBytes = AndroidIconLoader.fromBase64(slot.customIconBase64)
+                if (iconBytes != null && PebbleIconCodec.isValidCustomIcon(iconBytes)) {
+                    customMask = customMask or (1 shl idx)
+                    iconPayloads.add(idx to iconBytes)
+                }
+            }
+        }
+
         val payload = mapOf<UInt, PebbleDictionaryItem>(
             LaunchpadProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(LaunchpadProtocol.MSG_P2W_CONFIG),
             LaunchpadProtocol.KEY_SLOTS_PACKED to PebbleDictionaryItem.Bytes(LaunchpadProtocol.packSlots(st.slots)),
@@ -512,12 +798,25 @@ class LaunchpadModule(
             LaunchpadProtocol.KEY_THEME_ACCENT2 to PebbleDictionaryItem.UInt8(theme.accent2),
             LaunchpadProtocol.KEY_THEME_MODE to PebbleDictionaryItem.UInt8(theme.mode),
             LaunchpadProtocol.KEY_LAUNCH_DELAY_MS to PebbleDictionaryItem.UInt16(st.launchDelayMs.toUShort()),
+            LaunchpadProtocol.KEY_CUSTOM_ICON_MASK to PebbleDictionaryItem.UInt16(customMask.toUShort()),
         )
         val ok = sendDict(LaunchpadProtocol.WATCHAPP_UUID, payload, targetWatch)
+        if (ok) {
+            for ((slotIdx, iconBytes) in iconPayloads) {
+                delay(40L)
+                val iconDict = mapOf<UInt, PebbleDictionaryItem>(
+                    LaunchpadProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(LaunchpadProtocol.MSG_P2W_SLOT_ICON),
+                    LaunchpadProtocol.KEY_SLOT_INDEX to PebbleDictionaryItem.UInt8(slotIdx.toUByte()),
+                    LaunchpadProtocol.KEY_ICON_BYTES to PebbleDictionaryItem.Bytes(iconBytes),
+                )
+                sendDict(LaunchpadProtocol.WATCHAPP_UUID, iconDict, targetWatch)
+            }
+        }
         _uiState.update {
             it.copy(
                 lastStatusNote = if (ok) {
-                    "Synced ${st.slots.count { s -> s.isConfigured }} app(s) · ${st.launchDelayMs} ms · ${theme.label}"
+                    val iconNote = if (iconPayloads.isNotEmpty()) " · ${iconPayloads.size} icon(s)" else ""
+                    "Synced ${st.slots.count { s -> s.isConfigured }} app(s)$iconNote · ${st.launchDelayMs} ms · ${theme.label}"
                 } else {
                     "Open Launchpad on watch to sync"
                 },
@@ -643,6 +942,7 @@ class LaunchpadModule(
         settings: LaunchpadSettings,
         updateState: UpdateUiState,
     ): List<LaunchpadAppOption> {
+        val savedByUuid = settings.savedApps.associateBy { it.uuid.lowercase() }
         val seenOnWatch = settings.savedApps
             .filter { it.source == SavedWatchapp.SOURCE_WATCH }
             .map { it.uuid.lowercase() }
@@ -656,6 +956,8 @@ class LaunchpadModule(
             val art = manifestByUuid[key]
             val installed = (art != null && updateState.installedWatchapps.containsKey(art.id)) ||
                 seenOnWatch.contains(key)
+            val iconB64 = savedByUuid[key]?.customIconBase64
+                ?: AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, key))
             merged[key] = LaunchpadAppOption(
                 name = preset.name,
                 uuid = key,
@@ -663,12 +965,15 @@ class LaunchpadModule(
                 subtitle = art?.let { "RxDev · v${it.version}" } ?: "RxDev watchapp",
                 badge = if (installed) "Installed" else null,
                 isInstalledOnWatch = installed,
+                customIconBase64 = iconB64,
             )
         }
         for (art in manifestApps) {
             val key = art.watchappUuid.lowercase()
             if (!LaunchpadProtocol.isValidLaunchableUuid(key) || merged.containsKey(key)) continue
             val installed = updateState.installedWatchapps.containsKey(art.id) || seenOnWatch.contains(key)
+            val iconB64 = savedByUuid[key]?.customIconBase64
+                ?: AndroidIconLoader.toBase64(AndroidIconLoader.loadBundledRxDevIcon(appContext, key))
             merged[key] = LaunchpadAppOption(
                 name = art.name,
                 uuid = key,
@@ -676,6 +981,7 @@ class LaunchpadModule(
                 subtitle = "RxDev · v${art.version}",
                 badge = if (installed) "Installed" else null,
                 isInstalledOnWatch = installed,
+                customIconBase64 = iconB64,
             )
         }
         return merged.values.toList()
@@ -698,5 +1004,6 @@ class LaunchpadModule(
     companion object {
         const val MODULE_ID = "launchpad"
         private const val TAG = "LaunchpadModule"
+        private const val LEARN_MODE_TIMEOUT_MS = 5L * 60L * 1000L
     }
 }

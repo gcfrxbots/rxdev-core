@@ -7,6 +7,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -28,6 +31,7 @@ data class StoreSearchHit(
     val isWatchface: Boolean,
     val storeLabel: String,
     val suggestedIconId: Int,
+    val iconUrl: String = "",
 )
 
 data class StoreEndpoint(
@@ -38,8 +42,8 @@ data class StoreEndpoint(
 )
 
 /**
- * Searches the public Core Devices Pebble App Store and Rebble App Store indices
- * concurrently so users can discover and assign any third-party watchapp/watchface UUID.
+ * Searches and resolves exact watchapp/watchface UUIDs (including built-in icon PNG URLs)
+ * against the public Core Devices Pebble App Store and Rebble App Store indices.
  */
 class PebbleAppStoreClient(
     private val httpClient: OkHttpClient = defaultClient(),
@@ -87,6 +91,38 @@ class PebbleAppStoreClient(
         return Result.success((watchapps + watchfaces).take(MAX_RESULTS))
     }
 
+    suspend fun lookupByUuid(uuid: String): Result<StoreSearchHit?> {
+        val target = uuid.trim().lowercase()
+        if (!LaunchpadProtocol.isValidLaunchableUuid(target)) return Result.success(null)
+
+        val payload = buildJsonObject {
+            put("query", target)
+            put("hitsPerPage", 5)
+        }.toString()
+
+        val results = coroutineScope {
+            endpoints.map { endpoint ->
+                async(Dispatchers.IO) {
+                    queryEndpoint(endpoint, payload)
+                }
+            }.awaitAll()
+        }
+
+        val successes = results.mapNotNull { it.getOrNull() }
+        if (successes.isEmpty()) {
+            val firstErr = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+                ?: IOException("Unable to reach Pebble or Rebble app store")
+            return Result.failure(firstErr)
+        }
+
+        val matches = successes.flatten().filter { it.uuid.equals(target, ignoreCase = true) }
+        val primary = matches.firstOrNull() ?: return Result.success(null)
+        val iconUrl = primary.iconUrl.ifBlank {
+            matches.firstNotNullOfOrNull { it.iconUrl.takeIf { u -> u.isNotBlank() } }.orEmpty()
+        }
+        return Result.success(primary.copy(iconUrl = iconUrl))
+    }
+
     private suspend fun queryEndpoint(
         endpoint: StoreEndpoint,
         payload: String,
@@ -112,13 +148,15 @@ class PebbleAppStoreClient(
                 val parsed = ArrayList<StoreSearchHit>(hits.size)
                 for (elem in hits) {
                     val obj = runCatching { elem.jsonObject }.getOrNull() ?: continue
+                    val type = obj["type"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    if (type.equals("plugin", ignoreCase = true)) continue
                     val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                     val uuid = obj["uuid"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                     if (title.isBlank() || !LaunchpadProtocol.isValidLaunchableUuid(uuid)) continue
                     val author = obj["author"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                     val category = obj["category"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                    val type = obj["type"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                     val isWatchface = type.equals("watchface", ignoreCase = true)
+                    val iconUrl = extractIconUrl(obj)
                     parsed.add(
                         StoreSearchHit(
                             title = title,
@@ -128,6 +166,7 @@ class PebbleAppStoreClient(
                             isWatchface = isWatchface,
                             storeLabel = endpoint.label,
                             suggestedIconId = LaunchpadProtocol.suggestIconId(title, category, isWatchface),
+                            iconUrl = iconUrl,
                         ),
                     )
                 }
@@ -138,6 +177,24 @@ class PebbleAppStoreClient(
         } catch (t: Throwable) {
             Result.failure(t)
         }
+    }
+
+    private fun extractIconUrl(obj: JsonObject): String {
+        return extractImageField(obj["icon_image"], listOf("48x48", "28x28"))
+            .ifBlank { extractImageField(obj["list_image"], listOf("144x144", "80x80")) }
+    }
+
+    private fun extractImageField(elem: JsonElement?, preferredKeys: List<String>): String {
+        if (elem == null) return ""
+        if (elem is JsonPrimitive && elem.isString) {
+            return elem.contentOrNull?.trim().orEmpty()
+        }
+        val nested = runCatching { elem.jsonObject }.getOrNull() ?: return ""
+        for (key in preferredKeys) {
+            val s = (nested[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim().orEmpty()
+            if (s.isNotBlank()) return s
+        }
+        return ""
     }
 
     companion object {

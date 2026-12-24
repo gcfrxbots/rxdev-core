@@ -1,9 +1,11 @@
 #include "store.h"
 #include <string.h>
 
-#define PERSIST_KEY_SLOTS 1
-#define PERSIST_KEY_THEME 2
-#define PERSIST_KEY_DELAY 3
+#define PERSIST_KEY_SLOTS     1
+#define PERSIST_KEY_THEME     2
+#define PERSIST_KEY_DELAY     3
+#define PERSIST_KEY_ICON_MASK 4
+#define PERSIST_KEY_ICON_BASE 10  // keys 10..18 (218 B each)
 
 static LaunchpadState s_state;
 
@@ -90,6 +92,24 @@ void store_init(void) {
   } else {
     s_state.launch_delay_ms = LAUNCH_DELAY_MS;
   }
+
+  if (persist_exists(PERSIST_KEY_ICON_MASK)) {
+    s_state.custom_icon_mask = (uint16_t)persist_read_int(PERSIST_KEY_ICON_MASK);
+  } else {
+    s_state.custom_icon_mask = 0;
+  }
+
+  for (uint8_t i = 0; i < SLOT_COUNT; i++) {
+    uint32_t key = (uint32_t)(PERSIST_KEY_ICON_BASE + i);
+    if (persist_exists(key)) {
+      int n = persist_read_data(key, s_state.custom_icons[i], CUSTOM_ICON_BYTES);
+      if (n == CUSTOM_ICON_BYTES &&
+          s_state.custom_icons[i][0] == CUSTOM_ICON_W &&
+          s_state.custom_icons[i][1] == CUSTOM_ICON_H) {
+        s_state.custom_icon_loaded[i] = true;
+      }
+    }
+  }
 }
 
 LaunchpadState *store_get(void) {
@@ -142,6 +162,33 @@ void store_set_theme(uint8_t bg_argb, uint8_t fg_argb, uint8_t accent_argb,
 void store_set_launch_delay(uint16_t ms) {
   s_state.launch_delay_ms = clamp_delay(ms);
   persist_write_int(PERSIST_KEY_DELAY, (int32_t)s_state.launch_delay_ms);
+}
+
+void store_set_custom_icon_mask(uint16_t mask) {
+  s_state.custom_icon_mask = mask;
+  persist_write_int(PERSIST_KEY_ICON_MASK, (int32_t)mask);
+}
+
+void store_set_custom_icon(uint8_t slot_idx, const uint8_t *data, uint16_t len) {
+  if (slot_idx >= SLOT_COUNT || !data || len != CUSTOM_ICON_BYTES) return;
+  if (data[0] != CUSTOM_ICON_W || data[1] != CUSTOM_ICON_H) return;
+  memcpy(s_state.custom_icons[slot_idx], data, CUSTOM_ICON_BYTES);
+  s_state.custom_icon_loaded[slot_idx] = true;
+  s_state.custom_icon_mask = (uint16_t)(s_state.custom_icon_mask | (1u << slot_idx));
+  persist_write_data((uint32_t)(PERSIST_KEY_ICON_BASE + slot_idx),
+                     s_state.custom_icons[slot_idx], CUSTOM_ICON_BYTES);
+  persist_write_int(PERSIST_KEY_ICON_MASK, (int32_t)s_state.custom_icon_mask);
+}
+
+bool store_has_custom_icon(uint8_t slot_idx) {
+  if (slot_idx >= SLOT_COUNT) return false;
+  return ((s_state.custom_icon_mask & (1u << slot_idx)) != 0) &&
+         s_state.custom_icon_loaded[slot_idx];
+}
+
+const uint8_t *store_get_custom_icon(uint8_t slot_idx) {
+  if (!store_has_custom_icon(slot_idx)) return NULL;
+  return s_state.custom_icons[slot_idx];
 }
 
 uint8_t store_row_count(uint8_t row) {

@@ -132,7 +132,18 @@ static void inbox_received_cb(DictionaryIterator *iter, void *ctx) {
     if (delay_t) {
       store_set_launch_delay((uint16_t)tuple_to_i32(delay_t));
     }
+    Tuple *mask_t = dict_find(iter, KEY_CUSTOM_ICON_MASK);
+    if (mask_t) {
+      store_set_custom_icon_mask((uint16_t)tuple_to_i32(mask_t));
+    }
     if (s_config_cb) s_config_cb();
+  } else if (msg_type == MSG_P2W_SLOT_ICON) {
+    Tuple *idx_t = dict_find(iter, KEY_SLOT_INDEX);
+    Tuple *bytes_t = dict_find(iter, KEY_ICON_BYTES);
+    if (idx_t && bytes_t && bytes_t->type == TUPLE_BYTE_ARRAY) {
+      store_set_custom_icon((uint8_t)tuple_to_i32(idx_t), bytes_t->value->data, bytes_t->length);
+      if (s_config_cb) s_config_cb();
+    }
   } else if (msg_type == MSG_P2W_LAUNCH_RESULT) {
     Tuple *st_t = dict_find(iter, KEY_LAUNCH_STATUS);
     Tuple *txt_t = dict_find(iter, KEY_TEXT);

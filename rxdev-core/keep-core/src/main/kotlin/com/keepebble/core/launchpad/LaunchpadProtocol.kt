@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayOutputStream
@@ -33,6 +34,8 @@ object LaunchpadProtocol {
     const val KEY_LAUNCH_STATUS: UInt = 9u
     const val KEY_TEXT: UInt = 10u
     const val KEY_LAUNCH_DELAY_MS: UInt = 11u
+    const val KEY_CUSTOM_ICON_MASK: UInt = 12u
+    const val KEY_ICON_BYTES: UInt = 13u
 
     // Watch -> Phone opcodes
     const val MSG_W2P_INIT: UByte = 1u
@@ -41,6 +44,13 @@ object LaunchpadProtocol {
     // Phone -> Watch opcodes
     const val MSG_P2W_CONFIG: UByte = 10u
     const val MSG_P2W_LAUNCH_RESULT: UByte = 11u
+    const val MSG_P2W_SLOT_ICON: UByte = 12u
+
+    // Built-in icon binary format: [w(1), h(1), palette16(16), packedNibbles(200)] = 218 bytes
+    const val CUSTOM_ICON_W = 20
+    const val CUSTOM_ICON_H = 20
+    const val CUSTOM_ICON_PALETTE_LEN = 16
+    const val CUSTOM_ICON_BYTES = 2 + CUSTOM_ICON_PALETTE_LEN + (CUSTOM_ICON_W * CUSTOM_ICON_H / 2)
 
     // Theme modes
     const val THEME_MODE_PHONE: UByte = 0u
@@ -139,6 +149,7 @@ object LaunchpadProtocol {
         val name: String = "",
         val uuid: String = "",
         val iconId: Int = ICON_ROCKET,
+        val customIconBase64: String? = null,
     ) {
         val isConfigured: Boolean
             get() = uuid.isNotBlank() && name.isNotBlank()
@@ -167,6 +178,8 @@ object LaunchpadProtocol {
         LaunchpadPreset("Reminders", "42a07217-5491-4267-904a-d02a156752b6", ICON_NOTES, "System Apps"),
         LaunchpadPreset("Chat", "0863fc6a-66c5-4f62-ab8a-82ed00a98b5d", ICON_CHAT, "System Apps"),
         LaunchpadPreset("Watchfaces", "18e443ce-38fd-47c8-84d5-6d0c775fbe55", ICON_WATCH, "System Apps"),
+        LaunchpadPreset("TicToc", "8f3c8686-31a1-4f5f-91f5-01600c9bdc59", ICON_WATCH, "System Apps"),
+        LaunchpadPreset("Kickstart", "3af858c3-16cb-4561-91e7-f1ad2df8725f", ICON_WATCH, "System Apps"),
         LaunchpadPreset("Missed Calls", "af760190-bfc0-11e4-bb52-0800200c9a66", ICON_BELL, "System Apps"),
         LaunchpadPreset("Timeline", "426ccd53-b380-4d83-8d06-9893de3477ce", ICON_CALENDAR, "System Apps"),
         LaunchpadPreset("Timeline Past", "daae3686-bff6-4ba5-921b-262f847bb6e8", ICON_CALENDAR, "System Apps"),
@@ -179,6 +192,14 @@ object LaunchpadProtocol {
         LaunchpadPreset("Airplane", "88c28c12-7f81-42db-aaa6-14ccef6f27e5", ICON_BOLT, "Quick Toggles"),
         LaunchpadPreset("Touch Toggle", "5cc5a4e8-150d-4ec3-9afc-965e3fdec3c3", ICON_BOLT, "Quick Toggles"),
         LaunchpadPreset("Clear Notifs", "d9c0d758-54bd-45b1-99ac-2a3a889350c9", ICON_BELL, "Quick Toggles"),
+    )
+
+    val KNOWN_SYSTEM_NAMES: Map<String, String> = (
+        PRESETS.associate { it.uuid.lowercase() to it.name } + mapOf(
+            "ed429c16-f674-4220-95da-454f303f15e2" to "Notifications",
+            "8f3c8686-31a1-4f5f-91f5-01600c9bdc59" to "TicToc",
+            "3af858c3-16cb-4561-91e7-f1ad2df8725f" to "Kickstart",
+        )
     )
 
     fun defaultSlots(): List<LaunchpadSlot> = listOf(
@@ -309,6 +330,7 @@ object LaunchpadProtocol {
         val companyName: String,
         val isWatchface: Boolean,
         val suggestedIconId: Int,
+        val menuIconPngBytes: ByteArray? = null,
     )
 
     fun isValidUuid(raw: String): Boolean {
@@ -347,51 +369,157 @@ object LaunchpadProtocol {
 
     /**
      * Extracts app metadata (`uuid`, `shortName`/`longName`, `companyName`, `watchface`)
-     * from a `.pbw` ZIP stream without touching disk. Returns null on malformed ZIPs,
-     * oversized `appinfo.json` (>64 KB), missing name, or non-launchable UUIDs.
+     * AND the built-in menu icon PNG from `app_resources.pbpack` inside a `.pbw` ZIP stream
+     * in a single pass. Returns null on malformed ZIPs, oversized `appinfo.json` (>64 KB),
+     * missing name, or non-launchable UUIDs.
      */
     fun parsePbwBytes(input: InputStream): ParsedPbwApp? {
         return try {
+            var appInfoBytes: ByteArray? = null
+            var bestPbpackPriority = Int.MAX_VALUE
+            var bestPbpackBytes: ByteArray? = null
+
             ZipInputStream(input).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
                     val entryName = entry.name.replace('\\', '/').lowercase()
-                    if (!entry.isDirectory && (entryName == "appinfo.json" || entryName.endsWith("/appinfo.json"))) {
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(4096)
-                        var total = 0
-                        while (true) {
-                            val read = zip.read(buf)
-                            if (read <= 0) break
-                            total += read
-                            if (total > MAX_APPINFO_BYTES) return null
-                            out.write(buf, 0, read)
+                    if (!entry.isDirectory) {
+                        when {
+                            entryName == "appinfo.json" || entryName.endsWith("/appinfo.json") -> {
+                                appInfoBytes = readBounded(zip, MAX_APPINFO_BYTES) ?: return null
+                            }
+                            entryName == "app_resources.pbpack" || entryName.endsWith("/app_resources.pbpack") -> {
+                                val prio = pbpackPriority(entryName)
+                                if (prio < bestPbpackPriority) {
+                                    val pb = readBounded(zip, MAX_PBPACK_BYTES)
+                                    if (pb != null) {
+                                        bestPbpackPriority = prio
+                                        bestPbpackBytes = pb
+                                    }
+                                }
+                            }
                         }
-                        val obj = appInfoJson.parseToJsonElement(out.toString(Charsets.UTF_8.name())).jsonObject
-                        val uuid = obj["uuid"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        if (!isValidLaunchableUuid(uuid)) return null
-                        val shortName = obj["shortName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val longName = obj["longName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val name = shortName.ifBlank { longName }.trim()
-                        if (name.isBlank()) return null
-                        val company = obj["companyName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val isWatchface = obj["watchapp"]
-                            ?.let { runCatching { it.jsonObject["watchface"]?.jsonPrimitive?.booleanOrNull }.getOrNull() }
-                            ?: false
-                        return ParsedPbwApp(
-                            name = name,
-                            uuid = uuid.lowercase(),
-                            companyName = company,
-                            isWatchface = isWatchface,
-                            suggestedIconId = suggestIconId(name, "", isWatchface),
-                        )
                     }
                     entry = zip.nextEntry
                 }
+            }
+
+            val ai = appInfoBytes ?: return null
+            val obj = appInfoJson.parseToJsonElement(ai.toString(Charsets.UTF_8)).jsonObject
+            val uuid = obj["uuid"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (!isValidLaunchableUuid(uuid)) return null
+            val shortName = obj["shortName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val longName = obj["longName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val name = shortName.ifBlank { longName }.trim()
+            if (name.isBlank()) return null
+            val company = obj["companyName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val isWatchface = obj["watchapp"]
+                ?.let { runCatching { it.jsonObject["watchface"]?.jsonPrimitive?.booleanOrNull }.getOrNull() }
+                ?: false
+
+            val menuIconResId = findMenuIconResourceId(obj)
+            val iconPng = if (menuIconResId != null && bestPbpackBytes != null) {
+                extractPngFromPbpack(bestPbpackBytes!!, menuIconResId)
+            } else {
                 null
             }
+
+            ParsedPbwApp(
+                name = name,
+                uuid = uuid.lowercase(),
+                companyName = company,
+                isWatchface = isWatchface,
+                suggestedIconId = suggestIconId(name, "", isWatchface),
+                menuIconPngBytes = iconPng,
+            )
         } catch (_: Throwable) {
             null
         }
+    }
+
+    private const val MAX_PBPACK_BYTES = 512 * 1024
+
+    private fun pbpackPriority(entryName: String): Int = when {
+        entryName == "emery/app_resources.pbpack" -> 0
+        entryName == "basalt/app_resources.pbpack" -> 1
+        entryName == "chalk/app_resources.pbpack" -> 2
+        entryName == "diorite/app_resources.pbpack" -> 3
+        entryName == "aplite/app_resources.pbpack" -> 4
+        entryName == "app_resources.pbpack" -> 5
+        else -> 10
+    }
+
+    private fun readBounded(input: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun findMenuIconResourceId(appInfo: kotlinx.serialization.json.JsonObject): Int? {
+        val media = runCatching { appInfo["resources"]?.jsonObject?.get("media")?.jsonArray }.getOrNull()
+            ?: return null
+        var firstBitmapId: Int? = null
+        media.forEachIndexed { idx, elem ->
+            val m = runCatching { elem.jsonObject }.getOrNull() ?: return@forEachIndexed
+            val resId = idx + 1
+            val isMenuIcon = runCatching { m["menuIcon"]?.jsonPrimitive?.booleanOrNull }.getOrNull() == true
+            if (isMenuIcon) return resId
+            val type = runCatching { m["type"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+            if (firstBitmapId == null && type.equals("bitmap", ignoreCase = true)) {
+                firstBitmapId = resId
+            }
+        }
+        return firstBitmapId
+    }
+
+    private fun extractPngFromPbpack(pbpack: ByteArray, resId: Int): ByteArray? {
+        if (pbpack.size < 12 + 16) return null
+        val numFiles = readLeUInt32(pbpack, 0).toInt()
+        if (numFiles <= 0 || numFiles > 256) return null
+
+        for (i in 0 until numFiles) {
+            val entryOff = 12 + i * 16
+            if (entryOff + 16 > pbpack.size) break
+            val id = readLeUInt32(pbpack, entryOff).toInt()
+            if (id != resId) continue
+            val dataOff = readLeUInt32(pbpack, entryOff + 4).toLong()
+            val dataLen = readLeUInt32(pbpack, entryOff + 8).toLong()
+            if (dataLen < 8L || dataLen > MAX_APPINFO_BYTES.toLong() || dataOff < 0L) return null
+
+            // SDK 3+ pbpack reserves a 256-slot table (data base = 12 + 256 * 16 = 4108)
+            val bases = intArrayOf(12 + 256 * 16, 12 + numFiles * 16)
+            for (base in bases) {
+                val start = base.toLong() + dataOff
+                val end = start + dataLen
+                if (start >= 0L && end <= pbpack.size.toLong() && hasPngMagic(pbpack, start.toInt())) {
+                    return pbpack.copyOfRange(start.toInt(), end.toInt())
+                }
+            }
+            return null
+        }
+        return null
+    }
+
+    private fun readLeUInt32(buf: ByteArray, offset: Int): Long {
+        return (buf[offset].toLong() and 0xFFL) or
+            ((buf[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((buf[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((buf[offset + 3].toLong() and 0xFFL) shl 24)
+    }
+
+    private fun hasPngMagic(buf: ByteArray, offset: Int): Boolean {
+        if (offset + 4 > buf.size) return false
+        return buf[offset] == 0x89.toByte() &&
+            buf[offset + 1] == 0x50.toByte() &&
+            buf[offset + 2] == 0x4E.toByte() &&
+            buf[offset + 3] == 0x47.toByte()
     }
 }

@@ -3,6 +3,7 @@ package com.keepebble.core.launchpad
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -233,6 +234,152 @@ class LaunchpadProtocolTest {
         assertEquals("Orange", LaunchpadProtocol.findAccentPreset(0xF4).name)
         assertEquals("Pebble Orange", LaunchpadProtocol.findAccentPreset(0xF8).name)
         assertEquals("Crimson", LaunchpadProtocol.findAccentPreset(0x00).name)
+    }
+
+    @Test
+    fun `PebbleIconCodec round-trips transparent, multi-color, and strips monochrome white background`() {
+        val pixels = IntArray(LaunchpadProtocol.CUSTOM_ICON_W * LaunchpadProtocol.CUSTOM_ICON_H) { 0 }
+        // Solid orange square in center + transparent edges
+        for (y in 4 until 16) {
+            for (x in 4 until 16) {
+                pixels[y * 20 + x] = 0xFFFF5500.toInt()
+            }
+        }
+        pixels[10 * 20 + 10] = 0xFF0055FF.toInt() // cobalt center pixel
+        val encoded = PebbleIconCodec.encodeArgb20x20(pixels)
+        assertEquals(LaunchpadProtocol.CUSTOM_ICON_BYTES, encoded.size)
+        assertTrue(PebbleIconCodec.isValidCustomIcon(encoded))
+
+        val decoded = PebbleIconCodec.decodeToArgb20x20(encoded)
+        assertNotNull(decoded)
+        assertEquals(0, decoded!![0]) // transparent corner
+        assertEquals(0xFFFF5500.toInt(), decoded[5 * 20 + 5])
+        assertEquals(0xFF0055FF.toInt(), decoded[10 * 20 + 10])
+
+        // >15 distinct opaque colors should quantize cleanly into 15 palette slots
+        val rainbow = IntArray(400) { i ->
+            val r = ((i % 4) * 85)
+            val g = (((i / 4) % 4) * 85)
+            val b = (((i / 16) % 4) * 85)
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val encRainbow = PebbleIconCodec.encodeArgb20x20(rainbow)
+        assertTrue(PebbleIconCodec.isValidCustomIcon(encRainbow))
+        assertNotNull(PebbleIconCodec.decodeToArgb20x20(encRainbow))
+
+        // Monochrome black glyph on white background strips outer connected white pixels
+        val mono = IntArray(400) { 0xFFFFFFFF.toInt() }
+        for (y in 6 until 14) {
+            for (x in 6 until 14) {
+                mono[y * 20 + x] = 0xFF000000.toInt()
+            }
+        }
+        mono[10 * 20 + 10] = 0xFFFFFFFF.toInt() // interior white dot stays opaque!
+        val encMono = PebbleIconCodec.encodeArgb20x20(mono)
+        val decMono = PebbleIconCodec.decodeToArgb20x20(encMono)!!
+        assertEquals(0, decMono[0]) // corner stripped transparent
+        assertEquals(0xFF000000.toInt(), decMono[6 * 20 + 6])
+        assertEquals(0xFFFFFFFF.toInt(), decMono[10 * 20 + 10]) // inner hole preserved
+    }
+
+    @Test
+    fun `parsePbwBytes extracts menuIcon PNG from emery app_resources pbpack`() {
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03, 0x04)
+        val pbpack = ByteArray(12 + 256 * 16 + fakePng.size)
+        // numFiles = 1 (LE uint32 at offset 0)
+        pbpack[0] = 1
+        // entry 0 at offset 12: id=1, offset=0, length=fakePng.size
+        pbpack[12] = 1
+        pbpack[20] = fakePng.size.toByte()
+        System.arraycopy(fakePng, 0, pbpack, 12 + 256 * 16, fakePng.size)
+
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("appinfo.json"))
+            zip.write(
+                """
+                {
+                  "uuid": "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
+                  "shortName": "Keepebble",
+                  "companyName": "RxDev",
+                  "watchapp": { "watchface": false },
+                  "resources": {
+                    "media": [
+                      { "type": "bitmap", "name": "IMAGE_MENU_ICON", "menuIcon": true }
+                    ]
+                  }
+                }
+                """.trimIndent().toByteArray(Charsets.UTF_8),
+            )
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("emery/app_resources.pbpack"))
+            zip.write(pbpack)
+            zip.closeEntry()
+        }
+        val parsed = LaunchpadProtocol.parsePbwBytes(ByteArrayInputStream(out.toByteArray()))
+        assertNotNull(parsed)
+        assertNotNull(parsed!!.menuIconPngBytes)
+        assertArrayEquals(fakePng, parsed.menuIconPngBytes)
+    }
+
+    @Test
+    fun `PebbleAppStoreClient lookupByUuid matches exact UUID, backfills iconUrl, and skips plugins`() = runTest {
+        val server1 = MockWebServer()
+        val server2 = MockWebServer()
+        try {
+            server1.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "hits": [
+                        {"title":"OtherApp","uuid":"99999999-9999-9999-9999-999999999999","author":"X","type":"watchapp","icon_image":"https://bad"},
+                        {"title":"DataPlugin","uuid":"88888888-8888-8888-8888-888888888888","author":"X","type":"plugin","icon_image":"https://p"},
+                        {"title":"Snowy","uuid":"70c08ef8-8c80-46ac-83f7-1af4b43949cb","author":"Mathew","category":"Tools","type":"watchapp","icon_image":""}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            server2.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "hits": [
+                        {"title":"Snowy","uuid":"70C08EF8-8C80-46AC-83F7-1AF4B43949CB","author":"Mathew","type":"watchapp","icon_image":{"48x48":"https://assets2.rebble.io/snowy.png"}}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            server1.start()
+            server2.start()
+
+            val client = PebbleAppStoreClient(
+                endpoints = listOf(
+                    StoreEndpoint("Pebble", server1.url("/").toString(), "id1", "k1"),
+                    StoreEndpoint("Rebble", server2.url("/").toString(), "id2", "k2"),
+                ),
+            )
+            val resolved = client.lookupByUuid("70c08ef8-8c80-46ac-83f7-1af4b43949cb").getOrThrow()
+            assertNotNull(resolved)
+            assertEquals("Snowy", resolved!!.title)
+            assertEquals("https://assets2.rebble.io/snowy.png", resolved.iconUrl)
+
+            // Search must exclude plugin entries
+            server1.enqueue(
+                MockResponse().setBody(
+                    """{"hits":[{"title":"WeatherPlugin","uuid":"55e15682-999f-4ffa-bc43-6798e11a4b26","type":"plugin"},{"title":"Weather","uuid":"6d987d8a-bce0-4dfe-bdcc-132b13dc56d3","type":"watchapp","icon_image":"https://w.png"}]}""",
+                ),
+            )
+            server2.enqueue(MockResponse().setBody("""{"hits":[]}"""))
+            val searchHits = client.search("weather").getOrThrow()
+            assertEquals(1, searchHits.size)
+            assertEquals("Weather", searchHits[0].title)
+            assertEquals("https://w.png", searchHits[0].iconUrl)
+        } finally {
+            server1.shutdown()
+            server2.shutdown()
+        }
     }
 
     private fun buildZip(vararg entries: Pair<String, String>): ByteArray {
