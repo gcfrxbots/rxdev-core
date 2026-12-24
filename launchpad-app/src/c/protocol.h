@@ -1,0 +1,58 @@
+#pragma once
+
+#include <stdint.h>
+
+// Must match LaunchpadProtocol.kt exactly.
+#define KEY_MSG_TYPE      1
+#define KEY_SLOT_INDEX    2
+#define KEY_SLOTS_PACKED  3
+#define KEY_THEME_BG      4
+#define KEY_THEME_FG      5
+#define KEY_THEME_ACCENT  6
+#define KEY_THEME_ACCENT2 7
+#define KEY_THEME_MODE    8
+#define KEY_LAUNCH_STATUS 9
+#define KEY_TEXT          10
+
+// Watch -> Phone opcodes
+#define MSG_W2P_INIT        1
+#define MSG_W2P_LAUNCH_SLOT 2
+
+// Phone -> Watch opcodes
+#define MSG_P2W_CONFIG        10
+#define MSG_P2W_LAUNCH_RESULT 11
+
+// Theme modes
+#define THEME_MODE_PHONE      0
+#define THEME_MODE_WATCH_CASE 1
+
+// Launch status codes
+#define LAUNCH_OK  0
+#define LAUNCH_ERR 1
+
+#define SLOT_COUNT     9
+#define SLOTS_PER_ROW  3
+#define MAX_NAME_BYTES 14
+#define LAUNCH_DELAY_MS 500
+
+// 16 procedural vector icon IDs (0..15)
+#define ICON_ROCKET   0
+#define ICON_NOTES    1
+#define ICON_CAMERA   2
+#define ICON_COMPASS  3
+#define ICON_MUSIC    4
+#define ICON_ALARM    5
+#define ICON_BELL     6
+#define ICON_GEAR     7
+#define ICON_SUN      8
+#define ICON_HEART    9
+#define ICON_BOLT     10
+#define ICON_CALENDAR 11
+#define ICON_CHAT     12
+#define ICON_WATCH    13
+#define ICON_MOON     14
+#define ICON_STAR     15
+#define ICON_COUNT    16
+
+#define APPMESSAGE_INBOX_SIZE  512
+#define APPMESSAGE_OUTBOX_SIZE 128

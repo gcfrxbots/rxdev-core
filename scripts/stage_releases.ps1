@@ -3,7 +3,8 @@ param(
     [string]$Branch = "dev",
     [string]$CoreNotes = "RxDev Core release",
     [string]$KeepebbleNotes = "Keepebble watchapp release",
-    [string]$ShutterbeamNotes = "Shutterbeam watchapp release"
+    [string]$ShutterbeamNotes = "Shutterbeam watchapp release",
+    [string]$LaunchpadNotes = "Launchpad 3-button quick launcher watchapp"
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,18 +18,23 @@ if (-not (Test-Path $releasesDir)) {
 $coreApkSource = Join-Path $repoRoot "rxdev-core\app\build\outputs\apk\release\app-release.apk"
 $keepebblePbwSource = Join-Path $repoRoot "keepebble-app\build\app.pbw"
 $shutterbeamPbwSource = Join-Path $repoRoot "shutterbeam-app\build\app.pbw"
+$launchpadCandidates = Get-ChildItem -Path (Join-Path $repoRoot "launchpad-app\build") -Filter "*.pbw" -ErrorAction SilentlyContinue
+$launchpadPbwSource = if ($launchpadCandidates) { $launchpadCandidates[0].FullName } else { "" }
 
 $coreGradlePath = Join-Path $repoRoot "rxdev-core\app\build.gradle.kts"
 $keepebblePkgPath = Join-Path $repoRoot "keepebble-app\package.json"
 $shutterbeamPkgPath = Join-Path $repoRoot "shutterbeam-app\package.json"
+$launchpadPkgPath = Join-Path $repoRoot "launchpad-app\package.json"
 
 $coreDest = Join-Path $releasesDir "rxdev-core.apk"
 $keepebbleDest = Join-Path $releasesDir "keepebble.pbw"
 $shutterbeamDest = Join-Path $releasesDir "shutterbeam.pbw"
+$launchpadDest = Join-Path $releasesDir "launchpad.pbw"
 
 if (Test-Path $coreApkSource) { Copy-Item -Path $coreApkSource -Destination $coreDest -Force }
 if (Test-Path $keepebblePbwSource) { Copy-Item -Path $keepebblePbwSource -Destination $keepebbleDest -Force }
 if (Test-Path $shutterbeamPbwSource) { Copy-Item -Path $shutterbeamPbwSource -Destination $shutterbeamDest -Force }
+if ($launchpadPbwSource -and (Test-Path $launchpadPbwSource)) { Copy-Item -Path $launchpadPbwSource -Destination $launchpadDest -Force }
 
 function Get-GradleVersion([string]$path) {
     $text = Get-Content -Path $path -Raw
@@ -51,10 +57,12 @@ function Get-ArtifactMeta([string]$filePath, [string]$fileName) {
 $coreVer = Get-GradleVersion $coreGradlePath
 $keepebblePkg = Get-Content -Path $keepebblePkgPath -Raw | ConvertFrom-Json
 $shutterbeamPkg = Get-Content -Path $shutterbeamPkgPath -Raw | ConvertFrom-Json
+$launchpadPkg = Get-Content -Path $launchpadPkgPath -Raw | ConvertFrom-Json
 
 $coreMeta = Get-ArtifactMeta -filePath $coreDest -fileName "rxdev-core.apk"
 $keepebbleMeta = Get-ArtifactMeta -filePath $keepebbleDest -fileName "keepebble.pbw"
 $shutterbeamMeta = Get-ArtifactMeta -filePath $shutterbeamDest -fileName "shutterbeam.pbw"
+$launchpadMeta = Get-ArtifactMeta -filePath $launchpadDest -fileName "launchpad.pbw"
 
 $manifest = [ordered]@{
     schemaVersion = 1
@@ -95,6 +103,18 @@ $manifest = [ordered]@{
             sha256 = $shutterbeamMeta.sha256
             sizeBytes = $shutterbeamMeta.sizeBytes
             notes = $ShutterbeamNotes
+        },
+        [ordered]@{
+            id = "launchpad"
+            name = [string]$launchpadPkg.pebble.displayName
+            watchappUuid = [string]$launchpadPkg.pebble.uuid
+            version = [string]$launchpadPkg.version
+            platforms = @($launchpadPkg.pebble.targetPlatforms)
+            file = "launchpad.pbw"
+            downloadUrl = $launchpadMeta.downloadUrl
+            sha256 = $launchpadMeta.sha256
+            sizeBytes = $launchpadMeta.sizeBytes
+            notes = $LaunchpadNotes
         }
     )
 }
@@ -108,3 +128,4 @@ Write-Host "Staged releases in $releasesDir ($Branch)"
 Write-Host "  rxdev-core.apk v$($coreVer.versionName) ($($coreVer.versionCode)) sha256=$($coreMeta.sha256)"
 Write-Host "  keepebble.pbw v$($keepebblePkg.version) sha256=$($keepebbleMeta.sha256)"
 Write-Host "  shutterbeam.pbw v$($shutterbeamPkg.version) sha256=$($shutterbeamMeta.sha256)"
+Write-Host "  launchpad.pbw v$($launchpadPkg.version) sha256=$($launchpadMeta.sha256)"

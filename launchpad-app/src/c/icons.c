@@ -1,0 +1,451 @@
+#include "icons.h"
+#include "protocol.h"
+
+static void draw_poly(GContext *ctx, const GPoint *pts, uint32_t count,
+                      int16_t cx, int16_t cy, GColor fill, GColor stroke, uint8_t sw) {
+  GPathInfo info = { .num_points = count, .points = (GPoint *)pts };
+  GPath *p = gpath_create(&info);
+  if (!p) return;
+  gpath_move_to(p, GPoint(cx, cy));
+  if (!gcolor_equal(fill, GColorClear)) {
+    graphics_context_set_fill_color(ctx, fill);
+    gpath_draw_filled(ctx, p);
+  }
+  if (!gcolor_equal(stroke, GColorClear) && sw > 0) {
+    graphics_context_set_stroke_color(ctx, stroke);
+    graphics_context_set_stroke_width(ctx, sw);
+    gpath_draw_outline(ctx, p);
+  }
+  gpath_destroy(p);
+}
+
+static int16_t sc(int16_t r, int16_t pct) {
+  return (int16_t)((r * pct) / 100);
+}
+
+static void draw_spark_cross(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColor col) {
+  if (arm < 1) return;
+  graphics_context_set_stroke_color(ctx, col);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_line(ctx, GPoint(x - arm, y), GPoint(x + arm, y));
+  graphics_draw_line(ctx, GPoint(x, y - arm), GPoint(x, y + arm));
+}
+
+void launchpad_draw_icon(GContext *ctx, uint8_t icon_id, int16_t cx, int16_t cy,
+                         int16_t r, GColor stroke, GColor fill, GColor accent,
+                         uint8_t micro_pop_pct) {
+  if (r < 4) {
+    graphics_context_set_fill_color(ctx, stroke);
+    graphics_fill_circle(ctx, GPoint(cx, cy), (r < 2) ? 2 : r);
+    return;
+  }
+
+  uint8_t sw = (r >= 24) ? 3 : 2;
+  uint8_t mp = (micro_pop_pct > 100) ? 100 : micro_pop_pct;
+  int16_t pop = (int16_t)((sc(r, 24) * mp) / 100);
+
+  graphics_context_set_stroke_color(ctx, stroke);
+  graphics_context_set_fill_color(ctx, fill);
+  graphics_context_set_stroke_width(ctx, sw);
+
+  switch (icon_id) {
+    case ICON_ROCKET: {
+      GPoint fins[3] = {
+        { (int16_t)-sc(r, 72), sc(r, 48) },
+        { (int16_t)-sc(r, 32), (int16_t)-sc(r, 4) },
+        { (int16_t)-sc(r, 24), sc(r, 40) },
+      };
+      draw_poly(ctx, fins, 3, cx, cy, accent, stroke, sw);
+      GPoint finr[3] = {
+        { sc(r, 72), sc(r, 48) },
+        { sc(r, 32), (int16_t)-sc(r, 4) },
+        { sc(r, 24), sc(r, 40) },
+      };
+      draw_poly(ctx, finr, 3, cx, cy, accent, stroke, sw);
+      GPoint body[5] = {
+        { 0, (int16_t)-sc(r, 86) },
+        { sc(r, 38), (int16_t)-sc(r, 26) },
+        { sc(r, 34), sc(r, 46) },
+        { (int16_t)-sc(r, 34), sc(r, 46) },
+        { (int16_t)-sc(r, 38), (int16_t)-sc(r, 26) },
+      };
+      draw_poly(ctx, body, 5, cx, cy, fill, stroke, sw);
+      // Cute porthole
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, GPoint(cx, (int16_t)(cy - sc(r, 20))), sc(r, 18));
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_draw_circle(ctx, GPoint(cx, (int16_t)(cy - sc(r, 20))), sc(r, 18));
+      // Staggered micro-pop flame puff
+      if (mp > 10) {
+        int16_t fl = (int16_t)(sc(r, 30) + pop);
+        GPoint flame[3] = {
+          { (int16_t)-sc(r, 20), sc(r, 52) },
+          { 0, (int16_t)(sc(r, 52) + fl) },
+          { sc(r, 20), sc(r, 52) },
+        };
+        draw_poly(ctx, flame, 3, cx, cy, accent, stroke, 1);
+      }
+      break;
+    }
+
+    case ICON_NOTES: {
+      int16_t w = sc(r, 146);
+      int16_t h = sc(r, 174);
+      GRect pad = GRect(cx - w / 2, cy - h / 2 + sc(r, 10), w, h);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_rect(ctx, pad, 3, GCornersAll);
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_context_set_stroke_width(ctx, sw);
+      graphics_draw_round_rect(ctx, pad, 3);
+      // Top clip pill in accent
+      GRect clip = GRect(cx - sc(r, 34), pad.origin.y - sc(r, 18), sc(r, 68), sc(r, 32));
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_rect(ctx, clip, 3, GCornersAll);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_round_rect(ctx, clip, 3);
+      // Crisp 1px checklist lines inside pad
+      graphics_context_set_stroke_width(ctx, 1);
+      for (int i = 0; i < 3; i++) {
+        int16_t ly = (int16_t)(pad.origin.y + sc(r, 56 + i * 42));
+        int16_t line_w = (i == 2 && mp > 0) ? (int16_t)(sc(r, 20) + (sc(r, 40) * mp) / 100) : sc(r, 60);
+        graphics_context_set_fill_color(ctx, (i == 0 && mp > 30) ? accent : stroke);
+        graphics_fill_circle(ctx, GPoint(pad.origin.x + sc(r, 30), ly), (r >= 24) ? 2 : 1);
+        graphics_context_set_stroke_color(ctx, stroke);
+        graphics_draw_line(ctx, GPoint(pad.origin.x + sc(r, 52), ly),
+                           GPoint(pad.origin.x + sc(r, 52) + line_w, ly));
+      }
+      break;
+    }
+
+    case ICON_CAMERA: {
+      int16_t w = sc(r, 188);
+      int16_t h = sc(r, 126);
+      GRect body = GRect(cx - w / 2, cy - h / 2 + sc(r, 14), w, h);
+      // Crisp top viewfinder hump
+      GRect hump = GRect(cx - sc(r, 42), body.origin.y - sc(r, 28), sc(r, 84), sc(r, 30));
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_rect(ctx, hump, 2, GCornersTop);
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_context_set_stroke_width(ctx, sw);
+      graphics_draw_round_rect(ctx, hump, 2);
+      // Crisp rectangular camera body (corners 3px so it never reads like an oval eye)
+      graphics_fill_rect(ctx, body, 3, GCornersAll);
+      graphics_draw_round_rect(ctx, body, 3);
+      // Accent flash dot (top-right corner)
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_rect(ctx, GRect(body.origin.x + w - sc(r, 44), body.origin.y + sc(r, 16), sc(r, 24), sc(r, 16)), 1, GCornersAll);
+      // Clean centered lens
+      int16_t lr = sc(r, 38);
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, GPoint(cx, body.origin.y + h / 2 + sc(r, 4)), lr);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_circle(ctx, GPoint(cx, body.origin.y + h / 2 + sc(r, 4)), lr);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(cx - sc(r, 10), body.origin.y + h / 2 - sc(r, 6)),
+                           (sc(r, 10) < 2) ? 2 : sc(r, 10));
+      if (mp > 20) {
+        draw_spark_cross(ctx, body.origin.x + w - sc(r, 10), body.origin.y - sc(r, 18),
+                         (int16_t)(2 + (pop * 2) / 5), accent);
+      }
+      break;
+    }
+
+    case ICON_COMPASS: {
+      // Cute Skyrim-inspired diamond compass star
+      int16_t cr = sc(r, 82);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(cx, cy), cr);
+      graphics_draw_circle(ctx, GPoint(cx, cy), cr);
+      int16_t tilt = (mp > 0 && mp < 85) ? (int16_t)(((mp % 40) < 20 ? 1 : -1) * sc(r, 14)) : 0;
+      GPoint top[3] = {
+        { tilt, (int16_t)-sc(r, 62) },
+        { sc(r, 22), 0 },
+        { (int16_t)-sc(r, 22), 0 },
+      };
+      draw_poly(ctx, top, 3, cx, cy, accent, stroke, 1);
+      GPoint bot[3] = {
+        { (int16_t)-tilt, sc(r, 62) },
+        { sc(r, 22), 0 },
+        { (int16_t)-sc(r, 22), 0 },
+      };
+      draw_poly(ctx, bot, 3, cx, cy, fill, stroke, 1);
+      graphics_context_set_fill_color(ctx, stroke);
+      graphics_fill_circle(ctx, GPoint(cx, cy), (r >= 24) ? 3 : 2);
+      break;
+    }
+
+    case ICON_MUSIC: {
+      // Chunky beamed double eighth note
+      int16_t lx = (int16_t)(cx - sc(r, 34));
+      int16_t rx = (int16_t)(cx + sc(r, 34));
+      int16_t hy = (int16_t)(cy + sc(r, 42));
+      int16_t ty = (int16_t)(cy - sc(r, 56));
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_context_set_stroke_width(ctx, sw + 1);
+      graphics_draw_line(ctx, GPoint(lx + sc(r, 14), hy), GPoint(lx + sc(r, 14), ty + sc(r, 10)));
+      graphics_draw_line(ctx, GPoint(rx + sc(r, 14), hy - sc(r, 14)), GPoint(rx + sc(r, 14), ty));
+      GPoint beam[4] = {
+        { (int16_t)(lx + sc(r, 10) - cx), (int16_t)(ty + sc(r, 10) - cy) },
+        { (int16_t)(rx + sc(r, 16) - cx), (int16_t)(ty - cy) },
+        { (int16_t)(rx + sc(r, 16) - cx), (int16_t)(ty + sc(r, 22) - cy) },
+        { (int16_t)(lx + sc(r, 10) - cx), (int16_t)(ty + sc(r, 32) - cy) },
+      };
+      draw_poly(ctx, beam, 4, cx, cy, accent, stroke, 1);
+      graphics_context_set_fill_color(ctx, stroke);
+      graphics_fill_circle(ctx, GPoint(lx, hy), sc(r, 22));
+      graphics_fill_circle(ctx, GPoint(rx, (int16_t)(hy - sc(r, 14))), sc(r, 22));
+      if (mp > 25) {
+        graphics_context_set_stroke_color(ctx, accent);
+        graphics_context_set_stroke_width(ctx, 2);
+        int16_t wy = (int16_t)(ty - sc(r, 12) - pop / 3);
+        graphics_draw_line(ctx, GPoint(cx - sc(r, 18), wy), GPoint(cx - sc(r, 6), wy - 3));
+        graphics_draw_line(ctx, GPoint(cx + sc(r, 8), wy - 4), GPoint(cx + sc(r, 22), wy - 1));
+      }
+      break;
+    }
+
+    case ICON_ALARM: {
+      int16_t cr = sc(r, 64);
+      int16_t wiggle = (mp > 0 && mp < 70) ? ((mp & 8) ? 2 : -2) : 0;
+      int16_t ax = (int16_t)(cx + wiggle);
+      // Cute top bells
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, GPoint(ax - sc(r, 48), cy - sc(r, 54)), sc(r, 22));
+      graphics_draw_circle(ctx, GPoint(ax - sc(r, 48), cy - sc(r, 54)), sc(r, 22));
+      graphics_fill_circle(ctx, GPoint(ax + sc(r, 48), cy - sc(r, 54)), sc(r, 22));
+      graphics_draw_circle(ctx, GPoint(ax + sc(r, 48), cy - sc(r, 54)), sc(r, 22));
+      // Feet
+      graphics_draw_line(ctx, GPoint(ax - sc(r, 34), cy + sc(r, 52)), GPoint(ax - sc(r, 50), cy + sc(r, 74)));
+      graphics_draw_line(ctx, GPoint(ax + sc(r, 34), cy + sc(r, 52)), GPoint(ax + sc(r, 50), cy + sc(r, 74)));
+      // Face
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(ax, cy), cr);
+      graphics_draw_circle(ctx, GPoint(ax, cy), cr);
+      // Hands
+      graphics_draw_line(ctx, GPoint(ax, cy), GPoint(ax, cy - sc(r, 38)));
+      graphics_draw_line(ctx, GPoint(ax, cy), GPoint(ax + sc(r, 28), cy + sc(r, 12)));
+      break;
+    }
+
+    case ICON_BELL: {
+      int16_t swig = (mp > 0 && mp < 70) ? ((mp & 8) ? 2 : -2) : 0;
+      GPoint bell[6] = {
+        { 0, (int16_t)-sc(r, 70) },
+        { sc(r, 42), (int16_t)-sc(r, 38) },
+        { sc(r, 52), sc(r, 24) },
+        { sc(r, 74), sc(r, 48) },
+        { (int16_t)-sc(r, 74), sc(r, 48) },
+        { (int16_t)-sc(r, 52), sc(r, 24) },
+      };
+      draw_poly(ctx, bell, 6, (int16_t)(cx + swig), cy, fill, stroke, sw);
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, GPoint(cx - swig, cy + sc(r, 62)), sc(r, 18));
+      graphics_draw_circle(ctx, GPoint(cx - swig, cy + sc(r, 62)), sc(r, 18));
+      graphics_context_set_fill_color(ctx, stroke);
+      graphics_fill_circle(ctx, GPoint(cx + swig, cy - sc(r, 78)), sc(r, 12));
+      if (mp > 25) {
+        graphics_context_set_stroke_color(ctx, accent);
+        graphics_draw_line(ctx, GPoint(cx - sc(r, 74), cy - sc(r, 22)), GPoint(cx - sc(r, 82) - pop / 3, cy - sc(r, 34)));
+        graphics_draw_line(ctx, GPoint(cx + sc(r, 74), cy - sc(r, 22)), GPoint(cx + sc(r, 82) + pop / 3, cy - sc(r, 34)));
+      }
+      break;
+    }
+
+    case ICON_GEAR: {
+      int16_t teeth = 8;
+      int16_t outer = sc(r, 92);
+      int16_t mid = sc(r, 58);
+      int32_t rot = (mp > 0) ? ((TRIG_MAX_ANGLE / 16) * mp) / 100 : 0;
+      for (int i = 0; i < teeth; i++) {
+        int32_t a = rot + (TRIG_MAX_ANGLE * i) / teeth;
+        int16_t tx = (int16_t)(cx + (cos_lookup(a) * outer) / TRIG_MAX_RATIO);
+        int16_t ty = (int16_t)(cy + (sin_lookup(a) * outer) / TRIG_MAX_RATIO);
+        graphics_context_set_stroke_color(ctx, stroke);
+        graphics_context_set_stroke_width(ctx, (r >= 24) ? 6 : 3);
+        graphics_draw_line(ctx, GPoint(cx, cy), GPoint(tx, ty));
+      }
+      graphics_context_set_fill_color(ctx, stroke);
+      graphics_fill_circle(ctx, GPoint(cx, cy), mid);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(cx, cy), sc(r, 42));
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, GPoint(cx, cy), sc(r, 24));
+      break;
+    }
+
+    case ICON_SUN: {
+      int16_t core = sc(r, 44);
+      int16_t ray0 = sc(r, 62);
+      int16_t ray1 = (int16_t)(sc(r, 82) + pop / 2);
+      graphics_context_set_stroke_color(ctx, accent);
+      graphics_context_set_stroke_width(ctx, sw);
+      for (int i = 0; i < 8; i++) {
+        int32_t a = (TRIG_MAX_ANGLE * i) / 8;
+        int16_t x0 = (int16_t)(cx + (cos_lookup(a) * ray0) / TRIG_MAX_RATIO);
+        int16_t y0 = (int16_t)(cy + (sin_lookup(a) * ray0) / TRIG_MAX_RATIO);
+        int16_t x1 = (int16_t)(cx + (cos_lookup(a) * ray1) / TRIG_MAX_RATIO);
+        int16_t y1 = (int16_t)(cy + (sin_lookup(a) * ray1) / TRIG_MAX_RATIO);
+        graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x1, y1));
+      }
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(cx, cy), core);
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_draw_circle(ctx, GPoint(cx, cy), core);
+      // Cute happy smile!
+      if (r >= 13) {
+        graphics_context_set_fill_color(ctx, stroke);
+        graphics_fill_circle(ctx, GPoint(cx - sc(r, 15), cy - sc(r, 8)), 1);
+        graphics_fill_circle(ctx, GPoint(cx + sc(r, 15), cy - sc(r, 8)), 1);
+        graphics_draw_line(ctx, GPoint(cx - sc(r, 12), cy + sc(r, 12)), GPoint(cx + sc(r, 12), cy + sc(r, 12)));
+      }
+      break;
+    }
+
+    case ICON_HEART: {
+      int16_t beat = (mp > 15 && mp < 55) ? sc(r, 14) : 0;
+      int16_t hr = (int16_t)(r + beat);
+      int16_t lr = sc(hr, 38);
+      int16_t lx = (int16_t)(cx - sc(hr, 34));
+      int16_t rx = (int16_t)(cx + sc(hr, 34));
+      int16_t ly = (int16_t)(cy - sc(hr, 22));
+      int16_t bw = (int16_t)(lr + 1);
+      // Outer crisp stroke silhouette
+      graphics_context_set_fill_color(ctx, stroke);
+      graphics_fill_circle(ctx, GPoint(lx, ly), (int16_t)(lr + 2));
+      graphics_fill_circle(ctx, GPoint(rx, ly), (int16_t)(lr + 2));
+      GPoint tri_out[3] = {
+        { (int16_t)-(sc(hr, 34) + bw + 1), (int16_t)-sc(hr, 4) },
+        { (int16_t)(sc(hr, 34) + bw + 1),  (int16_t)-sc(hr, 4) },
+        { 0, sc(hr, 78) },
+      };
+      draw_poly(ctx, tri_out, 3, cx, cy, stroke, GColorClear, 0);
+      // Clean inner filled heart
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, GPoint(lx, ly), lr);
+      graphics_fill_circle(ctx, GPoint(rx, ly), lr);
+      GPoint tri_in[3] = {
+        { (int16_t)-(sc(hr, 34) + lr - 1), (int16_t)-sc(hr, 6) },
+        { (int16_t)(sc(hr, 34) + lr - 1),  (int16_t)-sc(hr, 6) },
+        { 0, sc(hr, 66) },
+      };
+      draw_poly(ctx, tri_in, 3, cx, cy, accent, GColorClear, 0);
+      // Cute specular glint
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(lx - sc(hr, 8), ly - sc(hr, 10)),
+                           (sc(hr, 10) < 2) ? 2 : sc(hr, 10));
+      break;
+    }
+
+    case ICON_BOLT: {
+      GPoint bolt[6] = {
+        { sc(r, 14), (int16_t)-sc(r, 82) },
+        { (int16_t)-sc(r, 56), sc(r, 8) },
+        { (int16_t)-sc(r, 4), sc(r, 8) },
+        { (int16_t)-sc(r, 18), sc(r, 82) },
+        { sc(r, 58), (int16_t)-sc(r, 14) },
+        { sc(r, 4), (int16_t)-sc(r, 14) },
+      };
+      draw_poly(ctx, bolt, 6, cx, cy, accent, stroke, sw);
+      if (mp > 30) {
+        draw_spark_cross(ctx, cx + sc(r, 62), cy - sc(r, 52), (int16_t)(2 + pop / 3), stroke);
+      }
+      break;
+    }
+
+    case ICON_CALENDAR: {
+      int16_t w = sc(r, 150);
+      int16_t h = sc(r, 138);
+      GRect box = GRect(cx - w / 2, cy - h / 2 + sc(r, 10), w, h);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_rect(ctx, box, 4, GCornersAll);
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_rect(ctx, GRect(box.origin.x, box.origin.y, w, sc(r, 42)), 4, GCornersTop);
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_draw_round_rect(ctx, box, 4);
+      // Binding rings
+      graphics_draw_line(ctx, GPoint(cx - sc(r, 34), box.origin.y - sc(r, 14)), GPoint(cx - sc(r, 34), box.origin.y + sc(r, 14)));
+      graphics_draw_line(ctx, GPoint(cx + sc(r, 34), box.origin.y - sc(r, 14)), GPoint(cx + sc(r, 34), box.origin.y + sc(r, 14)));
+      // Cute date dot
+      graphics_context_set_fill_color(ctx, (mp > 30) ? accent : stroke);
+      graphics_fill_rect(ctx, GRect(cx - sc(r, 18), cy + sc(r, 14), sc(r, 36), sc(r, 28)), 2, GCornersAll);
+      break;
+    }
+
+    case ICON_CHAT: {
+      int16_t w = sc(r, 160);
+      int16_t h = sc(r, 114);
+      GRect bubble = GRect(cx - w / 2, cy - h / 2 - sc(r, 12), w, h);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_rect(ctx, bubble, 6, GCornersAll);
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_draw_round_rect(ctx, bubble, 6);
+      GPoint tail[3] = {
+        { (int16_t)(bubble.origin.x + sc(r, 34) - cx), (int16_t)(bubble.origin.y + h - 2 - cy) },
+        { (int16_t)(bubble.origin.x + sc(r, 72) - cx), (int16_t)(bubble.origin.y + h - 2 - cy) },
+        { (int16_t)(bubble.origin.x + sc(r, 22) - cx), (int16_t)(bubble.origin.y + h + sc(r, 36) - cy) },
+      };
+      draw_poly(ctx, tail, 3, cx, cy, fill, stroke, sw);
+      // 3 staggered typing dots
+      for (int i = 0; i < 3; i++) {
+        int16_t dx = (int16_t)(cx + (i - 1) * sc(r, 38));
+        int16_t dy = (int16_t)(bubble.origin.y + h / 2);
+        bool hop = (mp > (uint8_t)(i * 25) && mp < (uint8_t)(i * 25 + 30));
+        if (hop) dy = (int16_t)(dy - 2);
+        graphics_context_set_fill_color(ctx, (i == 1 && mp > 40) ? accent : stroke);
+        graphics_fill_circle(ctx, GPoint(dx, dy), (r >= 24) ? 4 : 2);
+      }
+      break;
+    }
+
+    case ICON_WATCH: {
+      int16_t sw_w = sc(r, 66);
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_rect(ctx, GRect(cx - sw_w / 2, cy - sc(r, 82), sw_w, sc(r, 164)), 3, GCornersAll);
+      graphics_draw_round_rect(ctx, GRect(cx - sw_w / 2, cy - sc(r, 82), sw_w, sc(r, 164)), 3);
+      int16_t fw = sc(r, 114);
+      int16_t fh = sc(r, 116);
+      GRect face = GRect(cx - fw / 2, cy - fh / 2, fw, fh);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_rect(ctx, face, 6, GCornersAll);
+      graphics_draw_round_rect(ctx, face, 6);
+      graphics_draw_line(ctx, GPoint(cx, cy), GPoint(cx, cy - sc(r, 28)));
+      graphics_draw_line(ctx, GPoint(cx, cy), GPoint(cx + sc(r, 24), cy + sc(r, 6)));
+      break;
+    }
+
+    case ICON_MOON: {
+      int16_t mr = sc(r, 68);
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, GPoint(cx - sc(r, 6), cy + sc(r, 4)), mr);
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_draw_circle(ctx, GPoint(cx - sc(r, 6), cy + sc(r, 4)), mr);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(cx + sc(r, 26), cy - sc(r, 18)), sc(r, 56));
+      if (mp > 20) {
+        draw_spark_cross(ctx, cx + sc(r, 52), cy - sc(r, 46), (int16_t)(2 + pop / 3), stroke);
+        graphics_context_set_fill_color(ctx, stroke);
+        graphics_fill_circle(ctx, GPoint(cx + sc(r, 26), cy - sc(r, 58)), 2);
+      }
+      break;
+    }
+
+    case ICON_STAR:
+    default: {
+      GPoint star[10];
+      int16_t outer = (int16_t)(sc(r, 82) + pop / 4);
+      int16_t inner = sc(r, 38);
+      for (int i = 0; i < 10; i++) {
+        int32_t a = -TRIG_MAX_ANGLE / 4 + (TRIG_MAX_ANGLE * i) / 10;
+        int16_t rad = (i & 1) ? inner : outer;
+        star[i].x = (int16_t)((cos_lookup(a) * rad) / TRIG_MAX_RATIO);
+        star[i].y = (int16_t)((sin_lookup(a) * rad) / TRIG_MAX_RATIO);
+      }
+      draw_poly(ctx, star, 10, cx, cy, accent, stroke, sw);
+      if (mp > 35) {
+        graphics_context_set_fill_color(ctx, fill);
+        graphics_fill_circle(ctx, GPoint(cx, cy), (r >= 24) ? 4 : 2);
+      }
+      break;
+    }
+  }
+}

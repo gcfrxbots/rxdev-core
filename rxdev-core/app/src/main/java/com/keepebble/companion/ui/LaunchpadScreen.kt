@@ -1,0 +1,1300 @@
+package com.keepebble.companion.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.keepebble.companion.core.LaunchpadAppOption
+import com.keepebble.companion.core.LaunchpadUiState
+import com.keepebble.companion.core.PebbleModuleSummary
+import com.keepebble.companion.launchpad.LaunchpadPreferences
+import com.keepebble.companion.launchpad.SavedWatchapp
+import com.keepebble.core.launchpad.LaunchpadProtocol
+import com.keepebble.core.launchpad.LaunchpadProtocol.LaunchpadSlot
+import com.keepebble.core.launchpad.StoreSearchHit
+import io.rebble.pebblekit2.model.ConnectedWatch
+import io.rebble.pebblekit2.model.Watchapp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private enum class PickerTab(val label: String) {
+    MY_APPS("My Apps"),
+    STORE("Store"),
+    SYSTEM("System"),
+    CUSTOM("Custom"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LaunchpadScreen(
+    summary: PebbleModuleSummary?,
+    state: LaunchpadUiState,
+    connectedWatch: ConnectedWatch?,
+    onBack: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onThemeSourceChange: (String) -> Unit,
+    onUpdateSlot: (Int, LaunchpadSlot, String, String, Boolean) -> Unit,
+    onClearSlot: (Int) -> Unit,
+    onResetDefaults: () -> Unit,
+    onPushConfig: () -> Unit,
+    onLaunchWatchapp: () -> Unit,
+    onTestLaunchSlot: (Int) -> Unit,
+    onTestLaunchUuid: (String, String) -> Unit,
+    onCaptureActiveApp: (ConnectedWatch?) -> Unit,
+    onClearCapturedApp: () -> Unit,
+    onSetLearnMode: (Boolean) -> Unit,
+    onImportPbwUris: (List<Uri>, Boolean) -> Unit,
+    onClearImportedApp: () -> Unit,
+    onRemoveSavedApp: (String) -> Unit,
+    onStoreQueryChange: (String) -> Unit,
+    onClearStoreSearch: () -> Unit,
+) {
+    var editingSlotIdx by remember { mutableStateOf<Int?>(null) }
+
+    val multiPbwLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) onImportPbwUris(uris, false)
+    }
+
+    val singlePbwLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) onImportPbwUris(listOf(uri), true)
+    }
+
+    Scaffold(
+        containerColor = RxBgDark,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Launchpad", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Text(
+                            text = summary?.detailMetric ?: "3-button quick launcher",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = RxTextPrimary,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = RxCharcoal),
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Spacer(Modifier.height(4.dp)) }
+
+            // Module status & actions
+            item {
+                LaunchpadCard(borderColor = if (state.settings.enabled) RxRedDeep else RxBorder) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(RxRedContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.RocketLaunch, contentDescription = null, tint = RxRedBright)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Launchpad Bridge", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                                Text(
+                                    text = "Press UP/SELECT/DOWN 1–3×, auto-launches after 500ms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxTextSecondary,
+                                )
+                            }
+                            Switch(
+                                checked = state.settings.enabled,
+                                onCheckedChange = onToggleEnabled,
+                                colors = SwitchDefaults.colors(checkedTrackColor = RxRed),
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onLaunchWatchapp,
+                                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Open on Watch", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onPushConfig,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Push Sync", maxLines = 1)
+                            }
+                        }
+
+                        state.lastStatusNote?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxActiveGreen,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Inherited Color Theme selector + live Pebble 64-color swatch preview
+            item {
+                LaunchpadCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("COLOR THEME", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = RxRedBright)
+                        Text(
+                            text = "Quantized to Pebble 64-color and synced live to Launchpad.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                LaunchpadPreferences.THEME_SYSTEM to "System Theme",
+                                LaunchpadPreferences.THEME_RXDEV to "RxDev",
+                                LaunchpadPreferences.THEME_WATCH_CASE to "Watch Case",
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = state.settings.themeSource == key,
+                                    onClick = { onThemeSourceChange(key) },
+                                    label = { Text(label, maxLines = 1) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = RxRedContainer,
+                                        selectedLabelColor = RxTextPrimary,
+                                    ),
+                                )
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ThemeSwatch("BG", Color(state.resolvedTheme.bgArgb))
+                            ThemeSwatch("FG", Color(state.resolvedTheme.fgArgb))
+                            ThemeSwatch("Rail", Color(state.resolvedTheme.accentArgb))
+                            ThemeSwatch("Accent", Color(state.resolvedTheme.accent2Argb))
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = state.resolvedTheme.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RxTextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3 Button Row Cards (UP, SELECT, DOWN — 3 slots each = 9 apps)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "BUTTON SLOTS (9 APPS)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = RxRedBright,
+                    )
+                    TextButton(onClick = onResetDefaults) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset Defaults")
+                    }
+                }
+            }
+
+            val rowLabels = listOf("UP Button (Top)", "SELECT Button (Middle)", "DOWN Button (Bottom)")
+            items(3) { row ->
+                val base = row * 3
+                LaunchpadCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(rowLabels[row], fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (col in 0 until 3) {
+                                val slotIdx = base + col
+                                val slot = state.settings.slots.getOrNull(slotIdx) ?: LaunchpadSlot()
+                                SlotTile(
+                                    pressLabel = "${col + 1}×",
+                                    slot = slot,
+                                    accentColor = Color(state.resolvedTheme.accentArgb),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        onClearCapturedApp()
+                                        onClearImportedApp()
+                                        onClearStoreSearch()
+                                        editingSlotIdx = slotIdx
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Watchapp Library (installed & third-party apps)
+            item {
+                LaunchpadCard(
+                    borderColor = if (state.learnModeActive) RxRedBright else RxBorder,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "WATCHAPP LIBRARY (INSTALLED & THIRD-PARTY)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = RxRedBright,
+                        )
+                        Text(
+                            text = "PebbleKit only reports the currently open watchapp, so installed third-party apps can be learned automatically as you open them on your watch, imported from .pbw files, or searched in the Pebble & Rebble App Store inside any slot.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.learnModeActive) {
+                                Button(
+                                    onClick = { onSetLearnMode(false) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Default.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Stop Learning", maxLines = 1)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onSetLearnMode(true) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Default.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Learn from Watch", maxLines = 1)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { multiPbwLauncher.launch(arrayOf("*/*")) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Import .pbw", maxLines = 1)
+                            }
+                        }
+
+                        if (state.learnModeActive) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = RxRedContainer,
+                                border = BorderStroke(1.dp, RxRedBright),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = RxRedBright,
+                                    )
+                                    Text(
+                                        text = if (state.lastLearnedName != null) {
+                                            "Listening — open any app on your Pebble (${state.learnedCount} learned, last: ${state.lastLearnedName})"
+                                        } else {
+                                            "Listening on watch — open any app on your Pebble (${state.learnedCount} learned)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RxTextPrimary,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.settings.savedApps.isEmpty()) {
+                            Text(
+                                text = "No third-party apps saved yet. Open apps on your Pebble while RxDev Core is open, tap Learn from Watch, or import a .pbw file.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
+                        } else {
+                            HorizontalDivider(color = RxBorder)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                state.settings.savedApps.forEach { app ->
+                                    SavedAppLibraryRow(
+                                        app = app,
+                                        accentColor = Color(state.resolvedTheme.accentArgb),
+                                        onRemove = { onRemoveSavedApp(app.uuid) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+
+    editingSlotIdx?.let { slotIdx ->
+        val existing = state.settings.slots.getOrNull(slotIdx) ?: LaunchpadSlot()
+        val rowName = when (slotIdx / 3) {
+            0 -> "UP"
+            1 -> "SELECT"
+            else -> "DOWN"
+        }
+        EditSlotDialog(
+            title = "$rowName Button · Press ${(slotIdx % 3) + 1}×",
+            initial = existing,
+            state = state,
+            accentColor = Color(state.resolvedTheme.accentArgb),
+            canCapture = connectedWatch != null,
+            onCapture = { onCaptureActiveApp(connectedWatch) },
+            onImportSinglePbw = { singlePbwLauncher.launch(arrayOf("*/*")) },
+            onClearImportedApp = onClearImportedApp,
+            onStoreQueryChange = onStoreQueryChange,
+            onTestLaunchUuid = onTestLaunchUuid,
+            onClear = {
+                onClearSlot(slotIdx)
+                onClearCapturedApp()
+                onClearImportedApp()
+                onClearStoreSearch()
+                editingSlotIdx = null
+            },
+            onDismiss = {
+                onClearCapturedApp()
+                onClearImportedApp()
+                onClearStoreSearch()
+                editingSlotIdx = null
+            },
+            onSave = { updated, source, author, isWatchface ->
+                onUpdateSlot(slotIdx, updated, source, author, isWatchface)
+                onClearCapturedApp()
+                onClearImportedApp()
+                onClearStoreSearch()
+                editingSlotIdx = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun SavedAppLibraryRow(
+    app: SavedWatchapp,
+    accentColor: Color,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = RxBgDark,
+        border = BorderStroke(1.dp, RxBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LaunchpadPreviewIcon(
+                iconId = app.iconId,
+                size = 24.dp,
+                stroke = RxTextPrimary,
+                accent = accentColor,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = app.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RxTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val badge = sourceLabel(app.source) + if (app.isWatchface) " · Watchface" else ""
+                val detail = if (app.author.isNotBlank()) "$badge · ${app.author}" else badge
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RxTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Remove ${app.name}",
+                    tint = RxTextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun sourceLabel(source: String): String = when (source) {
+    SavedWatchapp.SOURCE_WATCH -> "On Watch"
+    SavedWatchapp.SOURCE_PBW -> ".pbw"
+    SavedWatchapp.SOURCE_STORE -> "Store"
+    else -> "Custom"
+}
+
+@Composable
+private fun LaunchpadCard(
+    modifier: Modifier = Modifier,
+    borderColor: Color = RxBorder,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = RxCharcoal,
+        border = BorderStroke(1.dp, borderColor),
+        content = content,
+    )
+}
+
+@Composable
+private fun ThemeSwatch(label: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(1.dp, RxBorder, CircleShape),
+        )
+        Text(label, style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+    }
+}
+
+@Composable
+private fun SlotTile(
+    pressLabel: String,
+    slot: LaunchpadSlot,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = if (slot.isConfigured) RxCharcoalElevated else RxBgDark,
+        border = BorderStroke(1.dp, if (slot.isConfigured) accentColor.copy(alpha = 0.65f) else RxBorder),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = pressLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (slot.isConfigured) RxRedBright else RxTextSecondary,
+                fontWeight = FontWeight.Bold,
+            )
+            if (slot.isConfigured) {
+                LaunchpadPreviewIcon(
+                    iconId = slot.iconId,
+                    size = 28.dp,
+                    stroke = RxTextPrimary,
+                    accent = accentColor,
+                )
+                Text(
+                    text = slot.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RxTextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Box(
+                    modifier = Modifier.size(28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Empty slot", tint = RxTextSecondary)
+                }
+                Text(
+                    text = "Empty",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RxTextSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditSlotDialog(
+    title: String,
+    initial: LaunchpadSlot,
+    state: LaunchpadUiState,
+    accentColor: Color,
+    canCapture: Boolean,
+    onCapture: () -> Unit,
+    onImportSinglePbw: () -> Unit,
+    onClearImportedApp: () -> Unit,
+    onStoreQueryChange: (String) -> Unit,
+    onTestLaunchUuid: (String, String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (LaunchpadSlot, String, String, Boolean) -> Unit,
+) {
+    var activeTab by remember { mutableStateOf(PickerTab.MY_APPS) }
+    var name by remember(initial) { mutableStateOf(initial.name) }
+    var uuid by remember(initial) { mutableStateOf(initial.uuid) }
+    var iconId by remember(initial) { mutableIntStateOf(initial.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)) }
+    var selectedSource by remember(initial) { mutableStateOf(SavedWatchapp.SOURCE_CUSTOM) }
+    var selectedAuthor by remember(initial) { mutableStateOf("") }
+    var selectedWatchface by remember(initial) { mutableStateOf(false) }
+
+    val capturedApp = state.capturedApp
+    LaunchedEffect(capturedApp) {
+        if (capturedApp != null) {
+            val capturedName = capturedApp.name.orEmpty().trim()
+            val resolvedName = capturedName.ifBlank { "App ${capturedApp.id.toString().take(8)}" }
+            name = resolvedName.take(LaunchpadProtocol.MAX_NAME_BYTES)
+            uuid = capturedApp.id.toString().lowercase()
+            selectedSource = SavedWatchapp.SOURCE_WATCH
+            selectedAuthor = ""
+            selectedWatchface = capturedApp.type == Watchapp.Type.WATCHFACE
+            iconId = LaunchpadProtocol.suggestIconId(resolvedName, "", selectedWatchface)
+        }
+    }
+
+    val importedApp = state.importedApp
+    LaunchedEffect(importedApp) {
+        if (importedApp != null) {
+            name = importedApp.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
+            uuid = importedApp.uuid.lowercase()
+            iconId = importedApp.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+            selectedSource = SavedWatchapp.SOURCE_PBW
+            selectedAuthor = importedApp.author
+            selectedWatchface = importedApp.isWatchface
+            onClearImportedApp()
+        }
+    }
+
+    val isLaunchableUuid = LaunchpadProtocol.isValidLaunchableUuid(uuid)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = RxCharcoal,
+        titleContentColor = RxTextPrimary,
+        textContentColor = RxTextPrimary,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PickerTab.entries.forEach { tab ->
+                        FilterChip(
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab },
+                            label = { Text(tab.label, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RxRedContainer,
+                                selectedLabelColor = RxTextPrimary,
+                            ),
+                        )
+                    }
+                }
+
+                when (activeTab) {
+                    PickerTab.MY_APPS -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onCapture,
+                                enabled = canCapture && !state.capturingActiveApp,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = if (state.capturingActiveApp) "Reading..." else "Capture Open",
+                                    maxLines = 1,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onImportSinglePbw,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Import .pbw", maxLines = 1)
+                            }
+                        }
+
+                        Text(
+                            text = "On Your Watch & Saved",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = RxRedBright,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (state.settings.savedApps.isEmpty()) {
+                            Text(
+                                text = "Open any app on your Pebble or import a .pbw file to see it here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                state.settings.savedApps.forEach { app ->
+                                    val badge = sourceLabel(app.source) + if (app.isWatchface) " · Face" else ""
+                                    val sub = if (app.author.isNotBlank()) app.author else app.uuid.take(13)
+                                    PickerAppRow(
+                                        name = app.name,
+                                        subtitle = sub,
+                                        badge = badge,
+                                        iconId = app.iconId,
+                                        accentColor = accentColor,
+                                        selected = uuid.equals(app.uuid, ignoreCase = true),
+                                        onClick = {
+                                            name = app.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
+                                            uuid = app.uuid.lowercase()
+                                            iconId = app.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+                                            selectedSource = app.source
+                                            selectedAuthor = app.author
+                                            selectedWatchface = app.isWatchface
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "RxDev Apps",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = RxRedBright,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            state.rxdevApps.forEach { opt ->
+                                RxDevOptionRow(
+                                    opt = opt,
+                                    accentColor = accentColor,
+                                    selected = uuid.equals(opt.uuid, ignoreCase = true),
+                                    onClick = {
+                                        name = opt.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
+                                        uuid = opt.uuid.lowercase()
+                                        iconId = opt.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+                                        selectedSource = SavedWatchapp.SOURCE_CUSTOM
+                                        selectedAuthor = "RxDev"
+                                        selectedWatchface = opt.isWatchface
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    PickerTab.STORE -> {
+                        OutlinedTextField(
+                            value = state.storeQuery,
+                            onValueChange = onStoreQueryChange,
+                            label = { Text("Search Pebble & Rebble Store") },
+                            placeholder = { Text("e.g. Timer+, Snowy, Battery...") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (state.storeSearching) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RxRedBright,
+                                )
+                                Text("Searching Pebble & Rebble stores...", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+                            }
+                        }
+                        state.storeError?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = RxErrorRed)
+                        }
+                        if (state.storeResults.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                state.storeResults.forEach { hit ->
+                                    StoreResultRow(
+                                        hit = hit,
+                                        accentColor = accentColor,
+                                        selected = uuid.equals(hit.uuid, ignoreCase = true),
+                                        onClick = {
+                                            name = hit.title.take(LaunchpadProtocol.MAX_NAME_BYTES)
+                                            uuid = hit.uuid.lowercase()
+                                            iconId = hit.suggestedIconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)
+                                            selectedSource = SavedWatchapp.SOURCE_STORE
+                                            selectedAuthor = hit.author
+                                            selectedWatchface = hit.isWatchface
+                                        },
+                                    )
+                                }
+                            }
+                        } else if (!state.storeSearching && state.storeError == null && state.storeQuery.trim().length < 2) {
+                            Text(
+                                text = "Type at least 2 characters to search public Pebble and Rebble third-party watchapps & watchfaces.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
+                        }
+                    }
+
+                    PickerTab.SYSTEM -> {
+                        listOf("System Apps", "Quick Toggles").forEach { cat ->
+                            Text(
+                                text = cat,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = RxRedBright,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                LaunchpadProtocol.PRESETS.filter { it.category == cat }.forEach { preset ->
+                                    FilterChip(
+                                        selected = uuid.equals(preset.uuid, ignoreCase = true),
+                                        onClick = {
+                                            name = preset.name.take(LaunchpadProtocol.MAX_NAME_BYTES)
+                                            uuid = preset.uuid.lowercase()
+                                            iconId = preset.iconId
+                                            selectedSource = SavedWatchapp.SOURCE_CUSTOM
+                                            selectedAuthor = "PebbleOS"
+                                            selectedWatchface = false
+                                        },
+                                        label = { Text(preset.name, maxLines = 1) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    PickerTab.CUSTOM -> {
+                        OutlinedTextField(
+                            value = uuid,
+                            onValueChange = {
+                                uuid = it.trim()
+                                selectedSource = SavedWatchapp.SOURCE_CUSTOM
+                            },
+                            label = { Text("Watchapp UUID") },
+                            placeholder = { Text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val helperText = when {
+                            uuid.isBlank() -> "Enter a 36-character Pebble watchapp or watchface UUID."
+                            uuid.equals(LaunchpadProtocol.WATCHAPP_UUID.toString(), ignoreCase = true) ->
+                                "Cannot launch Launchpad from inside itself."
+                            uuid.equals(LaunchpadProtocol.ZERO_UUID.toString(), ignoreCase = true) ->
+                                "Zero UUID is reserved by PebbleOS."
+                            isLaunchableUuid -> "Valid watchapp UUID"
+                            else -> "Invalid UUID format (expected 36 characters)."
+                        }
+                        Text(
+                            text = helperText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isLaunchableUuid) RxActiveGreen else if (uuid.isBlank()) RxTextSecondary else RxErrorRed,
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = RxBorder)
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(LaunchpadProtocol.MAX_NAME_BYTES) },
+                    label = { Text("Display Name (max ${LaunchpadProtocol.MAX_NAME_BYTES})") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (activeTab != PickerTab.CUSTOM && uuid.isNotBlank()) {
+                    Text(
+                        text = "UUID: ${uuid.lowercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RxTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Text("Icon", style = MaterialTheme.typography.labelMedium, color = RxRedBright, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (r in 0 until 4) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (c in 0 until 4) {
+                                val id = r * 4 + c
+                                val sel = iconId == id
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (sel) RxRedContainer else RxBgDark)
+                                        .border(1.dp, if (sel) RxRedBright else RxBorder, RoundedCornerShape(8.dp))
+                                        .clickable { iconId = id },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LaunchpadPreviewIcon(
+                                        iconId = id,
+                                        size = 24.dp,
+                                        stroke = RxTextPrimary,
+                                        accent = if (sel) RxRedBright else accentColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = { onTestLaunchUuid(name, uuid) },
+                    enabled = isLaunchableUuid,
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Test Launch on Watch")
+                }
+            }
+        },
+        dismissButton = {
+            Row {
+                if (initial.isConfigured) {
+                    TextButton(onClick = onClear) {
+                        Text("Clear", color = RxErrorRed)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = RxTextSecondary)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        LaunchpadSlot(name = name, uuid = uuid.lowercase(), iconId = iconId),
+                        selectedSource,
+                        selectedAuthor,
+                        selectedWatchface,
+                    )
+                },
+                enabled = name.isNotBlank() && isLaunchableUuid,
+                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+            ) {
+                Text("Save")
+            }
+        },
+    )
+}
+
+@Composable
+private fun RxDevOptionRow(
+    opt: LaunchpadAppOption,
+    accentColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    PickerAppRow(
+        name = opt.name,
+        subtitle = opt.subtitle,
+        badge = opt.badge,
+        iconId = opt.iconId,
+        accentColor = accentColor,
+        selected = selected,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun StoreResultRow(
+    hit: StoreSearchHit,
+    accentColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val details = buildList {
+        if (hit.author.isNotBlank()) add(hit.author)
+        if (hit.category.isNotBlank()) add(hit.category)
+    }.joinToString(" · ")
+    val badge = if (hit.isWatchface) "${hit.storeLabel} · Watchface" else hit.storeLabel
+    PickerAppRow(
+        name = hit.title,
+        subtitle = details.ifBlank { hit.uuid.take(13) },
+        badge = badge,
+        iconId = hit.suggestedIconId,
+        accentColor = accentColor,
+        selected = selected,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun PickerAppRow(
+    name: String,
+    subtitle: String,
+    badge: String?,
+    iconId: Int,
+    accentColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) RxRedContainer else RxBgDark,
+        border = BorderStroke(1.dp, if (selected) RxRedBright else RxBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LaunchpadPreviewIcon(
+                iconId = iconId,
+                size = 24.dp,
+                stroke = RxTextPrimary,
+                accent = if (selected) RxRedBright else accentColor,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RxTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RxTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!badge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = RxCharcoalElevated,
+                    border = BorderStroke(1.dp, RxBorder),
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RxTextSecondary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Selected",
+                    tint = RxRedBright,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaunchpadPreviewIcon(
+    iconId: Int,
+    size: Dp,
+    stroke: Color,
+    accent: Color,
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val r = this.size.minDimension * 0.42f
+        val sw = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        when (iconId) {
+            LaunchpadProtocol.ICON_ROCKET -> {
+                val p = Path().apply {
+                    moveTo(cx, cy - r)
+                    lineTo(cx + r * 0.55f, cy + r * 0.45f)
+                    lineTo(cx - r * 0.55f, cy + r * 0.45f)
+                    close()
+                }
+                drawPath(p, accent)
+                drawPath(p, stroke, style = sw)
+                drawCircle(stroke, radius = r * 0.16f, center = Offset(cx, cy - r * 0.15f))
+            }
+            LaunchpadProtocol.ICON_NOTES -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.7f, cy - r * 0.85f), Size(r * 1.4f, r * 1.7f), CornerRadius(3f), style = sw)
+                drawLine(accent, Offset(cx - r * 0.35f, cy - r * 0.25f), Offset(cx + r * 0.4f, cy - r * 0.25f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.35f, cy + r * 0.15f), Offset(cx + r * 0.4f, cy + r * 0.15f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.35f, cy + r * 0.5f), Offset(cx + r * 0.2f, cy + r * 0.5f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_CAMERA -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.85f, cy - r * 0.55f), Size(r * 1.7f, r * 1.2f), CornerRadius(4f), style = sw)
+                drawCircle(accent, radius = r * 0.38f, center = Offset(cx, cy + r * 0.05f))
+                drawCircle(stroke, radius = r * 0.38f, center = Offset(cx, cy + r * 0.05f), style = sw)
+            }
+            LaunchpadProtocol.ICON_COMPASS -> {
+                drawCircle(stroke, radius = r * 0.85f, center = Offset(cx, cy), style = sw)
+                val up = Path().apply {
+                    moveTo(cx, cy - r * 0.65f); lineTo(cx + r * 0.25f, cy); lineTo(cx - r * 0.25f, cy); close()
+                }
+                val dn = Path().apply {
+                    moveTo(cx, cy + r * 0.65f); lineTo(cx + r * 0.25f, cy); lineTo(cx - r * 0.25f, cy); close()
+                }
+                drawPath(up, accent)
+                drawPath(dn, stroke, style = sw)
+            }
+            LaunchpadProtocol.ICON_MUSIC -> {
+                drawCircle(stroke, radius = r * 0.28f, center = Offset(cx - r * 0.38f, cy + r * 0.45f))
+                drawCircle(stroke, radius = r * 0.28f, center = Offset(cx + r * 0.38f, cy + r * 0.25f))
+                drawLine(stroke, Offset(cx - r * 0.16f, cy + r * 0.45f), Offset(cx - r * 0.16f, cy - r * 0.65f), strokeWidth = 2.dp.toPx())
+                drawLine(stroke, Offset(cx + r * 0.6f, cy + r * 0.25f), Offset(cx + r * 0.6f, cy - r * 0.8f), strokeWidth = 2.dp.toPx())
+                drawLine(accent, Offset(cx - r * 0.16f, cy - r * 0.65f), Offset(cx + r * 0.6f, cy - r * 0.8f), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_ALARM -> {
+                drawCircle(accent, radius = r * 0.26f, center = Offset(cx - r * 0.55f, cy - r * 0.6f))
+                drawCircle(accent, radius = r * 0.26f, center = Offset(cx + r * 0.55f, cy - r * 0.6f))
+                drawCircle(stroke, radius = r * 0.72f, center = Offset(cx, cy), style = sw)
+                drawLine(stroke, Offset(cx, cy), Offset(cx, cy - r * 0.42f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx, cy), Offset(cx + r * 0.35f, cy + r * 0.1f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_BELL -> {
+                val p = Path().apply {
+                    moveTo(cx, cy - r * 0.8f); lineTo(cx + r * 0.55f, cy - r * 0.1f); lineTo(cx + r * 0.75f, cy + r * 0.45f)
+                    lineTo(cx - r * 0.75f, cy + r * 0.45f); lineTo(cx - r * 0.55f, cy - r * 0.1f); close()
+                }
+                drawPath(p, stroke, style = sw)
+                drawCircle(accent, radius = r * 0.22f, center = Offset(cx, cy + r * 0.62f))
+            }
+            LaunchpadProtocol.ICON_GEAR -> {
+                drawCircle(stroke, radius = r * 0.65f, center = Offset(cx, cy), style = sw)
+                drawCircle(accent, radius = r * 0.28f, center = Offset(cx, cy))
+                for (i in 0 until 8) {
+                    val a = i * PI / 4.0
+                    drawLine(
+                        stroke,
+                        Offset(cx + (cos(a) * r * 0.65f).toFloat(), cy + (sin(a) * r * 0.65f).toFloat()),
+                        Offset(cx + (cos(a) * r * 0.92f).toFloat(), cy + (sin(a) * r * 0.92f).toFloat()),
+                        strokeWidth = 2.2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            LaunchpadProtocol.ICON_SUN -> {
+                drawCircle(accent, radius = r * 0.46f, center = Offset(cx, cy))
+                drawCircle(stroke, radius = r * 0.46f, center = Offset(cx, cy), style = sw)
+                for (i in 0 until 8) {
+                    val a = i * PI / 4.0
+                    drawLine(
+                        accent,
+                        Offset(cx + (cos(a) * r * 0.66f).toFloat(), cy + (sin(a) * r * 0.66f).toFloat()),
+                        Offset(cx + (cos(a) * r * 0.95f).toFloat(), cy + (sin(a) * r * 0.95f).toFloat()),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            LaunchpadProtocol.ICON_HEART -> {
+                drawCircle(accent, radius = r * 0.36f, center = Offset(cx - r * 0.32f, cy - r * 0.2f))
+                drawCircle(accent, radius = r * 0.36f, center = Offset(cx + r * 0.32f, cy - r * 0.2f))
+                val tri = Path().apply {
+                    moveTo(cx - r * 0.66f, cy - r * 0.02f); lineTo(cx + r * 0.66f, cy - r * 0.02f); lineTo(cx, cy + r * 0.72f); close()
+                }
+                drawPath(tri, accent)
+            }
+            LaunchpadProtocol.ICON_BOLT -> {
+                val p = Path().apply {
+                    moveTo(cx + r * 0.15f, cy - r * 0.85f); lineTo(cx - r * 0.55f, cy + r * 0.1f)
+                    lineTo(cx, cy + r * 0.1f); lineTo(cx - r * 0.15f, cy + r * 0.85f)
+                    lineTo(cx + r * 0.55f, cy - r * 0.12f); lineTo(cx, cy - r * 0.12f); close()
+                }
+                drawPath(p, accent)
+                drawPath(p, stroke, style = sw)
+            }
+            LaunchpadProtocol.ICON_CALENDAR -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.78f, cy - r * 0.68f), Size(r * 1.56f, r * 1.44f), CornerRadius(3f), style = sw)
+                drawRect(accent, Offset(cx - r * 0.78f, cy - r * 0.68f), Size(r * 1.56f, r * 0.42f))
+            }
+            LaunchpadProtocol.ICON_CHAT -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.8f, cy - r * 0.65f), Size(r * 1.6f, r * 1.15f), CornerRadius(6f), style = sw)
+                drawCircle(accent, radius = r * 0.12f, center = Offset(cx - r * 0.35f, cy - r * 0.08f))
+                drawCircle(accent, radius = r * 0.12f, center = Offset(cx, cy - r * 0.08f))
+                drawCircle(accent, radius = r * 0.12f, center = Offset(cx + r * 0.35f, cy - r * 0.08f))
+            }
+            LaunchpadProtocol.ICON_WATCH -> {
+                drawRoundRect(accent, Offset(cx - r * 0.32f, cy - r * 0.9f), Size(r * 0.64f, r * 1.8f), CornerRadius(2f))
+                drawRoundRect(stroke, Offset(cx - r * 0.58f, cy - r * 0.58f), Size(r * 1.16f, r * 1.16f), CornerRadius(6f), style = sw)
+            }
+            LaunchpadProtocol.ICON_MOON -> {
+                drawCircle(accent, radius = r * 0.72f, center = Offset(cx - r * 0.08f, cy))
+                drawCircle(RxCharcoal, radius = r * 0.58f, center = Offset(cx + r * 0.25f, cy - r * 0.22f))
+            }
+            else -> {
+                val p = Path()
+                for (i in 0 until 10) {
+                    val a = -PI / 2.0 + i * PI / 5.0
+                    val rad = if (i % 2 == 0) r * 0.88f else r * 0.38f
+                    val px = cx + (cos(a) * rad).toFloat()
+                    val py = cy + (sin(a) * rad).toFloat()
+                    if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                }
+                p.close()
+                drawPath(p, accent)
+                drawPath(p, stroke, style = sw)
+            }
+        }
+    }
+}

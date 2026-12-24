@@ -5,11 +5,13 @@ import android.util.Log
 import com.keepebble.companion.clairvoyance.ClairvoyancePreferences
 import com.keepebble.companion.core.ClairvoyanceModule
 import com.keepebble.companion.core.KeepebbleModule
+import com.keepebble.companion.core.LaunchpadModule
 import com.keepebble.companion.core.PebbleCoreRouter
 import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.ShutterbeamModule
 import com.keepebble.companion.data.CredentialStore
 import com.keepebble.companion.data.KeepRepository
+import com.keepebble.companion.launchpad.LaunchpadPreferences
 import com.keepebble.companion.pebble.EmulatorBridgeClient
 import com.keepebble.companion.pebble.KeepPeriodicSyncWorker
 import com.keepebble.companion.pebble.KeepSyncForegroundService
@@ -40,6 +42,9 @@ class KeepebbleApplication : Application() {
     lateinit var shutterbeamPreferences: ShutterbeamPreferences
         private set
 
+    lateinit var launchpadPreferences: LaunchpadPreferences
+        private set
+
     lateinit var clairvoyancePreferences: ClairvoyancePreferences
         private set
 
@@ -61,6 +66,9 @@ class KeepebbleApplication : Application() {
     lateinit var shutterbeamModule: ShutterbeamModule
         private set
 
+    lateinit var launchpadModule: LaunchpadModule
+        private set
+
     lateinit var clairvoyanceModule: ClairvoyanceModule
         private set
 
@@ -77,6 +85,7 @@ class KeepebbleApplication : Application() {
         super.onCreate()
         credentialStore = CredentialStore(this)
         shutterbeamPreferences = ShutterbeamPreferences(this)
+        launchpadPreferences = LaunchpadPreferences(this)
         clairvoyancePreferences = ClairvoyancePreferences(this)
         questLogPreferences = QuestLogPreferences(this)
         keepRepository = KeepRepository(
@@ -125,6 +134,13 @@ class KeepebbleApplication : Application() {
             emulatorBridgeClient = emulatorBridgeClient,
             scope = applicationScope,
         )
+        updateManager = UpdateManager(this)
+        launchpadModule = LaunchpadModule(
+            context = this,
+            prefs = launchpadPreferences,
+            updateManager = updateManager,
+            scope = applicationScope,
+        )
         clairvoyanceModule = ClairvoyanceModule(
             context = this,
             prefs = clairvoyancePreferences,
@@ -142,6 +158,7 @@ class KeepebbleApplication : Application() {
 
         pebbleCoreRouter.registerModule(keepebbleModule)
         pebbleCoreRouter.registerModule(shutterbeamModule)
+        pebbleCoreRouter.registerModule(launchpadModule)
 
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)
         emulatorBridgeClient.attachRouter(pebbleCoreRouter)
@@ -153,7 +170,6 @@ class KeepebbleApplication : Application() {
             }
         }
 
-        updateManager = UpdateManager(this)
         if (updateManager.uiState.value.autoCheckEnabled) {
             UpdateCheckWorker.schedule(this)
         }

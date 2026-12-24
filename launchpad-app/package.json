@@ -1,0 +1,45 @@
+{
+  "name": "launchpad",
+  "author": "RxDev",
+  "version": "1.0.0",
+  "keywords": [
+    "launchpad-app",
+    "launcher",
+    "rxdev"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Launchpad",
+    "uuid": "b27d5143-ae60-4c9d-8f81-4a1d6c0e5004",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "companionApp": {
+      "android": {
+        "url": "https://github.com/gcfrxbots/rxdev-core",
+        "apps": [
+          {
+            "package": "com.keepebble.companion"
+          }
+        ]
+      }
+    },
+    "messageKeys": [],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}
