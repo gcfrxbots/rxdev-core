@@ -104,16 +104,8 @@ class WatchSyncDispatcher(
                 }
             }
 
-            // 3. Finalize primary sync status immediately so the watch dismisses its loading popup
-            //    without waiting for secondary preload lists.
-            sendStatusLocked(
-                sender,
-                PebbleProtocol.STATUS_OK,
-                if (activeList == null && cappedLists.isEmpty()) "No lists found" else null,
-                targetWatch,
-            )
-
-            // 4. Preload secondary lists silently in MRU order into the watch's in-RAM multi-list cache
+            // 3. Preload secondary lists in MRU order into the watch's in-RAM multi-list cache
+            //    BEFORE sending STATUS_OK so the launch animation stays active until every list syncs.
             var remainingBudget = MAX_TOTAL_PRELOAD_ITEMS
             for (list in listsToStream) {
                 if (list.id == activeList?.id) continue
@@ -129,7 +121,8 @@ class WatchSyncDispatcher(
                             sendStatusOk = false,
                         )
                     ) {
-                        return@withSender
+                        Log.w(TAG, "Secondary empty preload failed for ${list.id}; finishing init")
+                        break
                     }
                 } else if (remainingBudget > 0) {
                     val cap = minOf(MAX_PRELOAD_ITEMS_PER_LIST, remainingBudget)
@@ -143,11 +136,20 @@ class WatchSyncDispatcher(
                             sendStatusOk = false,
                         )
                     ) {
-                        return@withSender
+                        Log.w(TAG, "Secondary preload failed for ${list.id}; finishing init")
+                        break
                     }
                     remainingBudget -= minOf(orderedCount, cap)
                 }
             }
+
+            // 4. Finalize sync status only after active list, list directory, and secondary preloads complete.
+            sendStatusLocked(
+                sender,
+                PebbleProtocol.STATUS_OK,
+                if (activeList == null && cappedLists.isEmpty()) "No lists found" else null,
+                targetWatch,
+            )
         }
     }
 

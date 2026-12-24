@@ -481,17 +481,17 @@ static void draw_grid(GContext *ctx, GRect b) {
       if (intro_r_pct == 0) continue;
 
       if (is_sel) {
-        // Geometric dot anticipation -> spring overshoot (+21%) -> settled r=14
-        int16_t r = 14;
+        // Geometric dot anticipation -> spring overshoot -> settled r=16 (+15% larger)
+        int16_t r = 16;
         uint8_t mp = 0;
         if (s_pop_tick <= 1) {
           r = 5; // playful dot blink!
         } else if (s_pop_tick <= 4) {
-          r = 17; // mechanical spring overshoot
+          r = 19; // mechanical spring overshoot
         } else if (s_pop_tick <= 6) {
-          r = 13; // tiny rebound
+          r = 15; // tiny rebound
         } else {
-          r = 14;
+          r = 16;
         }
         if (s_micro_tick >= 4) {
           int16_t mp_i = (int16_t)(((s_micro_tick - 4) * 100) / (MICRO_TICKS - 4));
@@ -499,7 +499,7 @@ static void draw_grid(GContext *ctx, GRect b) {
         }
 
         // Crisp high-contrast selection tile (white card + accent border + hard shadow)
-        int16_t box_r = (int16_t)(r + 4);
+        int16_t box_r = (int16_t)(r + 3);
         GRect sel_box = GRect(ix - box_r, icon_cy - box_r, box_r * 2, box_r * 2);
         GRect shadow = GRect(sel_box.origin.x + 2, sel_box.origin.y + 2,
                              sel_box.size.w, sel_box.size.h);
@@ -508,7 +508,7 @@ static void draw_grid(GContext *ctx, GRect b) {
         graphics_context_set_fill_color(ctx, GColorWhite);
         graphics_fill_rect(ctx, sel_box, 8, GCornersAll);
         graphics_context_set_stroke_color(ctx, th->accent);
-        graphics_context_set_stroke_width(ctx, 3);
+        graphics_context_set_stroke_width(ctx, 2);
         graphics_draw_round_rect(ctx, sel_box, 8);
         graphics_context_set_stroke_color(ctx, th->fg);
         graphics_context_set_stroke_width(ctx, 1);
@@ -530,7 +530,7 @@ static void draw_grid(GContext *ctx, GRect b) {
 
         // Crisp app name sliding cleanly right-to-left out from the right rail
         int16_t slide_dx = (int16_t)((ease_out_pct(s_name_slide) * 28) / 100);
-        int16_t label_y = (int16_t)(ry + rh - 23);
+        int16_t label_y = (int16_t)(ry + rh - 22);
         graphics_context_set_text_color(ctx, th->fg);
         graphics_draw_text(ctx, slot->name, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                            GRect(8 + slide_dx, label_y, usable_w - 8, 17),
@@ -540,7 +540,7 @@ static void draw_grid(GContext *ctx, GRect b) {
         int16_t bar_max_w = (int16_t)(rail_x - 16);
         int16_t bar_w = (int16_t)(((int32_t)s_countdown_ms * bar_max_w) / delay_ms);
         if (bar_w > bar_max_w) bar_w = bar_max_w;
-        int16_t bar_y = (int16_t)(ry + rh - 5);
+        int16_t bar_y = (int16_t)(ry + rh - 4);
         int16_t bar_right = (int16_t)(rail_x - 8);
         graphics_context_set_fill_color(ctx, th->muted);
         graphics_fill_rect(ctx, GRect(8, bar_y, bar_max_w, 3), 0, GCornerNone);
@@ -549,7 +549,7 @@ static void draw_grid(GContext *ctx, GRect b) {
           graphics_fill_rect(ctx, GRect((int16_t)(bar_right - bar_w), bar_y, bar_w, 3), 0, GCornerNone);
         }
       } else {
-        int16_t r = (int16_t)((12 * intro_r_pct) / 100);
+        int16_t r = (int16_t)((14 * intro_r_pct) / 100);
         draw_slot_visual(ctx, slot_idx, slot->icon_id, ix, icon_cy, r,
                          th->fg, GColorWhite, th->accent, 0);
       }
@@ -582,7 +582,7 @@ static void draw_launching(GContext *ctx, GRect b) {
   int16_t w = b.size.w;
   int16_t h = b.size.h;
   int16_t cx = (int16_t)(w / 2);
-  int16_t cy = (int16_t)(h / 2 - 14);
+  int16_t cy = (int16_t)(h / 2 - 16);
   GColor ink = th->accent_fg;
 
   if (s_launch_tick <= 8) {
@@ -628,22 +628,22 @@ static void draw_launching(GContext *ctx, GRect b) {
     int16_t icon_r;
     if (t <= 4) {
       int16_t e = ease_out_pct((int16_t)((t * 100) / 4));
-      med_r = lerp16(6, 44, e);
-      icon_r = lerp16(5, 32, e);
+      med_r = lerp16(6, 49, e);
+      icon_r = lerp16(5, 36, e);
     } else if (t <= 7) {
       int16_t p2 = (int16_t)(((t - 4) * 100) / 3);
-      med_r = lerp16(44, 36, p2);
-      icon_r = lerp16(32, 26, p2);
+      med_r = lerp16(49, 41, p2);
+      icon_r = lerp16(36, 30, p2);
     } else {
       int16_t p3 = (int16_t)(((t - 7) * 100) / 4);
-      med_r = lerp16(36, 39, p3);
-      icon_r = lerp16(26, 28, p3);
+      med_r = lerp16(41, 44, p3);
+      icon_r = lerp16(30, 32, p3);
     }
 
     // Staggered hand-drawn '+' sparkles & dots bursting outward around medallion
     if (s_launch_tick >= 12) {
       int16_t sp = (int16_t)(((s_launch_tick - 12) * 100) / 8);
-      int16_t dist = (int16_t)(42 + (sp * 16) / 100);
+      int16_t dist = (int16_t)(46 + (sp * 16) / 100);
       int16_t arm = (sp < 60) ? (int16_t)(2 + sp / 20) : (int16_t)(5 - (sp - 60) / 12);
       if (arm < 1) arm = 1;
       draw_sparkle(ctx, (int16_t)(cx - dist), (int16_t)(cy - 28), arm, ink);
@@ -669,7 +669,7 @@ static void draw_launching(GContext *ctx, GRect b) {
     int16_t name_dx = lerp16(64, 0, name_p);
     graphics_context_set_text_color(ctx, ink);
     graphics_draw_text(ctx, s_launch_name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(12 + name_dx, cy + 52, w - 24, 30),
+                       GRect(12 + name_dx, cy + 54, w - 24, 30),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     return;
   }
@@ -679,8 +679,8 @@ static void draw_launching(GContext *ctx, GRect b) {
     int16_t p = (int16_t)(((s_launch_tick - 21) * 100) / 5);
     int16_t e = ease_out_pct(p);
     int16_t mx = (int16_t)(cx + lerp16(0, 16, e));
-    int16_t med_r = lerp16(39, 36, e);
-    int16_t icon_r = lerp16(28, 26, e);
+    int16_t med_r = lerp16(44, 41, e);
+    int16_t icon_r = lerp16(32, 30, e);
 
     // Hand-drawn comic tension marks beside right edge of leaning medallion
     graphics_context_set_stroke_color(ctx, ink);
@@ -705,7 +705,7 @@ static void draw_launching(GContext *ctx, GRect b) {
 
     graphics_context_set_text_color(ctx, ink);
     graphics_draw_text(ctx, s_launch_name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(12, cy + 52, w - 24, 30),
+                       GRect(12, cy + 54, w - 24, 30),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     return;
   }
@@ -777,18 +777,18 @@ static void draw_launching(GContext *ctx, GRect b) {
   // Swooshing white medallion + hero icon
   if (mx > -48) {
     graphics_context_set_fill_color(ctx, GColorWhite);
-    graphics_fill_circle(ctx, GPoint(mx, my), 34);
+    graphics_fill_circle(ctx, GPoint(mx, my), 39);
     graphics_context_set_stroke_color(ctx, GColorBlack);
     graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_circle(ctx, GPoint(mx, my), 34);
-    draw_slot_visual(ctx, s_launch_slot, s_launch_icon, mx, my, 25,
+    graphics_draw_circle(ctx, GPoint(mx, my), 39);
+    draw_slot_visual(ctx, s_launch_slot, s_launch_icon, mx, my, 29,
                      GColorBlack, GColorWhite, th->accent, 100);
   }
 
   // Crisp locked app name + sharp right-to-left swoosh underline + stepping dots
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, s_launch_name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(12, cy + 52, w - 24, 30),
+                     GRect(12, cy + 54, w - 24, 30),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   int16_t ul_p = ease_out_pct((int16_t)(((s_launch_tick - 27) * 100) / 11));
@@ -797,14 +797,14 @@ static void draw_launching(GContext *ctx, GRect b) {
   int16_t ul_right = (int16_t)(w - 28);
   if (ul_w > 0) {
     graphics_context_set_fill_color(ctx, ink);
-    graphics_fill_rect(ctx, GRect((int16_t)(ul_right - ul_w), cy + 84, ul_w, 3), 1, GCornersAll);
+    graphics_fill_rect(ctx, GRect((int16_t)(ul_right - ul_w), cy + 86, ul_w, 3), 1, GCornersAll);
   }
 
   uint8_t step = (uint8_t)((s_launch_tick / 5) % 4);
   const char *sub = (step == 0) ? "Launching" : (step == 1) ? "Launching." :
                     (step == 2) ? "Launching.." : "Launching...";
   graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, cy + 92, w - 24, 18),
+                     GRect(12, cy + 94, w - 24, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 

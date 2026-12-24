@@ -4,6 +4,7 @@
 #include "protocol.h"
 #include "store.h"
 #include "ui_header.h"
+#include "ui_loading.h"
 #include "ui_picker.h"
 #include "ui_pusheen.h"
 #include <pebble.h>
@@ -1034,7 +1035,7 @@ static int32_t list_now_ms(void) {
 
 static void list_touch_handler(const TouchEvent *event, void *context) {
   (void)context;
-  if (!event || !s_window_alive || !s_menu_layer) return;
+  if (!event || !s_window_alive || !s_menu_layer || ui_loading_is_visible()) return;
 
   switch (event->type) {
     case TouchEvent_Touchdown: {
@@ -1200,6 +1201,7 @@ static void window_load(Window *window) {
   s_last_rendered_item_count = store_get()->item_count;
   s_last_pop_seq = store_get_pop_seq();
   ui_header_update_sync_anim();
+  ui_loading_attach_to_window(window);
 }
 
 static void window_appear(Window *window) {
@@ -1228,6 +1230,7 @@ static void window_unload(Window *window) {
   if (s_pop_anim) {
     animation_unschedule(s_pop_anim);
   }
+  ui_loading_detach_from_window(window);
   ui_header_unregister_layer(s_header_layer);
 #ifdef PBL_MICROPHONE
   if (s_dictation_session) {
@@ -1317,4 +1320,13 @@ void ui_list_refresh(void) {
     s_last_rendered_item_count = store->item_count;
   }
   ui_picker_refresh();
+}
+
+void ui_list_restore_click_config(void) {
+  if (s_window && s_menu_layer && s_window_alive) {
+    menu_layer_set_click_config_onto_window(s_menu_layer, s_window);
+    if (s_header_layer) {
+      layer_mark_dirty(s_header_layer);
+    }
+  }
 }

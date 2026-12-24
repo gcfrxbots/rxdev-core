@@ -2,13 +2,13 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-24T03:00:51Z",
+    "updatedAtUtc":  "2026-12-24T14:06:13Z",
     "core":  {
-                 "versionCode":  51,
-                 "versionName":  "2.2.3",
+                 "versionCode":  52,
+                 "versionName":  "2.2.4",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "55fcc15bcb3cedad7d5225b8dd76877bd12058c63cb2b7da47b135a2ba57cb7e",
+                 "sha256":  "04c6bf7d20b58feb72a8c54b3cc76935f9ed1bd80d98ad485a675f6c8dd214b0",
                  "sizeBytes":  13856490,
                  "notes":  "RxDev Core release"
              },
@@ -20,7 +20,7 @@
                           "id":  "keepebble",
                           "name":  "Keepebble",
                           "watchappUuid":  "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
-                          "version":  "1.0.0",
+                          "version":  "1.1.0",
                           "platforms":  [
                                             "emery",
                                             "basalt",
@@ -29,8 +29,8 @@
                                         ],
                           "file":  "keepebble.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/keepebble.pbw",
-                          "sha256":  "81e39d4beb6a805179b33cd0e5e561e38429a9f33f5c9e579149bd512831b28f",
-                          "sizeBytes":  142821,
+                          "sha256":  "007b58952e31d5535e887a7dd38c42ca681f3bf63d4dcd643c510cf4d8683d25",
+                          "sizeBytes":  158492,
                           "notes":  "Keepebble watchapp release"
                       },
                       {
@@ -51,13 +51,13 @@
                           "id":  "launchpad",
                           "name":  "Launchpad",
                           "watchappUuid":  "b27d5143-ae60-4c9d-8f81-4a1d6c0e5004",
-                          "version":  "1.5.0",
+                          "version":  "1.6.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "launchpad.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
-                          "sha256":  "5412a1f43bdc1f7035526b5af3a0e0ab25252d2a90b2d686de4b84ac99c57ab9",
+                          "sha256":  "def66f630bffbcc6910bbd839623ebae7472cba4dc7605cda781906be32fdafb",
                           "sizeBytes":  33682,
                           "notes":  "Launchpad 3-button quick launcher watchapp"
                       }

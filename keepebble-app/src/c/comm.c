@@ -1,17 +1,20 @@
 #include "comm.h"
 #include "protocol.h"
 #include "store.h"
+#include "ui_loading.h"
 #include <pebble.h>
 #include <string.h>
 
 #define OUTBOX_QUEUE_SIZE 8
-#define COMM_RESPONSE_TIMEOUT_MS 6000
+#define COMM_RESPONSE_TIMEOUT_MS 10000
 
 static CommUpdateCallback s_update_cb = NULL;
 static CommErrorCallback s_error_cb = NULL;
 static AppTimer *s_retry_timer = NULL;
 static AppTimer *s_response_timer = NULL;
 static bool s_force_next_error = false;
+static uint8_t s_init_preloads_seen = 0;
+static bool s_batch_is_preload = false;
 
 typedef struct {
   uint8_t msg_type;
@@ -240,6 +243,9 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       Tuple *title_t = dict_find(iter, KEY_TEXT);
       if (store_apply_list_meta(seq, idx, total, list_hash, color_id, unchecked,
                                 title_t ? title_t->value->cstring : "List")) {
+        if (ui_loading_is_visible() && !store_is_initial_sync_done()) {
+          ui_loading_notify_progress(75);
+        }
         notify_ui();
       }
       break;
@@ -279,6 +285,9 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
         }
       }
       if (committed) {
+        if (ui_loading_is_visible() && !store_is_initial_sync_done()) {
+          ui_loading_notify_progress(75);
+        }
         notify_ui();
       }
       break;
@@ -293,6 +302,17 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       if (store_begin_items(seq, list_hash, color_id, count,
                             title_t ? title_t->value->cstring : "Shopping List",
                             is_preload)) {
+        if (ui_loading_is_visible() && !store_is_initial_sync_done()) {
+          if (!is_preload) {
+            ui_loading_notify_progress(55);
+          } else {
+            s_init_preloads_seen++;
+            uint8_t total_sec = (store_get()->list_count > 1) ? (uint8_t)(store_get()->list_count - 1) : 1;
+            uint8_t pct = (uint8_t)(75 + (s_init_preloads_seen * 20) / total_sec);
+            if (pct > 95) pct = 95;
+            ui_loading_notify_progress(pct);
+          }
+        }
         notify_ui();
       }
       break;
@@ -321,6 +341,7 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       if (title_t) {
         uint8_t color_id = (uint8_t)tuple_to_u32(dict_find(iter, KEY_COLOR_ID));
         bool is_preload = tuple_to_u32(dict_find(iter, KEY_STATUS)) != 0;
+        s_batch_is_preload = is_preload;
         if (store_begin_items(seq, list_hash, color_id, total,
                               title_t->value->cstring, is_preload)) {
           committed = true;
@@ -352,6 +373,17 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
         }
       }
       if (committed) {
+        if (ui_loading_is_visible() && !store_is_initial_sync_done()) {
+          if (!s_batch_is_preload) {
+            ui_loading_notify_progress(55);
+          } else {
+            s_init_preloads_seen++;
+            uint8_t total_sec = (store_get()->list_count > 1) ? (uint8_t)(store_get()->list_count - 1) : 1;
+            uint8_t pct = (uint8_t)(75 + (s_init_preloads_seen * 20) / total_sec);
+            if (pct > 95) pct = 95;
+            ui_loading_notify_progress(pct);
+          }
+        }
         notify_ui();
       }
       break;
@@ -366,6 +398,9 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       }
       if (kitty_t) {
         store_set_kitty_chance_bps((uint16_t)tuple_to_u32(kitty_t));
+      }
+      if (status == STATUS_SYNCING && ui_loading_is_visible() && !store_is_initial_sync_done()) {
+        ui_loading_notify_progress(25);
       }
       if (status == STATUS_OK) {
         store_flush_staging_if_any();
@@ -487,6 +522,8 @@ void comm_set_error_callback(CommErrorCallback callback) {
 }
 
 void comm_send_init(uint32_t preferred_list_hash) {
+  s_init_preloads_seen = 0;
+  s_batch_is_preload = false;
   PendingOutbox msg;
   memset(&msg, 0, sizeof(msg));
   msg.msg_type = MSG_W2P_INIT;
