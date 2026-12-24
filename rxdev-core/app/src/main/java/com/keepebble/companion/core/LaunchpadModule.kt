@@ -425,31 +425,45 @@ class LaunchpadModule(
         scope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(resolvingApps = true) }
             try {
-                // 1) Attach bundled RxDev icons offline to matching default slots & saved apps
+                // 1) Attach/refresh bundled RxDev icons offline (migrates cached icons on version bump)
+                var refreshedBundled = false
                 var updated = prefs.update { cur ->
+                    val forceRefreshBundled = cur.bundledIconsVersion < BUNDLED_ICONS_VERSION
                     val nextSlots = cur.slots.map { slot ->
-                        if (slot.isConfigured && slot.customIconBase64 == null) {
-                            val b64 = AndroidIconLoader.toBase64(
-                                AndroidIconLoader.loadBundledRxDevIcon(appContext, slot.uuid),
-                            ) ?: cur.savedApps.firstOrNull {
-                                it.uuid.equals(slot.uuid, ignoreCase = true)
-                            }?.customIconBase64
-                            if (b64 != null) slot.copy(customIconBase64 = b64) else slot
-                        } else {
-                            slot
+                        if (!slot.isConfigured) return@map slot
+                        val bundled = AndroidIconLoader.toBase64(
+                            AndroidIconLoader.loadBundledRxDevIcon(appContext, slot.uuid),
+                        )
+                        when {
+                            bundled != null && (forceRefreshBundled || slot.customIconBase64 == null) -> {
+                                if (bundled != slot.customIconBase64) refreshedBundled = true
+                                slot.copy(customIconBase64 = bundled)
+                            }
+                            slot.customIconBase64 == null -> {
+                                val cached = cur.savedApps.firstOrNull {
+                                    it.uuid.equals(slot.uuid, ignoreCase = true)
+                                }?.customIconBase64
+                                if (cached != null) slot.copy(customIconBase64 = cached) else slot
+                            }
+                            else -> slot
                         }
                     }
                     val nextSaved = cur.savedApps.map { saved ->
-                        if (saved.customIconBase64 == null) {
-                            val b64 = AndroidIconLoader.toBase64(
-                                AndroidIconLoader.loadBundledRxDevIcon(appContext, saved.uuid),
-                            )
-                            if (b64 != null) saved.copy(customIconBase64 = b64) else saved
+                        val bundled = AndroidIconLoader.toBase64(
+                            AndroidIconLoader.loadBundledRxDevIcon(appContext, saved.uuid),
+                        )
+                        if (bundled != null && (forceRefreshBundled || saved.customIconBase64 == null)) {
+                            if (bundled != saved.customIconBase64) refreshedBundled = true
+                            saved.copy(customIconBase64 = bundled)
                         } else {
                             saved
                         }
                     }
-                    cur.copy(slots = nextSlots, savedApps = nextSaved)
+                    cur.copy(
+                        bundledIconsVersion = BUNDLED_ICONS_VERSION,
+                        slots = nextSlots,
+                        savedApps = nextSaved,
+                    )
                 }
 
                 // 2) Resolve any known system names that were previously saved as "App xxxxxxxx"
@@ -499,7 +513,7 @@ class LaunchpadModule(
                         lastStatusNote = if (enrichedAny) "Updated watchapp names & icons" else it.lastStatusNote,
                     )
                 }
-                if (enrichedAny && activeWatch != null) {
+                if ((enrichedAny || refreshedBundled) && activeWatch != null) {
                     pushConfigToWatch(activeWatch)
                 }
             } finally {
@@ -1005,5 +1019,6 @@ class LaunchpadModule(
         const val MODULE_ID = "launchpad"
         private const val TAG = "LaunchpadModule"
         private const val LEARN_MODE_TIMEOUT_MS = 5L * 60L * 1000L
+        private const val BUNDLED_ICONS_VERSION = 2
     }
 }

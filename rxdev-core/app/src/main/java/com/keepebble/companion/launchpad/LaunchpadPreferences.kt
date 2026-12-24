@@ -37,6 +37,7 @@ data class LaunchpadSettings(
     val themeSource: String = LaunchpadPreferences.THEME_SYSTEM,
     val accentColor8: Int = LaunchpadProtocol.ACCENT_CRIMSON,
     val launchDelayMs: Int = LaunchpadProtocol.LAUNCH_DELAY_DEFAULT_MS,
+    val bundledIconsVersion: Int = 0,
     val slots: List<LaunchpadSlot> = LaunchpadProtocol.defaultSlots(),
     val savedApps: List<SavedWatchapp> = emptyList(),
 )

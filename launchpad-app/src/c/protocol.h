@@ -47,7 +47,7 @@
 #define LAUNCH_DELAY_MIN_MS 250
 #define LAUNCH_DELAY_MAX_MS 1500
 
-// 16 procedural vector icon IDs (0..15)
+// 32 procedural vector icon IDs (0..31)
 #define ICON_ROCKET   0
 #define ICON_NOTES    1
 #define ICON_CAMERA   2
@@ -64,7 +64,23 @@
 #define ICON_WATCH    13
 #define ICON_MOON     14
 #define ICON_STAR     15
-#define ICON_COUNT    16
+#define ICON_TIMER    16
+#define ICON_HOME     17
+#define ICON_PIN      18
+#define ICON_CAR      19
+#define ICON_BULB     20
+#define ICON_SHIELD   21
+#define ICON_SWORD    22
+#define ICON_PHONE    23
+#define ICON_MIC      24
+#define ICON_BATTERY  25
+#define ICON_GAMEPAD  26
+#define ICON_COFFEE   27
+#define ICON_CLOUD    28
+#define ICON_CALC     29
+#define ICON_LOCK     30
+#define ICON_FLAME    31
+#define ICON_COUNT    32
 
 #define APPMESSAGE_INBOX_SIZE  512
 #define APPMESSAGE_OUTBOX_SIZE 128

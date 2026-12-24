@@ -91,11 +91,17 @@ class LaunchpadProtocolTest {
 
     @Test
     fun `suggestIconId maps common watchapp keywords`() {
+        assertEquals(32, LaunchpadProtocol.ICON_COUNT)
+        assertEquals(32, LaunchpadProtocol.ICON_LABELS.size)
         assertEquals(LaunchpadProtocol.ICON_NOTES, LaunchpadProtocol.suggestIconId("Keepebble"))
-        assertEquals(LaunchpadProtocol.ICON_ALARM, LaunchpadProtocol.suggestIconId("Timer+"))
+        assertEquals(LaunchpadProtocol.ICON_TIMER, LaunchpadProtocol.suggestIconId("Timer+"))
         assertEquals(LaunchpadProtocol.ICON_CAMERA, LaunchpadProtocol.suggestIconId("Shutterbeam"))
-        assertEquals(LaunchpadProtocol.ICON_COMPASS, LaunchpadProtocol.suggestIconId("Trail Map"))
-        assertEquals(LaunchpadProtocol.ICON_CHAT, LaunchpadProtocol.suggestIconId("Snowy"))
+        assertEquals(LaunchpadProtocol.ICON_PIN, LaunchpadProtocol.suggestIconId("Trail Map"))
+        assertEquals(LaunchpadProtocol.ICON_MIC, LaunchpadProtocol.suggestIconId("Snowy"))
+        assertEquals(LaunchpadProtocol.ICON_HOME, LaunchpadProtocol.suggestIconId("Home Assistant"))
+        assertEquals(LaunchpadProtocol.ICON_BATTERY, LaunchpadProtocol.suggestIconId("Battery+"))
+        assertEquals(LaunchpadProtocol.ICON_SHIELD, LaunchpadProtocol.suggestIconId("Authenticator"))
+        assertEquals(LaunchpadProtocol.ICON_CALC, LaunchpadProtocol.suggestIconId("Calculator"))
         assertEquals(LaunchpadProtocol.ICON_WATCH, LaunchpadProtocol.suggestIconId("Minimalin", isWatchface = true))
         assertEquals(LaunchpadProtocol.ICON_STAR, LaunchpadProtocol.suggestIconId("MysteryApp"))
     }

@@ -105,7 +105,7 @@ object LaunchpadProtocol {
         return ACCENT_PRESETS.firstOrNull { it.color8 == norm } ?: ACCENT_PRESETS.first()
     }
 
-    // 16 procedural vector icon IDs (0..15)
+    // 32 procedural vector icon IDs (0..31)
     const val ICON_ROCKET = 0
     const val ICON_NOTES = 1
     const val ICON_CAMERA = 2
@@ -122,8 +122,24 @@ object LaunchpadProtocol {
     const val ICON_WATCH = 13
     const val ICON_MOON = 14
     const val ICON_STAR = 15
+    const val ICON_TIMER = 16
+    const val ICON_HOME = 17
+    const val ICON_PIN = 18
+    const val ICON_CAR = 19
+    const val ICON_BULB = 20
+    const val ICON_SHIELD = 21
+    const val ICON_SWORD = 22
+    const val ICON_PHONE = 23
+    const val ICON_MIC = 24
+    const val ICON_BATTERY = 25
+    const val ICON_GAMEPAD = 26
+    const val ICON_COFFEE = 27
+    const val ICON_CLOUD = 28
+    const val ICON_CALC = 29
+    const val ICON_LOCK = 30
+    const val ICON_FLAME = 31
 
-    const val ICON_COUNT = 16
+    const val ICON_COUNT = 32
 
     val ICON_LABELS: List<String> = listOf(
         "Rocket",
@@ -142,6 +158,22 @@ object LaunchpadProtocol {
         "Watch",
         "Moon",
         "Star",
+        "Timer",
+        "Home",
+        "Map Pin",
+        "Car",
+        "Idea",
+        "Shield",
+        "Quest",
+        "Phone",
+        "Voice",
+        "Battery",
+        "Games",
+        "Coffee",
+        "Cloud",
+        "Calc",
+        "Lock",
+        "Flame",
     )
 
     @Serializable
@@ -351,15 +383,31 @@ object LaunchpadProtocol {
         return when {
             listOf("note", "keep", "todo", "list", "task", "remind", "check").any { it in hay } -> ICON_NOTES
             listOf("camera", "shutter", "photo", "snap", "pic").any { it in hay } -> ICON_CAMERA
-            listOf("compass", "clairvoyance", "map", "nav", "gps", "trail", "park").any { it in hay } -> ICON_COMPASS
+            listOf("compass", "clairvoyance").any { it in hay } -> ICON_COMPASS
+            listOf("timer", "stopwatch", "chrono", "countdown").any { it in hay } -> ICON_TIMER
+            listOf("alarm", "clock").any { it in hay } -> ICON_ALARM
+            listOf("home", "hue", "nest", "house", "smart home").any { it in hay } -> ICON_HOME
+            listOf("map", "nav", "gps", "trail", "transit", "bus", "pin").any { it in hay } -> ICON_PIN
+            listOf("car", "park", "tesla", "auto", "drive", "ride").any { it in hay } -> ICON_CAR
+            listOf("bulb", "lamp", "idea").any { it in hay } -> ICON_BULB
+            listOf("shield", "2fa", "auth", "otp", "guard").any { it in hay } -> ICON_SHIELD
+            listOf("quest", "rpg", "skyrim", "sword", "dragon").any { it in hay } -> ICON_SWORD
+            listOf("phone", "dial", "missed").any { it in hay } -> ICON_PHONE
+            listOf("voice", "mic", "snowy", "assistant", "dictat").any { it in hay } -> ICON_MIC
+            listOf("battery", "charge", "volt").any { it in hay } -> ICON_BATTERY
+            listOf("game", "chess", "tetris", "arcade", "dice").any { it in hay } -> ICON_GAMEPAD
+            listOf("coffee", "tea", "brew", "cafe").any { it in hay } -> ICON_COFFEE
+            listOf("cloud", "radar", "rain", "storm").any { it in hay } -> ICON_CLOUD
+            listOf("calc", "math", "tip").any { it in hay } -> ICON_CALC
+            listOf("lock", "key", "pass", "vault").any { it in hay } -> ICON_LOCK
+            listOf("flame", "fire", "streak", "burn").any { it in hay } -> ICON_FLAME
             listOf("music", "audio", "spotify", "podcast", "radio", "media", "sound").any { it in hay } -> ICON_MUSIC
-            listOf("alarm", "timer", "stopwatch", "chrono", "clock", "countdown").any { it in hay } -> ICON_ALARM
-            listOf("notif", "bell", "call", "alert", "ring", "missed").any { it in hay } -> ICON_BELL
-            listOf("weather", "sun", "rain", "light", "forecast", "temp", "sky", "backlight").any { it in hay } -> ICON_SUN
+            listOf("notif", "bell", "call", "alert", "ring").any { it in hay } -> ICON_BELL
+            listOf("weather", "sun", "light", "forecast", "temp", "sky", "backlight").any { it in hay } -> ICON_SUN
             listOf("health", "heart", "step", "fit", "sleep", "pulse", "bpm").any { it in hay } -> ICON_HEART
-            listOf("workout", "run", "bolt", "battery", "dash", "power", "touch", "airplane", "sport", "bike").any { it in hay } -> ICON_BOLT
+            listOf("workout", "run", "bolt", "dash", "power", "touch", "airplane", "sport", "bike").any { it in hay } -> ICON_BOLT
             listOf("calendar", "agenda", "timeline", "event", "schedule", "date").any { it in hay } -> ICON_CALENDAR
-            listOf("chat", "sms", "msg", "message", "mail", "voice", "snowy", "text", "reply").any { it in hay } -> ICON_CHAT
+            listOf("chat", "sms", "msg", "message", "mail", "text", "reply").any { it in hay } -> ICON_CHAT
             listOf("setting", "config", "gear", "tool", "pref", "util").any { it in hay } -> ICON_GEAR
             listOf("quiet", "moon", "night", "dnd", "sleep mode").any { it in hay } -> ICON_MOON
             isWatchface || listOf("watchface", "watch").any { it in hay } -> ICON_WATCH
@@ -419,7 +467,7 @@ object LaunchpadProtocol {
 
             val menuIconResId = findMenuIconResourceId(obj)
             val iconPng = if (menuIconResId != null && bestPbpackBytes != null) {
-                extractPngFromPbpack(bestPbpackBytes!!, menuIconResId)
+                extractPngFromPbpack(bestPbpackBytes, menuIconResId)
             } else {
                 null
             }
@@ -490,8 +538,8 @@ object LaunchpadProtocol {
             if (entryOff + 16 > pbpack.size) break
             val id = readLeUInt32(pbpack, entryOff).toInt()
             if (id != resId) continue
-            val dataOff = readLeUInt32(pbpack, entryOff + 4).toLong()
-            val dataLen = readLeUInt32(pbpack, entryOff + 8).toLong()
+            val dataOff = readLeUInt32(pbpack, entryOff + 4)
+            val dataLen = readLeUInt32(pbpack, entryOff + 8)
             if (dataLen < 8L || dataLen > MAX_APPINFO_BYTES.toLong() || dataOff < 0L) return null
 
             // SDK 3+ pbpack reserves a 256-slot table (data base = 12 + 256 * 16 = 4108)

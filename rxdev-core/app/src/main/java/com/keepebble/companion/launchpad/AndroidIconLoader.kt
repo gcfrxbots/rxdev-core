@@ -38,17 +38,21 @@ object AndroidIconLoader {
         var dst: Bitmap? = null
         return try {
             if (src.width <= 0 || src.height <= 0) return null
-            dst = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(dst)
-            val scale = minOf(W.toFloat() / src.width.toFloat(), H.toFloat() / src.height.toFloat())
-            val drawW = src.width * scale
-            val drawH = src.height * scale
-            val left = (W - drawW) / 2f
-            val top = (H - drawH) / 2f
-            val paint = Paint(if (src.width > 32 || src.height > 32) Paint.FILTER_BITMAP_FLAG else 0)
-            canvas.drawBitmap(src, null, RectF(left, top, left + drawW, top + drawH), paint)
             val pixels = IntArray(W * H)
-            dst.getPixels(pixels, 0, W, 0, 0, W, H)
+            if (src.width == W && src.height == H) {
+                src.getPixels(pixels, 0, W, 0, 0, W, H)
+            } else {
+                dst = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(dst)
+                val scale = minOf(W.toFloat() / src.width.toFloat(), H.toFloat() / src.height.toFloat())
+                val drawW = src.width * scale
+                val drawH = src.height * scale
+                val left = (W - drawW) / 2f
+                val top = (H - drawH) / 2f
+                val paint = Paint(if (src.width > 32 || src.height > 32) Paint.FILTER_BITMAP_FLAG else 0)
+                canvas.drawBitmap(src, null, RectF(left, top, left + drawW, top + drawH), paint)
+                dst.getPixels(pixels, 0, W, 0, 0, W, H)
+            }
             PebbleIconCodec.encodeArgb20x20(pixels)
         } catch (_: Throwable) {
             null

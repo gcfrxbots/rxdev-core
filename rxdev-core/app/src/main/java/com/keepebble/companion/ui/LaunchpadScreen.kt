@@ -1211,34 +1211,54 @@ private fun EditSlotDialog(
                         }
                     }
                 }
+                Text(
+                    text = "Pre-Made Icons (${LaunchpadProtocol.ICON_COUNT})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold,
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (r in 0 until 4) {
+                    val cols = 4
+                    val rows = (LaunchpadProtocol.ICON_COUNT + cols - 1) / cols
+                    for (r in 0 until rows) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            for (c in 0 until 4) {
-                                val id = r * 4 + c
-                                val sel = !useAppIcon && iconId == id
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (sel) accentColor.copy(alpha = 0.22f) else RxBgDark)
-                                        .border(1.dp, if (sel) accentColor else RxBorder, RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            useAppIcon = false
-                                            iconId = id
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    LaunchpadPreviewIcon(
-                                        iconId = id,
-                                        size = 24.dp,
-                                        stroke = RxTextPrimary,
-                                        accent = if (sel) accentColor else accentColor.copy(alpha = 0.8f),
-                                    )
+                            for (c in 0 until cols) {
+                                val id = r * cols + c
+                                if (id >= LaunchpadProtocol.ICON_COUNT) {
+                                    Spacer(Modifier.weight(1f))
+                                } else {
+                                    val sel = !useAppIcon && iconId == id
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel) accentColor.copy(alpha = 0.22f) else RxBgDark)
+                                            .border(1.dp, if (sel) accentColor else RxBorder, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                useAppIcon = false
+                                                iconId = id
+                                            }
+                                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        LaunchpadPreviewIcon(
+                                            iconId = id,
+                                            size = 24.dp,
+                                            stroke = RxTextPrimary,
+                                            accent = if (sel) accentColor else accentColor.copy(alpha = 0.85f),
+                                        )
+                                        Text(
+                                            text = LaunchpadProtocol.ICON_LABELS.getOrElse(id) { "" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (sel) RxTextPrimary else RxTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1576,6 +1596,146 @@ private fun LaunchpadPreviewIcon(
             LaunchpadProtocol.ICON_MOON -> {
                 drawCircle(accent, radius = r * 0.72f, center = Offset(cx - r * 0.08f, cy))
                 drawCircle(RxCharcoal, radius = r * 0.58f, center = Offset(cx + r * 0.25f, cy - r * 0.22f))
+            }
+            LaunchpadProtocol.ICON_MOON -> {
+                drawCircle(accent, radius = r * 0.72f, center = Offset(cx - r * 0.08f, cy))
+                drawCircle(RxCharcoal, radius = r * 0.58f, center = Offset(cx + r * 0.25f, cy - r * 0.22f))
+            }
+            LaunchpadProtocol.ICON_TIMER -> {
+                drawRoundRect(accent, Offset(cx - r * 0.26f, cy - r * 0.9f), Size(r * 0.52f, r * 0.22f), CornerRadius(2f))
+                drawCircle(stroke, radius = r * 0.72f, center = Offset(cx, cy + r * 0.08f), style = sw)
+                drawLine(accent, Offset(cx, cy + r * 0.08f), Offset(cx + r * 0.42f, cy - r * 0.22f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_HOME -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.58f, cy - r * 0.05f), Size(r * 1.16f, r * 0.85f), CornerRadius(2f), style = sw)
+                val roof = Path().apply {
+                    moveTo(cx, cy - r * 0.82f); lineTo(cx + r * 0.85f, cy - r * 0.04f); lineTo(cx - r * 0.85f, cy - r * 0.04f); close()
+                }
+                drawPath(roof, accent)
+                drawPath(roof, stroke, style = sw)
+                drawRoundRect(accent, Offset(cx - r * 0.18f, cy + r * 0.3f), Size(r * 0.36f, r * 0.5f), CornerRadius(2f))
+            }
+            LaunchpadProtocol.ICON_PIN -> {
+                val tail = Path().apply {
+                    moveTo(cx - r * 0.52f, cy + r * 0.06f); lineTo(cx + r * 0.52f, cy + r * 0.06f); lineTo(cx, cy + r * 0.86f); close()
+                }
+                drawPath(tail, accent)
+                drawCircle(accent, radius = r * 0.56f, center = Offset(cx, cy - r * 0.16f))
+                drawCircle(stroke, radius = r * 0.56f, center = Offset(cx, cy - r * 0.16f), style = sw)
+                drawCircle(RxCharcoal, radius = r * 0.24f, center = Offset(cx, cy - r * 0.16f))
+            }
+            LaunchpadProtocol.ICON_CAR -> {
+                val cab = Path().apply {
+                    moveTo(cx - r * 0.52f, cy - r * 0.04f); lineTo(cx - r * 0.36f, cy - r * 0.56f)
+                    lineTo(cx + r * 0.36f, cy - r * 0.56f); lineTo(cx + r * 0.52f, cy - r * 0.04f); close()
+                }
+                drawPath(cab, stroke, style = sw)
+                drawRoundRect(stroke, Offset(cx - r * 0.68f, cy + r * 0.36f), Size(r * 0.32f, r * 0.32f), CornerRadius(2f))
+                drawRoundRect(stroke, Offset(cx + r * 0.36f, cy + r * 0.36f), Size(r * 0.32f, r * 0.32f), CornerRadius(2f))
+                drawRoundRect(accent, Offset(cx - r * 0.78f, cy - r * 0.08f), Size(r * 1.56f, r * 0.52f), CornerRadius(4f))
+                drawRoundRect(stroke, Offset(cx - r * 0.78f, cy - r * 0.08f), Size(r * 1.56f, r * 0.52f), CornerRadius(4f), style = sw)
+                drawCircle(stroke, radius = r * 0.14f, center = Offset(cx - r * 0.44f, cy + r * 0.18f))
+                drawCircle(stroke, radius = r * 0.14f, center = Offset(cx + r * 0.44f, cy + r * 0.18f))
+            }
+            LaunchpadProtocol.ICON_BULB -> {
+                drawCircle(accent, radius = r * 0.52f, center = Offset(cx, cy - r * 0.2f))
+                drawCircle(stroke, radius = r * 0.52f, center = Offset(cx, cy - r * 0.2f), style = sw)
+                drawRoundRect(stroke, Offset(cx - r * 0.26f, cy + r * 0.3f), Size(r * 0.52f, r * 0.36f), CornerRadius(2f), style = sw)
+                drawLine(accent, Offset(cx, cy - r * 0.8f), Offset(cx, cy - r * 0.96f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx - r * 0.72f, cy - r * 0.2f), Offset(cx - r * 0.9f, cy - r * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx + r * 0.72f, cy - r * 0.2f), Offset(cx + r * 0.9f, cy - r * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_SHIELD -> {
+                val sh = Path().apply {
+                    moveTo(cx, cy - r * 0.82f); lineTo(cx + r * 0.66f, cy - r * 0.58f)
+                    lineTo(cx + r * 0.54f, cy + r * 0.2f); lineTo(cx, cy + r * 0.82f)
+                    lineTo(cx - r * 0.54f, cy + r * 0.2f); lineTo(cx - r * 0.66f, cy - r * 0.58f); close()
+                }
+                drawPath(sh, accent)
+                drawPath(sh, stroke, style = sw)
+                drawLine(stroke, Offset(cx - r * 0.26f, cy + r * 0.04f), Offset(cx - r * 0.04f, cy + r * 0.28f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.04f, cy + r * 0.28f), Offset(cx + r * 0.32f, cy - r * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_SWORD -> {
+                val blade = Path().apply {
+                    moveTo(cx + r * 0.7f, cy - r * 0.74f); lineTo(cx + r * 0.76f, cy - r * 0.44f)
+                    lineTo(cx - r * 0.2f, cy + r * 0.38f); lineTo(cx - r * 0.38f, cy + r * 0.2f); close()
+                }
+                drawPath(blade, stroke, style = sw)
+                drawLine(accent, Offset(cx - r * 0.52f, cy + r * 0.02f), Offset(cx - r * 0.02f, cy + r * 0.52f), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.28f, cy + r * 0.28f), Offset(cx - r * 0.64f, cy + r * 0.64f), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_PHONE -> {
+                drawLine(stroke, Offset(cx - r * 0.46f, cy - r * 0.32f), Offset(cx + r * 0.32f, cy + r * 0.46f), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(accent, radius = r * 0.26f, center = Offset(cx - r * 0.48f, cy - r * 0.42f))
+                drawCircle(accent, radius = r * 0.26f, center = Offset(cx + r * 0.42f, cy + r * 0.48f))
+                drawLine(accent, Offset(cx + r * 0.24f, cy - r * 0.52f), Offset(cx + r * 0.56f, cy - r * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_MIC -> {
+                drawRoundRect(accent, Offset(cx - r * 0.3f, cy - r * 0.8f), Size(r * 0.6f, r * 0.9f), CornerRadius(r * 0.3f))
+                drawRoundRect(stroke, Offset(cx - r * 0.3f, cy - r * 0.8f), Size(r * 0.6f, r * 0.9f), CornerRadius(r * 0.3f), style = sw)
+                drawLine(stroke, Offset(cx - r * 0.52f, cy - r * 0.1f), Offset(cx - r * 0.52f, cy + r * 0.26f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx + r * 0.52f, cy - r * 0.1f), Offset(cx + r * 0.52f, cy + r * 0.26f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.52f, cy + r * 0.26f), Offset(cx + r * 0.52f, cy + r * 0.26f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx, cy + r * 0.26f), Offset(cx, cy + r * 0.7f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.34f, cy + r * 0.7f), Offset(cx + r * 0.34f, cy + r * 0.7f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_BATTERY -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.84f, cy - r * 0.46f), Size(r * 1.48f, r * 0.92f), CornerRadius(3f), style = sw)
+                drawRoundRect(stroke, Offset(cx + r * 0.64f, cy - r * 0.2f), Size(r * 0.2f, r * 0.4f), CornerRadius(2f))
+                for (i in 0 until 3) {
+                    drawRoundRect(accent, Offset(cx - r * 0.68f + i * r * 0.42f, cy - r * 0.28f), Size(r * 0.3f, r * 0.56f), CornerRadius(1f))
+                }
+            }
+            LaunchpadProtocol.ICON_GAMEPAD -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.88f, cy - r * 0.44f), Size(r * 1.76f, r * 0.92f), CornerRadius(r * 0.34f), style = sw)
+                drawLine(stroke, Offset(cx - r * 0.52f, cy + r * 0.02f), Offset(cx - r * 0.18f, cy + r * 0.02f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx - r * 0.35f, cy - r * 0.15f), Offset(cx - r * 0.35f, cy + r * 0.19f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(accent, radius = r * 0.14f, center = Offset(cx + r * 0.3f, cy + r * 0.12f))
+                drawCircle(accent, radius = r * 0.14f, center = Offset(cx + r * 0.54f, cy - r * 0.1f))
+            }
+            LaunchpadProtocol.ICON_COFFEE -> {
+                drawRoundRect(stroke, Offset(cx + r * 0.3f, cy - r * 0.1f), Size(r * 0.46f, r * 0.52f), CornerRadius(4f), style = sw)
+                drawRoundRect(stroke, Offset(cx - r * 0.62f, cy - r * 0.2f), Size(r * 1.04f, r * 0.88f), CornerRadius(3f), style = sw)
+                drawRect(accent, Offset(cx - r * 0.6f, cy + r * 0.14f), Size(r * 1.0f, r * 0.24f))
+                drawLine(accent, Offset(cx - r * 0.26f, cy - r * 0.38f), Offset(cx - r * 0.14f, cy - r * 0.72f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx + r * 0.12f, cy - r * 0.38f), Offset(cx + r * 0.24f, cy - r * 0.72f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_CLOUD -> {
+                drawCircle(stroke, radius = r * 0.34f, center = Offset(cx - r * 0.38f, cy + r * 0.08f), style = sw)
+                drawCircle(stroke, radius = r * 0.32f, center = Offset(cx + r * 0.38f, cy + r * 0.08f), style = sw)
+                drawCircle(stroke, radius = r * 0.44f, center = Offset(cx, cy - r * 0.14f), style = sw)
+                drawLine(accent, Offset(cx - r * 0.3f, cy + r * 0.56f), Offset(cx - r * 0.4f, cy + r * 0.8f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx, cy + r * 0.6f), Offset(cx, cy + r * 0.84f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(cx + r * 0.3f, cy + r * 0.56f), Offset(cx + r * 0.2f, cy + r * 0.8f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            LaunchpadProtocol.ICON_CALC -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.62f, cy - r * 0.8f), Size(r * 1.24f, r * 1.6f), CornerRadius(3f), style = sw)
+                drawRoundRect(accent, Offset(cx - r * 0.42f, cy - r * 0.62f), Size(r * 0.84f, r * 0.42f), CornerRadius(2f))
+                drawCircle(stroke, radius = r * 0.12f, center = Offset(cx - r * 0.22f, cy + r * 0.12f))
+                drawCircle(stroke, radius = r * 0.12f, center = Offset(cx + r * 0.22f, cy + r * 0.12f))
+                drawCircle(stroke, radius = r * 0.12f, center = Offset(cx - r * 0.22f, cy + r * 0.5f))
+                drawCircle(accent, radius = r * 0.12f, center = Offset(cx + r * 0.22f, cy + r * 0.5f))
+            }
+            LaunchpadProtocol.ICON_LOCK -> {
+                drawRoundRect(stroke, Offset(cx - r * 0.36f, cy - r * 0.8f), Size(r * 0.72f, r * 0.78f), CornerRadius(r * 0.32f), style = sw)
+                drawRoundRect(accent, Offset(cx - r * 0.62f, cy - r * 0.14f), Size(r * 1.24f, r * 0.94f), CornerRadius(4f))
+                drawRoundRect(stroke, Offset(cx - r * 0.62f, cy - r * 0.14f), Size(r * 1.24f, r * 0.94f), CornerRadius(4f), style = sw)
+                drawCircle(stroke, radius = r * 0.14f, center = Offset(cx, cy + r * 0.24f))
+            }
+            LaunchpadProtocol.ICON_FLAME -> {
+                val outer = Path().apply {
+                    moveTo(cx, cy - r * 0.88f); lineTo(cx + r * 0.52f, cy - r * 0.12f)
+                    lineTo(cx + r * 0.62f, cy + r * 0.36f); lineTo(cx, cy + r * 0.84f)
+                    lineTo(cx - r * 0.62f, cy + r * 0.36f); lineTo(cx - r * 0.52f, cy - r * 0.12f); close()
+                }
+                drawPath(outer, accent)
+                drawPath(outer, stroke, style = sw)
+                val inner = Path().apply {
+                    moveTo(cx, cy - r * 0.18f); lineTo(cx + r * 0.26f, cy + r * 0.28f)
+                    lineTo(cx, cy + r * 0.62f); lineTo(cx - r * 0.26f, cy + r * 0.28f); close()
+                }
+                drawPath(inner, stroke)
             }
             else -> {
                 val p = Path()
