@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -126,6 +127,7 @@ fun LaunchpadScreen(
     onAccentColorChange: (Int) -> Unit,
     onLaunchDelayChange: (Int) -> Unit,
     onUpdateSlot: (Int, LaunchpadSlot, String, String, Boolean, String) -> Unit,
+    onUpdateCategoryName: (Int, String) -> Unit,
     onClearSlot: (Int) -> Unit,
     onResetDefaults: () -> Unit,
     onPushConfig: () -> Unit,
@@ -143,6 +145,7 @@ fun LaunchpadScreen(
     onClearStoreSearch: () -> Unit,
 ) {
     var editingSlotIdx by remember { mutableStateOf<Int?>(null) }
+    var editingCategoryRow by remember { mutableStateOf<Int?>(null) }
     val chosenAccent = Color(state.resolvedTheme.accentArgb)
     val chosenAccentFg = contrastTextColor(chosenAccent)
     var sliderDelay by remember(state.settings.launchDelayMs) {
@@ -462,6 +465,7 @@ fun LaunchpadScreen(
             val rowLabels = listOf("UP Button (Top)", "SELECT Button (Middle)", "DOWN Button (Bottom)")
             items(3) { row ->
                 val base = row * 3
+                val categoryName = state.settings.categoryNames.getOrElse(row) { "" }
                 LaunchpadCard {
                     Column(
                         modifier = Modifier
@@ -469,7 +473,40 @@ fun LaunchpadScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(rowLabels[row], fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { editingCategoryRow = row }
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = categoryName.ifBlank { "No category label" },
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (categoryName.isNotBlank()) RxTextPrimary else RxTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = rowLabels[row],
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RxTextSecondary,
+                                )
+                            }
+                            TextButton(onClick = { editingCategoryRow = row }) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit category name",
+                                    tint = chosenAccent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Rename", color = chosenAccent)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -678,6 +715,88 @@ fun LaunchpadScreen(
             },
         )
     }
+
+    editingCategoryRow?.let { row ->
+        val buttonTitle = when (row) {
+            0 -> "UP Button Category"
+            1 -> "SELECT Button Category"
+            else -> "DOWN Button Category"
+        }
+        EditCategoryDialog(
+            title = buttonTitle,
+            initialName = state.settings.categoryNames.getOrElse(row) { "" },
+            accentColor = chosenAccent,
+            onDismiss = { editingCategoryRow = null },
+            onSave = { updated ->
+                onUpdateCategoryName(row, updated)
+                editingCategoryRow = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun EditCategoryDialog(
+    title: String,
+    initialName: String,
+    accentColor: Color,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var draft by remember(initialName) { mutableStateOf(initialName) }
+    val byteCount = draft.toByteArray(Charsets.UTF_8).size
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = RxCharcoal,
+        titleContentColor = RxTextPrimary,
+        textContentColor = RxTextPrimary,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { next ->
+                        if (next.toByteArray(Charsets.UTF_8).size <= LaunchpadProtocol.MAX_CATEGORY_BYTES) {
+                            draft = next
+                        }
+                    },
+                    label = { Text("Category Name") },
+                    placeholder = { Text("e.g. RxDev, Daily, Tools") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "$byteCount/${LaunchpadProtocol.MAX_CATEGORY_BYTES} bytes · shown at top of this row on watch (clear to hide label)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RxTextSecondary,
+                )
+            }
+        },
+        dismissButton = {
+            Row {
+                if (draft.isNotEmpty()) {
+                    TextButton(onClick = { onSave("") }) {
+                        Text("Clear", color = RxErrorRed)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = RxTextSecondary)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(draft) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentColor,
+                    contentColor = contrastTextColor(accentColor),
+                ),
+            ) {
+                Text("Save")
+            }
+        },
+    )
 }
 
 @Composable

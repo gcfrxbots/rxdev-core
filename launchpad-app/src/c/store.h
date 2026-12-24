@@ -31,6 +31,7 @@ typedef struct {
 
 typedef struct {
   LaunchpadSlot slots[SLOT_COUNT];
+  char categories[ROW_COUNT][MAX_CATEGORY_BYTES + 1];
   LaunchpadTheme theme;
   uint16_t launch_delay_ms;
   uint16_t custom_icon_mask;
@@ -41,6 +42,7 @@ typedef struct {
 void store_init(void);
 LaunchpadState *store_get(void);
 void store_unpack_slots(const uint8_t *data, uint16_t len);
+void store_unpack_categories(const uint8_t *data, uint16_t len);
 void store_set_theme(uint8_t bg_argb, uint8_t fg_argb, uint8_t accent_argb,
                      uint8_t accent2_argb, uint8_t mode);
 void store_set_launch_delay(uint16_t ms);

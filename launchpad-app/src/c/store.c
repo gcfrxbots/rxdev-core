@@ -1,11 +1,12 @@
 #include "store.h"
 #include <string.h>
 
-#define PERSIST_KEY_SLOTS     1
-#define PERSIST_KEY_THEME     2
-#define PERSIST_KEY_DELAY     3
-#define PERSIST_KEY_ICON_MASK 4
-#define PERSIST_KEY_ICON_BASE 10  // keys 10..18 (218 B each)
+#define PERSIST_KEY_SLOTS      1
+#define PERSIST_KEY_THEME      2
+#define PERSIST_KEY_DELAY      3
+#define PERSIST_KEY_ICON_MASK  4
+#define PERSIST_KEY_CATEGORIES 5
+#define PERSIST_KEY_ICON_BASE  10  // keys 10..18 (218 B each)
 
 static LaunchpadState s_state;
 
@@ -58,6 +59,18 @@ static void load_default_slots(void) {
   }
 }
 
+static void load_default_categories(void) {
+  static const char *const k_default_cats[ROW_COUNT] = {
+    "RxDev",
+    "Daily",
+    "Tools",
+  };
+  for (uint8_t i = 0; i < ROW_COUNT; i++) {
+    strncpy(s_state.categories[i], k_default_cats[i], MAX_CATEGORY_BYTES);
+    s_state.categories[i][MAX_CATEGORY_BYTES] = '\0';
+  }
+}
+
 void store_init(void) {
   memset(&s_state, 0, sizeof(s_state));
   if (persist_exists(PERSIST_KEY_SLOTS)) {
@@ -74,6 +87,19 @@ void store_init(void) {
     }
   } else {
     load_default_slots();
+  }
+
+  if (persist_exists(PERSIST_KEY_CATEGORIES)) {
+    int got = persist_read_data(PERSIST_KEY_CATEGORIES, s_state.categories, sizeof(s_state.categories));
+    if (got != (int)sizeof(s_state.categories)) {
+      load_default_categories();
+    } else {
+      for (uint8_t i = 0; i < ROW_COUNT; i++) {
+        s_state.categories[i][MAX_CATEGORY_BYTES] = '\0';
+      }
+    }
+  } else {
+    load_default_categories();
   }
 
   LaunchpadThemeRaw raw;
@@ -144,6 +170,29 @@ void store_unpack_slots(const uint8_t *data, uint16_t len) {
     pos = (uint16_t)(pos + nlen);
   }
   persist_write_data(PERSIST_KEY_SLOTS, s_state.slots, sizeof(s_state.slots));
+}
+
+void store_unpack_categories(const uint8_t *data, uint16_t len) {
+  if (!data || len < 1) return;
+  uint16_t pos = 0;
+  for (uint8_t i = 0; i < ROW_COUNT; i++) {
+    if (pos + 1 > len) {
+      s_state.categories[i][0] = '\0';
+      continue;
+    }
+    uint8_t slen = data[pos++];
+    if (pos + slen > len) {
+      s_state.categories[i][0] = '\0';
+      continue;
+    }
+    uint8_t cp = (slen <= MAX_CATEGORY_BYTES) ? slen : MAX_CATEGORY_BYTES;
+    if (cp > 0) {
+      memcpy(s_state.categories[i], &data[pos], cp);
+    }
+    s_state.categories[i][cp] = '\0';
+    pos = (uint16_t)(pos + slen);
+  }
+  persist_write_data(PERSIST_KEY_CATEGORIES, s_state.categories, sizeof(s_state.categories));
 }
 
 void store_set_theme(uint8_t bg_argb, uint8_t fg_argb, uint8_t accent_argb,

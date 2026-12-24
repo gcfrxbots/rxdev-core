@@ -392,6 +392,32 @@ class LaunchpadProtocolTest {
         }
     }
 
+    @Test
+    fun `packCategories and unpackCategories round-trip defaults, blank labels, and utf8 truncation`() {
+        val defaults = LaunchpadProtocol.defaultCategoryNames()
+        assertEquals(LaunchpadProtocol.ROW_COUNT, defaults.size)
+        assertTrue(defaults.all { it.isNotBlank() })
+        assertEquals(defaults, LaunchpadProtocol.normalizeCategoryNames(emptyList()))
+
+        val packedDefaults = LaunchpadProtocol.packCategories(defaults)
+        assertEquals(defaults, LaunchpadProtocol.unpackCategories(packedDefaults))
+
+        val mixed = listOf("Favorites ✨", "", "VeryLongCategoryNameHere")
+        val packed = LaunchpadProtocol.packCategories(mixed)
+        assertTrue(packed.size <= LaunchpadProtocol.ROW_COUNT * (1 + LaunchpadProtocol.MAX_CATEGORY_BYTES))
+
+        val unpacked = LaunchpadProtocol.unpackCategories(packed)
+        assertEquals(LaunchpadProtocol.ROW_COUNT, unpacked.size)
+        assertTrue(unpacked[0].toByteArray(Charsets.UTF_8).size <= LaunchpadProtocol.MAX_CATEGORY_BYTES)
+        assertEquals("Favorites ✨", unpacked[0])
+        assertEquals("", unpacked[1])
+        assertTrue(unpacked[2].toByteArray(Charsets.UTF_8).size <= LaunchpadProtocol.MAX_CATEGORY_BYTES)
+        assertEquals("VeryLongCategory", unpacked[2])
+
+        val truncated = LaunchpadProtocol.unpackCategories(byteArrayOf(5, 'R'.code.toByte(), 'x'.code.toByte()))
+        assertEquals(listOf("", "", ""), truncated)
+    }
+
     private fun buildZip(vararg entries: Pair<String, String>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

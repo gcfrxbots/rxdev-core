@@ -36,6 +36,7 @@ object LaunchpadProtocol {
     const val KEY_LAUNCH_DELAY_MS: UInt = 11u
     const val KEY_CUSTOM_ICON_MASK: UInt = 12u
     const val KEY_ICON_BYTES: UInt = 13u
+    const val KEY_CATEGORIES_PACKED: UInt = 14u
 
     // Watch -> Phone opcodes
     const val MSG_W2P_INIT: UByte = 1u
@@ -62,7 +63,9 @@ object LaunchpadProtocol {
 
     const val SLOT_COUNT = 9
     const val SLOTS_PER_ROW = 3
+    const val ROW_COUNT = 3
     const val MAX_NAME_BYTES = 14
+    const val MAX_CATEGORY_BYTES = 16
     const val LAUNCH_DELAY_DEFAULT_MS = 500
     const val LAUNCH_DELAY_MIN_MS = 250
     const val LAUNCH_DELAY_MAX_MS = 1500
@@ -315,6 +318,54 @@ object LaunchpadProtocol {
                     iconId = iconId,
                 ),
             )
+        }
+        return result
+    }
+
+    fun defaultCategoryNames(): List<String> = listOf("RxDev", "Daily", "Tools")
+
+    fun truncateCategoryName(raw: String): String =
+        String(truncateUtf8(raw.trim(), MAX_CATEGORY_BYTES), Charsets.UTF_8)
+
+    fun normalizeCategoryNames(names: List<String>): List<String> {
+        if (names.isEmpty()) return defaultCategoryNames()
+        return List(ROW_COUNT) { idx -> truncateCategoryName(names.getOrNull(idx).orEmpty()) }
+    }
+
+    /**
+     * Packs all 3 row category labels as: [len(1B), utf8Bytes(<=MAX_CATEGORY_BYTES)].
+     * Maximum payload size = 3 * (1 + 16) = 51 bytes.
+     */
+    fun packCategories(names: List<String>): ByteArray {
+        val norm = normalizeCategoryNames(names)
+        val out = ByteArrayOutputStream(ROW_COUNT * (1 + MAX_CATEGORY_BYTES))
+        for (cat in norm) {
+            val bytes = truncateUtf8(cat, MAX_CATEGORY_BYTES)
+            out.write(bytes.size)
+            if (bytes.isNotEmpty()) {
+                out.write(bytes)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun unpackCategories(bytes: ByteArray): List<String> {
+        val result = ArrayList<String>(ROW_COUNT)
+        var pos = 0
+        repeat(ROW_COUNT) {
+            if (pos + 1 > bytes.size) {
+                result.add("")
+                return@repeat
+            }
+            val len = bytes[pos].toInt() and 0xFF
+            pos += 1
+            if (pos + len > bytes.size) {
+                result.add("")
+                return@repeat
+            }
+            val label = if (len > 0) String(bytes, pos, len, Charsets.UTF_8) else ""
+            pos += len
+            result.add(label)
         }
         return result
     }

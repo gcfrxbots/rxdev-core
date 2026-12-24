@@ -38,6 +38,7 @@ data class LaunchpadSettings(
     val accentColor8: Int = LaunchpadProtocol.ACCENT_CRIMSON,
     val launchDelayMs: Int = LaunchpadProtocol.LAUNCH_DELAY_DEFAULT_MS,
     val bundledIconsVersion: Int = 0,
+    val categoryNames: List<String> = LaunchpadProtocol.defaultCategoryNames(),
     val slots: List<LaunchpadSlot> = LaunchpadProtocol.defaultSlots(),
     val savedApps: List<SavedWatchapp> = emptyList(),
 )
@@ -70,6 +71,7 @@ class LaunchpadPreferences(context: Context) {
         return decoded.copy(
             accentColor8 = preset.color8,
             launchDelayMs = LaunchpadProtocol.clampLaunchDelayMs(decoded.launchDelayMs),
+            categoryNames = LaunchpadProtocol.normalizeCategoryNames(decoded.categoryNames),
             slots = LaunchpadProtocol.normalizeSlots(decoded.slots),
         )
     }
@@ -80,6 +82,7 @@ class LaunchpadPreferences(context: Context) {
             it.copy(
                 accentColor8 = preset.color8,
                 launchDelayMs = LaunchpadProtocol.clampLaunchDelayMs(it.launchDelayMs),
+                categoryNames = LaunchpadProtocol.normalizeCategoryNames(it.categoryNames),
                 slots = LaunchpadProtocol.normalizeSlots(it.slots),
             )
         }

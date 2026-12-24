@@ -625,6 +625,7 @@ private fun RxDevCoreApp(
                 onUpdateSlot = { idx, slot, source, author, isWatchface, iconUrl ->
                     launchpadModule.updateSlot(idx, slot, source, author, isWatchface, iconUrl)
                 },
+                onUpdateCategoryName = { row, name -> launchpadModule.updateCategoryName(row, name) },
                 onClearSlot = { idx -> launchpadModule.clearSlot(idx) },
                 onResetDefaults = { launchpadModule.resetDefaults() },
                 onPushConfig = { scope.launch { launchpadModule.pushConfigToWatch() } },

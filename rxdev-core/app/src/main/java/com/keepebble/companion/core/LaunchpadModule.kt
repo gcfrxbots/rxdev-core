@@ -274,13 +274,37 @@ class LaunchpadModule(
         }
     }
 
+    fun updateCategoryName(row: Int, name: String) {
+        if (row !in 0 until LaunchpadProtocol.ROW_COUNT) return
+        val clean = LaunchpadProtocol.truncateCategoryName(name)
+        val next = prefs.update { cur ->
+            val mutable = LaunchpadProtocol.normalizeCategoryNames(cur.categoryNames).toMutableList()
+            mutable[row] = clean
+            cur.copy(categoryNames = mutable)
+        }
+        _uiState.update {
+            it.copy(
+                settings = next,
+                lastStatusNote = if (clean.isNotBlank()) {
+                    "Category ${row + 1} set to $clean"
+                } else {
+                    "Cleared category ${row + 1} label"
+                },
+            )
+        }
+        scope.launch(Dispatchers.IO) { pushConfigToWatch(activeWatch) }
+    }
+
     fun clearSlot(index: Int) {
         updateSlot(index, LaunchpadSlot())
     }
 
     fun resetDefaults() {
         val next = prefs.update { cur ->
-            cur.copy(slots = LaunchpadProtocol.defaultSlots())
+            cur.copy(
+                slots = LaunchpadProtocol.defaultSlots(),
+                categoryNames = LaunchpadProtocol.defaultCategoryNames(),
+            )
         }
         _uiState.update {
             it.copy(
@@ -818,6 +842,7 @@ class LaunchpadModule(
         val payload = mapOf<UInt, PebbleDictionaryItem>(
             LaunchpadProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(LaunchpadProtocol.MSG_P2W_CONFIG),
             LaunchpadProtocol.KEY_SLOTS_PACKED to PebbleDictionaryItem.Bytes(LaunchpadProtocol.packSlots(st.slots)),
+            LaunchpadProtocol.KEY_CATEGORIES_PACKED to PebbleDictionaryItem.Bytes(LaunchpadProtocol.packCategories(st.categoryNames)),
             LaunchpadProtocol.KEY_THEME_BG to PebbleDictionaryItem.UInt8(theme.bg),
             LaunchpadProtocol.KEY_THEME_FG to PebbleDictionaryItem.UInt8(theme.fg),
             LaunchpadProtocol.KEY_THEME_ACCENT to PebbleDictionaryItem.UInt8(theme.accent),

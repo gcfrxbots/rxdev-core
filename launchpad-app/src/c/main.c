@@ -94,6 +94,26 @@ static void draw_sparkle(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColo
   graphics_draw_line(ctx, GPoint(x, y - arm), GPoint(x, y + arm));
 }
 
+static void draw_category_diamond(GContext *ctx, int16_t cx, int16_t cy,
+                                  int16_t rad, GColor fill, GColor stroke) {
+  GPoint pts[4] = {
+    { 0, (int16_t)-rad },
+    { rad, 0 },
+    { 0, rad },
+    { (int16_t)-rad, 0 },
+  };
+  GPathInfo info = { .num_points = 4, .points = pts };
+  GPath *p = gpath_create(&info);
+  if (!p) return;
+  gpath_move_to(p, GPoint(cx, cy));
+  graphics_context_set_fill_color(ctx, fill);
+  gpath_draw_filled(ctx, p);
+  graphics_context_set_stroke_color(ctx, stroke);
+  graphics_context_set_stroke_width(ctx, 1);
+  gpath_draw_outline(ctx, p);
+  gpath_destroy(p);
+}
+
 // Fast 2x2 ordered dither matching Clairvoyance's warm parchment (#F7E5CA / #FFEAD4)
 static void fill_parchment(GContext *ctx, GRect r) {
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
@@ -207,7 +227,7 @@ static void launch_timer_cb(void *ctx) {
     int16_t ry = 0, rh = 0;
     row_bounds(b.size.h, (uint8_t)s_sel_row, &ry, &rh);
     s_launch_origin_x = slot_center_x(s_sel_nth, cnt, usable_w);
-    s_launch_origin_y = (int16_t)(ry + rh / 2 - 7);
+    s_launch_origin_y = (int16_t)(ry + 34);
   }
 
   s_mode = ModeLaunching;
@@ -253,7 +273,7 @@ static void anim_cb(void *ctx) {
       GRect b = layer_get_bounds(s_layer);
       int16_t ry = 0, rh = 0;
       row_bounds(b.size.h, (uint8_t)s_sel_row, &ry, &rh);
-      int16_t target_y = (int16_t)(ry + rh / 2);
+      int16_t target_y = (int16_t)(ry + (rh * 56) / 100);
       if (s_rail_y < 0) {
         s_rail_y = target_y;
       } else if (s_rail_y != target_y) {
@@ -366,17 +386,52 @@ static void draw_grid(GContext *ctx, GRect b) {
     int16_t ry = 0, rh = 0;
     row_bounds(h, row, &ry, &rh);
 
-    // Subtle crisp divider below rows 0 & 1
-    if (row < 2) {
+    // Integrated top-of-category header: diamond pip + obsidian label + right-rail hairline
+    int16_t mid_y = (int16_t)(ry + (rh * 56) / 100);
+    bool row_active = (s_sel_row == (int8_t)row);
+    const char *cat = st->categories[row];
+    int16_t row_intro = (int16_t)(s_intro_tick - row * 2);
+
+    if (cat[0] != '\0') {
+      GFont cat_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+      int16_t hy = (int16_t)(ry + 6);
+      int16_t pip_r = row_active ? 4 : 3;
+      draw_category_diamond(ctx, 12, hy, pip_r, th->accent, th->fg);
+      graphics_context_set_text_color(ctx, th->fg);
+      graphics_draw_text(ctx, cat, cat_font,
+                         GRect(19, (int16_t)(ry - 2), (int16_t)(usable_w - 22), 16),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      GSize sz = graphics_text_layout_get_content_size(
+          cat, cat_font,
+          GRect(0, 0, (int16_t)(usable_w - 22), 16),
+          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+      int16_t line_x0 = (int16_t)(19 + sz.w + 6);
+      int16_t line_x1 = (int16_t)(rail_x - 8);
+      if (line_x0 < line_x1 && row_intro >= 0) {
+        int16_t draw_x0 = line_x0;
+        if (row_intro < 6) {
+          int16_t p = ease_out_pct((int16_t)((row_intro * 100) / 6));
+          draw_x0 = lerp16(line_x1, line_x0, p);
+        }
+        graphics_context_set_stroke_color(ctx, th->muted);
+        graphics_context_set_stroke_width(ctx, 1);
+        graphics_draw_line(ctx, GPoint(draw_x0, hy), GPoint(line_x1, hy));
+        if (row_active) {
+          int16_t active_p = (int16_t)(100 - ease_out_pct(s_name_slide));
+          int16_t ax0 = lerp16(line_x1, draw_x0, active_p);
+          if (ax0 < line_x1) {
+            graphics_context_set_fill_color(ctx, th->accent);
+            graphics_fill_rect(ctx, GRect(ax0, (int16_t)(hy - 1), (int16_t)(line_x1 - ax0), 2), 0, GCornerNone);
+          }
+        }
+      }
+    } else if (row > 0) {
       graphics_context_set_stroke_color(ctx, th->muted);
       graphics_context_set_stroke_width(ctx, 1);
-      graphics_draw_line(ctx, GPoint(8, (int16_t)(ry + rh - 1)),
-                         GPoint((int16_t)(rail_x - 8), (int16_t)(ry + rh - 1)));
+      graphics_draw_line(ctx, GPoint(8, ry), GPoint((int16_t)(rail_x - 8), ry));
     }
 
     // Subtle button alignment notch on right rail
-    int16_t mid_y = (int16_t)(ry + rh / 2);
-    bool row_active = (s_sel_row == (int8_t)row);
     if (!row_active) {
       graphics_context_set_fill_color(ctx, th->accent_fg);
       graphics_fill_rect(ctx, GRect(rail_x + 3, mid_y - 4, 4, 8), 2, GCornersAll);
@@ -402,7 +457,7 @@ static void draw_grid(GContext *ctx, GRect b) {
       continue;
     }
 
-    int16_t icon_cy = row_active ? (int16_t)(ry + rh / 2 - 7) : mid_y;
+    int16_t icon_cy = row_active ? (int16_t)(ry + 34) : mid_y;
     for (uint8_t nth = 0; nth < active_cnt; nth++) {
       int8_t slot_idx = store_row_nth_slot(row, nth);
       if (slot_idx < 0) continue;
@@ -426,17 +481,17 @@ static void draw_grid(GContext *ctx, GRect b) {
       if (intro_r_pct == 0) continue;
 
       if (is_sel) {
-        // Geometric dot anticipation -> spring overshoot (+18%) -> settled hero r=16
-        int16_t r = 16;
+        // Geometric dot anticipation -> spring overshoot (+21%) -> settled r=14
+        int16_t r = 14;
         uint8_t mp = 0;
         if (s_pop_tick <= 1) {
           r = 5; // playful dot blink!
         } else if (s_pop_tick <= 4) {
-          r = 19; // +18% mechanical spring overshoot
+          r = 17; // mechanical spring overshoot
         } else if (s_pop_tick <= 6) {
-          r = 15; // tiny rebound
+          r = 13; // tiny rebound
         } else {
-          r = 16;
+          r = 14;
         }
         if (s_micro_tick >= 4) {
           int16_t mp_i = (int16_t)(((s_micro_tick - 4) * 100) / (MICRO_TICKS - 4));
@@ -444,9 +499,9 @@ static void draw_grid(GContext *ctx, GRect b) {
         }
 
         // Crisp high-contrast selection tile (white card + accent border + hard shadow)
-        int16_t box_r = (int16_t)(r + 6);
+        int16_t box_r = (int16_t)(r + 4);
         GRect sel_box = GRect(ix - box_r, icon_cy - box_r, box_r * 2, box_r * 2);
-        GRect shadow = GRect(sel_box.origin.x + 3, sel_box.origin.y + 3,
+        GRect shadow = GRect(sel_box.origin.x + 2, sel_box.origin.y + 2,
                              sel_box.size.w, sel_box.size.h);
         graphics_context_set_fill_color(ctx, th->accent);
         graphics_fill_rect(ctx, shadow, 8, GCornersAll);
@@ -475,7 +530,7 @@ static void draw_grid(GContext *ctx, GRect b) {
 
         // Crisp app name sliding cleanly right-to-left out from the right rail
         int16_t slide_dx = (int16_t)((ease_out_pct(s_name_slide) * 28) / 100);
-        int16_t label_y = (int16_t)(ry + rh - 21);
+        int16_t label_y = (int16_t)(ry + rh - 23);
         graphics_context_set_text_color(ctx, th->fg);
         graphics_draw_text(ctx, slot->name, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                            GRect(8 + slide_dx, label_y, usable_w - 8, 17),
@@ -485,7 +540,7 @@ static void draw_grid(GContext *ctx, GRect b) {
         int16_t bar_max_w = (int16_t)(rail_x - 16);
         int16_t bar_w = (int16_t)(((int32_t)s_countdown_ms * bar_max_w) / delay_ms);
         if (bar_w > bar_max_w) bar_w = bar_max_w;
-        int16_t bar_y = (int16_t)(ry + rh - 4);
+        int16_t bar_y = (int16_t)(ry + rh - 5);
         int16_t bar_right = (int16_t)(rail_x - 8);
         graphics_context_set_fill_color(ctx, th->muted);
         graphics_fill_rect(ctx, GRect(8, bar_y, bar_max_w, 3), 0, GCornerNone);

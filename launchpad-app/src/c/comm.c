@@ -115,6 +115,10 @@ static void inbox_received_cb(DictionaryIterator *iter, void *ctx) {
     if (slots_t && slots_t->type == TUPLE_BYTE_ARRAY) {
       store_unpack_slots(slots_t->value->data, slots_t->length);
     }
+    Tuple *cat_t = dict_find(iter, KEY_CATEGORIES_PACKED);
+    if (cat_t && cat_t->type == TUPLE_BYTE_ARRAY) {
+      store_unpack_categories(cat_t->value->data, cat_t->length);
+    }
     Tuple *bg_t = dict_find(iter, KEY_THEME_BG);
     Tuple *fg_t = dict_find(iter, KEY_THEME_FG);
     Tuple *acc_t = dict_find(iter, KEY_THEME_ACCENT);

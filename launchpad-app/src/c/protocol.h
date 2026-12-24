@@ -15,7 +15,8 @@
 #define KEY_TEXT             10
 #define KEY_LAUNCH_DELAY_MS  11
 #define KEY_CUSTOM_ICON_MASK 12
-#define KEY_ICON_BYTES       13
+#define KEY_ICON_BYTES        13
+#define KEY_CATEGORIES_PACKED 14
 
 // Watch -> Phone opcodes
 #define MSG_W2P_INIT        1
@@ -42,7 +43,9 @@
 
 #define SLOT_COUNT          9
 #define SLOTS_PER_ROW       3
+#define ROW_COUNT           3
 #define MAX_NAME_BYTES      14
+#define MAX_CATEGORY_BYTES  16
 #define LAUNCH_DELAY_MS     500
 #define LAUNCH_DELAY_MIN_MS 250
 #define LAUNCH_DELAY_MAX_MS 1500
