@@ -34,3 +34,7 @@ clairvoyance-app/build/
 clairvoyance-app/node_modules/
 clairvoyance-app/.waf*
 clairvoyance-app/.lock-waf*
+launchpad-app/build/
+launchpad-app/node_modules/
+launchpad-app/.waf*
+launchpad-app/.lock-waf*

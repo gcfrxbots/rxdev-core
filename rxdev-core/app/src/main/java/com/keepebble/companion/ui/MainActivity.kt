@@ -110,11 +110,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.keepebble.companion.KeepebbleApplication
 import com.keepebble.companion.R
 import com.keepebble.companion.core.ClairvoyanceModule
 import com.keepebble.companion.core.ClairvoyanceUiState
 import com.keepebble.companion.core.KeepebbleModule
+import com.keepebble.companion.core.LaunchpadModule
 import com.keepebble.companion.core.ModuleStatus
 import com.keepebble.companion.core.PairedBluetoothDevice
 import com.keepebble.companion.core.PebbleCoreRouter
@@ -161,6 +163,7 @@ private enum class CoreRoute {
     DASHBOARD,
     KEEPEBBLE,
     SHUTTERBEAM,
+    LAUNCHPAD,
     CLAIRVOYANCE,
     QUESTLOG,
     WATCH_CONNECTION,
@@ -185,6 +188,7 @@ class MainActivity : ComponentActivity() {
                     router = app.pebbleCoreRouter,
                     repository = app.keepRepository,
                     shutterbeamModule = app.shutterbeamModule,
+                    launchpadModule = app.launchpadModule,
                     clairvoyanceModule = app.clairvoyanceModule,
                     questLogModule = app.questLogModule,
                     dispatcher = app.watchSyncDispatcher,
@@ -212,6 +216,7 @@ private fun RxDevCoreApp(
     router: PebbleCoreRouter,
     repository: KeepRepository,
     shutterbeamModule: ShutterbeamModule,
+    launchpadModule: LaunchpadModule,
     clairvoyanceModule: ClairvoyanceModule,
     questLogModule: QuestLogModule,
     dispatcher: WatchSyncDispatcher,
@@ -230,6 +235,7 @@ private fun RxDevCoreApp(
     val activeSessions by router.activeWatchSessions.collectAsStateWithLifecycle()
     val uiState by repository.uiState.collectAsStateWithLifecycle()
     val shutterState by shutterbeamModule.uiState.collectAsStateWithLifecycle()
+    val launchpadState by launchpadModule.uiState.collectAsStateWithLifecycle()
     val clairvoyanceState by clairvoyanceModule.uiState.collectAsStateWithLifecycle()
     val questLogState by questLogModule.uiState.collectAsStateWithLifecycle()
     val a11yConnected by RxShutterAccessibilityService.isConnected.collectAsStateWithLifecycle()
@@ -253,6 +259,17 @@ private fun RxDevCoreApp(
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, connectedWatches) {
+        val watch = connectedWatches.firstOrNull() ?: return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            infoRetriever.getActiveApp(watch.id)
+                .catch { /* ignore transient provider errors */ }
+                .flowOn(Dispatchers.IO)
+                .collect { activeApp ->
+                    launchpadModule.recordObservedWatchapp(activeApp)
+                }
+        }
+    }
     var batteryUnrestricted by remember {
         mutableStateOf(BackgroundReliabilityHelper.isIgnoringBatteryOptimizations(context))
     }
@@ -261,6 +278,7 @@ private fun RxDevCoreApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 batteryUnrestricted = BackgroundReliabilityHelper.isIgnoringBatteryOptimizations(context)
                 updateManager.refreshPermissionState()
+                launchpadModule.refreshTheme()
                 clairvoyanceModule.refreshStateFromPrefs()
                 questLogModule.refreshStateFromPrefs()
             }
@@ -385,6 +403,7 @@ private fun RxDevCoreApp(
 
     val keepebbleSummary = modules.firstOrNull { it.id == KeepebbleModule.MODULE_ID }
     val shutterSummary = modules.firstOrNull { it.id == ShutterbeamModule.MODULE_ID }
+    val launchpadSummary = modules.firstOrNull { it.id == LaunchpadModule.MODULE_ID }
     val clairvoyanceSummary = modules.firstOrNull { it.id == ClairvoyanceModule.MODULE_ID }
     val questLogSummary = modules.firstOrNull { it.id == QuestLogModule.MODULE_ID }
 
@@ -419,6 +438,7 @@ private fun RxDevCoreApp(
                     when (summary.id) {
                         KeepebbleModule.MODULE_ID -> currentRoute = CoreRoute.KEEPEBBLE
                         ShutterbeamModule.MODULE_ID -> currentRoute = CoreRoute.SHUTTERBEAM
+                        LaunchpadModule.MODULE_ID -> currentRoute = CoreRoute.LAUNCHPAD
                         ClairvoyanceModule.MODULE_ID -> currentRoute = CoreRoute.CLAIRVOYANCE
                         QuestLogModule.MODULE_ID -> currentRoute = CoreRoute.QUESTLOG
                     }
@@ -590,6 +610,38 @@ private fun RxDevCoreApp(
                         }
                     }
                 },
+            )
+        }
+
+        CoreRoute.LAUNCHPAD -> {
+            LaunchpadScreen(
+                summary = launchpadSummary,
+                state = launchpadState,
+                connectedWatch = connectedWatches.firstOrNull(),
+                onBack = { currentRoute = CoreRoute.DASHBOARD },
+                onToggleEnabled = { enabled -> launchpadModule.setEnabled(enabled) },
+                onAccentColorChange = { c8 -> launchpadModule.setAccentColor(c8) },
+                onLaunchDelayChange = { ms -> launchpadModule.setLaunchDelayMs(ms) },
+                onIconSizeChange = { pct -> launchpadModule.setIconSizePct(pct) },
+                onUpdateSlot = { idx, slot, source, author, isWatchface, iconUrl ->
+                    launchpadModule.updateSlot(idx, slot, source, author, isWatchface, iconUrl)
+                },
+                onUpdateCategoryName = { row, name -> launchpadModule.updateCategoryName(row, name) },
+                onClearSlot = { idx -> launchpadModule.clearSlot(idx) },
+                onResetDefaults = { launchpadModule.resetDefaults() },
+                onPushConfig = { scope.launch { launchpadModule.pushConfigToWatch() } },
+                onLaunchWatchapp = { scope.launch { launchpadModule.launchWatchapp() } },
+                onTestLaunchSlot = { idx -> scope.launch { launchpadModule.testLaunchSlot(idx) } },
+                onTestLaunchUuid = { name, uuid -> scope.launch { launchpadModule.testLaunchUuid(name, uuid) } },
+                onCaptureActiveApp = { watch -> launchpadModule.captureOpenWatchapp(watch) },
+                onClearCapturedApp = { launchpadModule.clearCapturedApp() },
+                onSetLearnMode = { active -> launchpadModule.setLearnModeActive(active) },
+                onResolveApps = { launchpadModule.resolvePendingApps() },
+                onImportPbwUris = { uris, fillDialog -> launchpadModule.importPbwUris(uris, fillDialog) },
+                onClearImportedApp = { launchpadModule.clearImportedApp() },
+                onRemoveSavedApp = { uuid -> launchpadModule.removeSavedApp(uuid) },
+                onStoreQueryChange = { q -> launchpadModule.searchStore(q) },
+                onClearStoreSearch = { launchpadModule.clearStoreSearch() },
             )
         }
 

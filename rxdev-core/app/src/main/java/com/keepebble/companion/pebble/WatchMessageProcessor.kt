@@ -171,6 +171,10 @@ class WatchMessageProcessor(
             cachedListItemCaps.clear()
         }
 
+        // Acknowledge INIT immediately so the watch knows Keep sync is underway
+        // and resets its response timeout before the HTTP request returns.
+        dispatcher.sendStatus(PebbleProtocol.STATUS_SYNCING, "Syncing...", watch)
+
         // Start or join an already-in-flight Keep sync (triggered immediately on onAppOpened).
         // Do not stream stale cache first so the watch never flashes old items before replacing them.
         val syncDeferred = repository.syncNowAsync(forceFull = false, silent = false)
@@ -489,7 +493,7 @@ class WatchMessageProcessor(
 
     companion object {
         private const val TAG = "WatchMessageProcessor"
-        private const val INIT_SYNC_TIMEOUT_MS = 2800L
+        private const val INIT_SYNC_TIMEOUT_MS = 8000L
         private val PUNCTUATION_REGEX = Regex("\\p{P}")
         private val WHITESPACE_REGEX = Regex("\\s+")
 

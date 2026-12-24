@@ -4,6 +4,7 @@
 #include "protocol.h"
 #include "store.h"
 #include "ui_header.h"
+#include "ui_loading.h"
 #include "ui_picker.h"
 #include "ui_pusheen.h"
 #include <pebble.h>
@@ -47,6 +48,8 @@ static uint32_t s_last_pop_seq = 0;
 static bool s_window_alive = false;
 static uint32_t s_last_rendered_list_hash = 0;
 static uint8_t s_last_rendered_item_count = 0;
+static ClickConfigProvider s_menu_ccp = NULL;
+static void *s_menu_ccp_ctx = NULL;
 
 #if PBL_API_EXISTS(touch_service_subscribe)
 static bool s_touch_active = false;
@@ -1034,7 +1037,7 @@ static int32_t list_now_ms(void) {
 
 static void list_touch_handler(const TouchEvent *event, void *context) {
   (void)context;
-  if (!event || !s_window_alive || !s_menu_layer) return;
+  if (!event || !s_window_alive || !s_menu_layer || ui_loading_is_visible()) return;
 
   switch (event->type) {
     case TouchEvent_Touchdown: {
@@ -1145,6 +1148,32 @@ static void list_reset_and_unsubscribe_touch(void) {
 }
 #endif
 
+static void list_loading_noop_cb(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+}
+
+static void list_back_click_cb(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+  if (ui_loading_is_visible()) {
+    ui_loading_cancel();
+    return;
+  }
+  window_stack_pop(true);
+}
+
+static void list_click_config_provider(void *context) {
+  if (ui_loading_is_visible()) {
+    window_single_click_subscribe(BUTTON_ID_UP, list_loading_noop_cb);
+    window_single_click_subscribe(BUTTON_ID_DOWN, list_loading_noop_cb);
+    window_single_click_subscribe(BUTTON_ID_SELECT, list_loading_noop_cb);
+  } else if (s_menu_ccp) {
+    s_menu_ccp(context);
+  }
+  window_single_click_subscribe(BUTTON_ID_BACK, list_back_click_cb);
+}
+
 static void window_load(Window *window) {
   window_set_background_color(window, GColorWhite);
   Layer *root = window_get_root_layer(window);
@@ -1173,6 +1202,9 @@ static void window_load(Window *window) {
 #endif
 
   menu_layer_set_click_config_onto_window(s_menu_layer, window);
+  s_menu_ccp = window_get_click_config_provider(window);
+  s_menu_ccp_ctx = window_get_click_config_context(window);
+  window_set_click_config_provider_with_context(window, list_click_config_provider, s_menu_ccp_ctx);
 
   layer_add_child(root, menu_layer_get_layer(s_menu_layer));
 
@@ -1200,6 +1232,7 @@ static void window_load(Window *window) {
   s_last_rendered_item_count = store_get()->item_count;
   s_last_pop_seq = store_get_pop_seq();
   ui_header_update_sync_anim();
+  ui_loading_attach_to_window(window);
 }
 
 static void window_appear(Window *window) {
@@ -1228,6 +1261,9 @@ static void window_unload(Window *window) {
   if (s_pop_anim) {
     animation_unschedule(s_pop_anim);
   }
+  ui_loading_detach_from_window(window);
+  s_menu_ccp = NULL;
+  s_menu_ccp_ctx = NULL;
   ui_header_unregister_layer(s_header_layer);
 #ifdef PBL_MICROPHONE
   if (s_dictation_session) {
@@ -1317,4 +1353,13 @@ void ui_list_refresh(void) {
     s_last_rendered_item_count = store->item_count;
   }
   ui_picker_refresh();
+}
+
+void ui_list_restore_click_config(void) {
+  if (s_window && s_menu_layer && s_window_alive) {
+    window_set_click_config_provider_with_context(s_window, list_click_config_provider, s_menu_ccp_ctx);
+    if (s_header_layer) {
+      layer_mark_dirty(s_header_layer);
+    }
+  }
 }
