@@ -2,13 +2,13 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-24T14:32:11Z",
+    "updatedAtUtc":  "2026-12-24T14:35:06Z",
     "core":  {
-                 "versionCode":  52,
-                 "versionName":  "2.2.4",
+                 "versionCode":  53,
+                 "versionName":  "2.2.5",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "04c6bf7d20b58feb72a8c54b3cc76935f9ed1bd80d98ad485a675f6c8dd214b0",
+                 "sha256":  "3fad49f58fbea7296a1baee8c4551ffef026ef0d080684f9a85e7fabb169a641",
                  "sizeBytes":  13856490,
                  "notes":  "RxDev Core release"
              },

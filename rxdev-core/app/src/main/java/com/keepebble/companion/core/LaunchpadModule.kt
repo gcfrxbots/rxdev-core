@@ -267,9 +267,16 @@ class LaunchpadModule(
         }
         scope.launch(Dispatchers.IO) { pushConfigToWatch(activeWatch) }
 
-        if (trimmedSlot.isConfigured && (trimmedSlot.name.startsWith("App ") || (trimmedSlot.customIconBase64 == null && iconUrl.isNotBlank()))) {
+        val shouldFetchSlotIcon = !trimmedSlot.preferVectorIcon &&
+            trimmedSlot.customIconBase64 == null &&
+            iconUrl.isNotBlank()
+        if (trimmedSlot.isConfigured && (trimmedSlot.name.startsWith("App ") || shouldFetchSlotIcon)) {
             scope.launch(Dispatchers.IO) {
-                enrichSavedApp(trimmedSlot.uuid, forceIconUrl = iconUrl)
+                enrichSavedApp(
+                    uuidStr = trimmedSlot.uuid,
+                    forceIconUrl = iconUrl,
+                    allowAttachSlotIcon = shouldFetchSlotIcon,
+                )
             }
         }
     }
@@ -456,28 +463,17 @@ class LaunchpadModule(
                     val nextSlots = cur.slots.map { slot ->
                         if (!slot.isConfigured) return@map slot
                         val rxDevIcon = RXDEV_VECTOR_DEFAULTS[slot.uuid.lowercase()]
-                        when {
-                            rxDevIcon != null && forceMigrate -> {
-                                if (slot.customIconBase64 != null || slot.iconId != rxDevIcon) {
-                                    refreshedBundled = true
-                                }
-                                slot.copy(iconId = rxDevIcon, customIconBase64 = null)
-                            }
-                            rxDevIcon == null && slot.customIconBase64 == null -> {
-                                val cached = cur.savedApps.firstOrNull {
-                                    it.uuid.equals(slot.uuid, ignoreCase = true)
-                                }?.customIconBase64
-                                if (cached != null) slot.copy(customIconBase64 = cached) else slot
-                            }
-                            else -> slot
+                        if (rxDevIcon != null && forceMigrate && slot.customIconBase64 != null) {
+                            refreshedBundled = true
+                            slot.copy(iconId = rxDevIcon, customIconBase64 = null)
+                        } else {
+                            slot
                         }
                     }
                     val nextSaved = cur.savedApps.map { saved ->
                         val rxDevIcon = RXDEV_VECTOR_DEFAULTS[saved.uuid.lowercase()]
-                        if (rxDevIcon != null && forceMigrate) {
-                            if (saved.customIconBase64 != null || saved.iconId != rxDevIcon) {
-                                refreshedBundled = true
-                            }
+                        if (rxDevIcon != null && forceMigrate && saved.customIconBase64 != null) {
+                            refreshedBundled = true
                             saved.copy(iconId = rxDevIcon, customIconBase64 = null)
                         } else {
                             saved
@@ -520,9 +516,7 @@ class LaunchpadModule(
                 for (slot in updated.slots) {
                     if (!slot.isConfigured) continue
                     val key = slot.uuid.lowercase()
-                    val skipIcon = LaunchpadProtocol.KNOWN_SYSTEM_NAMES.containsKey(key) ||
-                        RXDEV_VECTOR_DEFAULTS.containsKey(key)
-                    if (slot.name.startsWith("App ") || (!skipIcon && slot.customIconBase64 == null)) {
+                    if (slot.name.startsWith("App ")) {
                         candidates.add(key)
                     }
                 }
@@ -548,7 +542,11 @@ class LaunchpadModule(
         }
     }
 
-    private suspend fun enrichSavedApp(uuidStr: String, forceIconUrl: String = ""): Boolean {
+    private suspend fun enrichSavedApp(
+        uuidStr: String,
+        forceIconUrl: String = "",
+        allowAttachSlotIcon: Boolean = false,
+    ): Boolean {
         val key = uuidStr.trim().lowercase()
         if (!LaunchpadProtocol.isValidLaunchableUuid(key)) return false
         if (!resolvingUuids.add(key)) return false
@@ -610,7 +608,15 @@ class LaunchpadModule(
                         } else {
                             slot.name
                         }
-                        val newIconB64 = slot.customIconBase64 ?: fetchedB64
+                        val newIconB64 = if (
+                            slot.customIconBase64 == null &&
+                            !slot.preferVectorIcon &&
+                            (allowAttachSlotIcon || slot.name.startsWith("App "))
+                        ) {
+                            fetchedB64
+                        } else {
+                            slot.customIconBase64
+                        }
                         val newIconId = if (slot.name.startsWith("App ")) resolvedIconId else slot.iconId
                         if (newName != slot.name || newIconB64 != slot.customIconBase64 || newIconId != slot.iconId) {
                             slotChanged = true

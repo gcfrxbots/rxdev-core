@@ -193,6 +193,7 @@ object LaunchpadProtocol {
         val uuid: String = "",
         val iconId: Int = ICON_ROCKET,
         val customIconBase64: String? = null,
+        val preferVectorIcon: Boolean = false,
     ) {
         val isConfigured: Boolean
             get() = uuid.isNotBlank() && name.isNotBlank()

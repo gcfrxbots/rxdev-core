@@ -977,7 +977,12 @@ private fun EditSlotDialog(
     var name by remember(initial) { mutableStateOf(initial.name) }
     var uuid by remember(initial) { mutableStateOf(initial.uuid) }
     var iconId by remember(initial) { mutableIntStateOf(initial.iconId.coerceIn(0, LaunchpadProtocol.ICON_COUNT - 1)) }
-    var availableAppIconB64 by remember(initial) { mutableStateOf(initial.customIconBase64) }
+    var availableAppIconB64 by remember(initial) {
+        mutableStateOf(
+            initial.customIconBase64
+                ?: state.settings.savedApps.firstOrNull { it.uuid.equals(initial.uuid, ignoreCase = true) }?.customIconBase64,
+        )
+    }
     var useAppIcon by remember(initial) { mutableStateOf(!initial.customIconBase64.isNullOrBlank()) }
     var selectedIconUrl by remember(initial) { mutableStateOf("") }
     var selectedSource by remember(initial) { mutableStateOf(SavedWatchapp.SOURCE_CUSTOM) }
@@ -1417,6 +1422,7 @@ private fun EditSlotDialog(
                             uuid = uuid.lowercase(),
                             iconId = iconId,
                             customIconBase64 = chosenB64,
+                            preferVectorIcon = !useAppIcon,
                         ),
                         selectedSource,
                         selectedAuthor,

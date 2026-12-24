@@ -1,6 +1,8 @@
 package com.keepebble.core.launchpad
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -416,6 +418,29 @@ class LaunchpadProtocolTest {
 
         val truncated = LaunchpadProtocol.unpackCategories(byteArrayOf(5, 'R'.code.toByte(), 'x'.code.toByte()))
         assertEquals(listOf("", "", ""), truncated)
+    }
+
+    @Test
+    fun `LaunchpadSlot preserves preferVectorIcon and defaults false for legacy JSON`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val vectorSlot = LaunchpadProtocol.LaunchpadSlot(
+            name = "Music",
+            uuid = "1f03293d-47af-4f28-b960-f2b02a6dd757",
+            iconId = LaunchpadProtocol.ICON_FLAME,
+            customIconBase64 = null,
+            preferVectorIcon = true,
+        )
+        val encoded = json.encodeToString(vectorSlot)
+        val decoded = json.decodeFromString<LaunchpadProtocol.LaunchpadSlot>(encoded)
+        assertTrue(decoded.preferVectorIcon)
+        assertEquals(LaunchpadProtocol.ICON_FLAME, decoded.iconId)
+        assertNull(decoded.customIconBase64)
+
+        val legacyJson = """{"name":"Music","uuid":"1f03293d-47af-4f28-b960-f2b02a6dd757","iconId":4}"""
+        val legacyDecoded = json.decodeFromString<LaunchpadProtocol.LaunchpadSlot>(legacyJson)
+        assertFalse(legacyDecoded.preferVectorIcon)
+        assertEquals(4, legacyDecoded.iconId)
+        assertNull(legacyDecoded.customIconBase64)
     }
 
     private fun buildZip(vararg entries: Pair<String, String>): ByteArray {
