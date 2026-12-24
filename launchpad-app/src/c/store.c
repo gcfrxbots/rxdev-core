@@ -6,6 +6,7 @@
 #define PERSIST_KEY_DELAY      3
 #define PERSIST_KEY_ICON_MASK  4
 #define PERSIST_KEY_CATEGORIES 5
+#define PERSIST_KEY_ICON_SIZE  6
 #define PERSIST_KEY_ICON_BASE  10  // keys 10..18 (218 B each)
 
 static LaunchpadState s_state;
@@ -14,6 +15,12 @@ static uint16_t clamp_delay(uint16_t ms) {
   if (ms < LAUNCH_DELAY_MIN_MS) return LAUNCH_DELAY_MIN_MS;
   if (ms > LAUNCH_DELAY_MAX_MS) return LAUNCH_DELAY_MAX_MS;
   return ms;
+}
+
+static uint8_t clamp_icon_size(uint8_t pct) {
+  if (pct < ICON_SIZE_MIN_PCT) return ICON_SIZE_MIN_PCT;
+  if (pct > ICON_SIZE_MAX_PCT) return ICON_SIZE_MAX_PCT;
+  return pct;
 }
 
 static void apply_resolved_colors(uint8_t bg_a, uint8_t fg_a, uint8_t acc_a,
@@ -119,6 +126,13 @@ void store_init(void) {
     s_state.launch_delay_ms = LAUNCH_DELAY_MS;
   }
 
+  if (persist_exists(PERSIST_KEY_ICON_SIZE)) {
+    int saved_sz = persist_read_int(PERSIST_KEY_ICON_SIZE);
+    s_state.icon_size_pct = clamp_icon_size((saved_sz > 0) ? (uint8_t)saved_sz : ICON_SIZE_DEFAULT_PCT);
+  } else {
+    s_state.icon_size_pct = ICON_SIZE_DEFAULT_PCT;
+  }
+
   if (persist_exists(PERSIST_KEY_ICON_MASK)) {
     s_state.custom_icon_mask = (uint16_t)persist_read_int(PERSIST_KEY_ICON_MASK);
   } else {
@@ -211,6 +225,11 @@ void store_set_theme(uint8_t bg_argb, uint8_t fg_argb, uint8_t accent_argb,
 void store_set_launch_delay(uint16_t ms) {
   s_state.launch_delay_ms = clamp_delay(ms);
   persist_write_int(PERSIST_KEY_DELAY, (int32_t)s_state.launch_delay_ms);
+}
+
+void store_set_icon_size(uint8_t pct) {
+  s_state.icon_size_pct = clamp_icon_size(pct);
+  persist_write_int(PERSIST_KEY_ICON_SIZE, (int32_t)s_state.icon_size_pct);
 }
 
 void store_set_custom_icon_mask(uint16_t mask) {

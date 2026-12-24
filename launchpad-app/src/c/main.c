@@ -74,8 +74,10 @@ static void draw_slot_visual(GContext *ctx, int8_t slot_idx, uint8_t fallback_ic
     return;
   }
   if (slot_idx >= 0 && store_has_custom_icon((uint8_t)slot_idx)) {
+    int16_t draw_sz = (int16_t)((r * 16) / 10);
+    if (draw_sz > 48) draw_sz = 48;
     launchpad_draw_custom_icon(ctx, store_get_custom_icon((uint8_t)slot_idx),
-                               cx, cy, (r >= 22) ? 2 : 1);
+                               cx, cy, draw_sz);
     return;
   }
   launchpad_draw_icon(ctx, fallback_icon_id, cx, cy, r, stroke, fill, accent, mp);
@@ -365,6 +367,13 @@ static void select_row_slot(uint8_t row, int8_t forced_nth) {
   kick_anim();
 }
 
+static int16_t grid_idle_r(uint8_t size_pct) {
+  int32_t pct = size_pct;
+  if (pct < ICON_SIZE_MIN_PCT) pct = ICON_SIZE_MIN_PCT;
+  if (pct > ICON_SIZE_MAX_PCT) pct = ICON_SIZE_MAX_PCT;
+  return (int16_t)(13 + (((pct - 75) * 11) + 37) / 75);
+}
+
 static void draw_grid(GContext *ctx, GRect b) {
   const LaunchpadState *st = store_get();
   const LaunchpadTheme *th = &st->theme;
@@ -373,6 +382,7 @@ static void draw_grid(GContext *ctx, GRect b) {
   int16_t rail_x = (int16_t)(w - RAIL_W);
   int16_t usable_w = (int16_t)(rail_x - 6);
   uint16_t delay_ms = (st->launch_delay_ms > 0) ? st->launch_delay_ms : LAUNCH_DELAY_MS;
+  int16_t idle_base = grid_idle_r(st->icon_size_pct);
 
   // Exact RxDev / Clairvoyance warm parchment dither background
   fill_parchment(ctx, b);
@@ -481,25 +491,28 @@ static void draw_grid(GContext *ctx, GRect b) {
       if (intro_r_pct == 0) continue;
 
       if (is_sel) {
-        // Geometric dot anticipation -> spring overshoot -> settled r=16 (+15% larger)
-        int16_t r = 16;
+        // Geometric dot anticipation -> spring overshoot scaled to icon_size_pct
+        int16_t sel_base = (idle_base + 2 <= 21) ? (int16_t)(idle_base + 2) : 21;
+        int16_t sel_over = (sel_base + 2 <= 22) ? (int16_t)(sel_base + 2) : 22;
+        int16_t sel_reb = (int16_t)(sel_base - 1);
+        int16_t r = sel_base;
         uint8_t mp = 0;
         if (s_pop_tick <= 1) {
           r = 5; // playful dot blink!
         } else if (s_pop_tick <= 4) {
-          r = 19; // mechanical spring overshoot
+          r = sel_over; // mechanical spring overshoot
         } else if (s_pop_tick <= 6) {
-          r = 15; // tiny rebound
+          r = sel_reb; // tiny rebound
         } else {
-          r = 16;
+          r = sel_base;
         }
         if (s_micro_tick >= 4) {
           int16_t mp_i = (int16_t)(((s_micro_tick - 4) * 100) / (MICRO_TICKS - 4));
           mp = (mp_i > 100) ? 100 : (uint8_t)mp_i;
         }
 
-        // Crisp high-contrast selection tile (white card + accent border + hard shadow)
-        int16_t box_r = (int16_t)(r + 3);
+        // Crisp high-contrast selection tile (clamped <= 44x44 so headers & labels never clip)
+        int16_t box_r = (r + 3 <= 22) ? (int16_t)(r + 3) : 22;
         GRect sel_box = GRect(ix - box_r, icon_cy - box_r, box_r * 2, box_r * 2);
         GRect shadow = GRect(sel_box.origin.x + 2, sel_box.origin.y + 2,
                              sel_box.size.w, sel_box.size.h);
@@ -549,7 +562,7 @@ static void draw_grid(GContext *ctx, GRect b) {
           graphics_fill_rect(ctx, GRect((int16_t)(bar_right - bar_w), bar_y, bar_w, 3), 0, GCornerNone);
         }
       } else {
-        int16_t r = (int16_t)((14 * intro_r_pct) / 100);
+        int16_t r = (int16_t)((idle_base * intro_r_pct) / 100);
         draw_slot_visual(ctx, slot_idx, slot->icon_id, ix, icon_cy, r,
                          th->fg, GColorWhite, th->accent, 0);
       }

@@ -443,6 +443,18 @@ class LaunchpadProtocolTest {
         assertNull(legacyDecoded.customIconBase64)
     }
 
+    @Test
+    fun `clampIconSizePct snaps to 5 percent steps and clamps bounds`() {
+        assertEquals(LaunchpadProtocol.ICON_SIZE_MIN_PCT, LaunchpadProtocol.clampIconSizePct(0))
+        assertEquals(LaunchpadProtocol.ICON_SIZE_MIN_PCT, LaunchpadProtocol.clampIconSizePct(70))
+        assertEquals(75, LaunchpadProtocol.clampIconSizePct(77))
+        assertEquals(80, LaunchpadProtocol.clampIconSizePct(78))
+        assertEquals(100, LaunchpadProtocol.clampIconSizePct(100))
+        assertEquals(125, LaunchpadProtocol.clampIconSizePct(124))
+        assertEquals(LaunchpadProtocol.ICON_SIZE_MAX_PCT, LaunchpadProtocol.clampIconSizePct(150))
+        assertEquals(LaunchpadProtocol.ICON_SIZE_MAX_PCT, LaunchpadProtocol.clampIconSizePct(250))
+    }
+
     private fun buildZip(vararg entries: Pair<String, String>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

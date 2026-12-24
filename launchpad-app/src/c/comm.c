@@ -136,6 +136,10 @@ static void inbox_received_cb(DictionaryIterator *iter, void *ctx) {
     if (delay_t) {
       store_set_launch_delay((uint16_t)tuple_to_i32(delay_t));
     }
+    Tuple *size_t = dict_find(iter, KEY_ICON_SIZE_PCT);
+    if (size_t) {
+      store_set_icon_size((uint8_t)tuple_to_i32(size_t));
+    }
     Tuple *mask_t = dict_find(iter, KEY_CUSTOM_ICON_MASK);
     if (mask_t) {
       store_set_custom_icon_mask((uint16_t)tuple_to_i32(mask_t));

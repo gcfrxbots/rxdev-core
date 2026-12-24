@@ -17,6 +17,7 @@
 #define KEY_CUSTOM_ICON_MASK 12
 #define KEY_ICON_BYTES        13
 #define KEY_CATEGORIES_PACKED 14
+#define KEY_ICON_SIZE_PCT     15
 
 // Watch -> Phone opcodes
 #define MSG_W2P_INIT        1
@@ -47,8 +48,11 @@
 #define MAX_NAME_BYTES      14
 #define MAX_CATEGORY_BYTES  16
 #define LAUNCH_DELAY_MS     500
-#define LAUNCH_DELAY_MIN_MS 250
-#define LAUNCH_DELAY_MAX_MS 1500
+#define LAUNCH_DELAY_MIN_MS   250
+#define LAUNCH_DELAY_MAX_MS   1500
+#define ICON_SIZE_DEFAULT_PCT 100
+#define ICON_SIZE_MIN_PCT     75
+#define ICON_SIZE_MAX_PCT     150
 
 // 36 procedural vector icon IDs (0..35)
 #define ICON_ROCKET   0

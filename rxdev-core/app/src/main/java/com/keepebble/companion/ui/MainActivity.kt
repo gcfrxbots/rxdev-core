@@ -622,6 +622,7 @@ private fun RxDevCoreApp(
                 onToggleEnabled = { enabled -> launchpadModule.setEnabled(enabled) },
                 onAccentColorChange = { c8 -> launchpadModule.setAccentColor(c8) },
                 onLaunchDelayChange = { ms -> launchpadModule.setLaunchDelayMs(ms) },
+                onIconSizeChange = { pct -> launchpadModule.setIconSizePct(pct) },
                 onUpdateSlot = { idx, slot, source, author, isWatchface, iconUrl ->
                     launchpadModule.updateSlot(idx, slot, source, author, isWatchface, iconUrl)
                 },

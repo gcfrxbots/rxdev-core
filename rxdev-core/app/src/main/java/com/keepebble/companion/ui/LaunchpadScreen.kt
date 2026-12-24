@@ -126,6 +126,7 @@ fun LaunchpadScreen(
     onToggleEnabled: (Boolean) -> Unit,
     onAccentColorChange: (Int) -> Unit,
     onLaunchDelayChange: (Int) -> Unit,
+    onIconSizeChange: (Int) -> Unit,
     onUpdateSlot: (Int, LaunchpadSlot, String, String, Boolean, String) -> Unit,
     onUpdateCategoryName: (Int, String) -> Unit,
     onClearSlot: (Int) -> Unit,
@@ -150,6 +151,9 @@ fun LaunchpadScreen(
     val chosenAccentFg = contrastTextColor(chosenAccent)
     var sliderDelay by remember(state.settings.launchDelayMs) {
         mutableFloatStateOf(state.settings.launchDelayMs.toFloat())
+    }
+    var sliderIconSize by remember(state.settings.iconSizePct) {
+        mutableFloatStateOf(state.settings.iconSizePct.toFloat())
     }
 
     val multiPbwLauncher = rememberLauncherForActivityResult(
@@ -329,6 +333,82 @@ fun LaunchpadScreen(
                             Text("${LaunchpadProtocol.LAUNCH_DELAY_MIN_MS} ms", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
                             Text("Default 500 ms", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
                             Text("${LaunchpadProtocol.LAUNCH_DELAY_MAX_MS} ms", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+                        }
+                    }
+                }
+            }
+
+            // Icon size slider (75% - 150%, 5% steps)
+            item {
+                LaunchpadCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val previewPct = LaunchpadProtocol.clampIconSizePct(sliderIconSize.roundToInt())
+                        val previewDp = (26f * (previewPct / 100f)).dp
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "ICON SIZE",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = chosenAccent,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(40.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LaunchpadPreviewIcon(
+                                        iconId = LaunchpadProtocol.ICON_DIAMOND,
+                                        size = previewDp,
+                                        stroke = RxTextPrimary,
+                                        accent = chosenAccent,
+                                    )
+                                }
+                                Text(
+                                    text = "$previewPct%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RxTextPrimary,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Adjust how big app icons appear on your Pebble Launchpad grid.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                        Slider(
+                            value = sliderIconSize,
+                            onValueChange = { sliderIconSize = it },
+                            onValueChangeFinished = {
+                                onIconSizeChange(LaunchpadProtocol.clampIconSizePct(sliderIconSize.roundToInt()))
+                            },
+                            valueRange = LaunchpadProtocol.ICON_SIZE_MIN_PCT.toFloat()..LaunchpadProtocol.ICON_SIZE_MAX_PCT.toFloat(),
+                            steps = ((LaunchpadProtocol.ICON_SIZE_MAX_PCT - LaunchpadProtocol.ICON_SIZE_MIN_PCT) / LaunchpadProtocol.ICON_SIZE_STEP_PCT) - 1,
+                            colors = SliderDefaults.colors(
+                                thumbColor = chosenAccent,
+                                activeTrackColor = chosenAccent,
+                                inactiveTrackColor = RxBorder,
+                            ),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("${LaunchpadProtocol.ICON_SIZE_MIN_PCT}%", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+                            Text("Default ${LaunchpadProtocol.ICON_SIZE_DEFAULT_PCT}%", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+                            Text("${LaunchpadProtocol.ICON_SIZE_MAX_PCT}%", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
                         }
                     }
                 }

@@ -213,6 +213,18 @@ class LaunchpadModule(
         scope.launch(Dispatchers.IO) { pushConfigToWatch(activeWatch) }
     }
 
+    fun setIconSizePct(pct: Int) {
+        val clamped = LaunchpadProtocol.clampIconSizePct(pct)
+        val next = prefs.update { it.copy(iconSizePct = clamped) }
+        _uiState.update {
+            it.copy(
+                settings = next,
+                lastStatusNote = "Icon size set to ${next.iconSizePct}%",
+            )
+        }
+        scope.launch(Dispatchers.IO) { pushConfigToWatch(activeWatch) }
+    }
+
     fun updateSlot(
         index: Int,
         slot: LaunchpadSlot,
@@ -855,6 +867,7 @@ class LaunchpadModule(
             LaunchpadProtocol.KEY_THEME_ACCENT2 to PebbleDictionaryItem.UInt8(theme.accent2),
             LaunchpadProtocol.KEY_THEME_MODE to PebbleDictionaryItem.UInt8(theme.mode),
             LaunchpadProtocol.KEY_LAUNCH_DELAY_MS to PebbleDictionaryItem.UInt16(st.launchDelayMs.toUShort()),
+            LaunchpadProtocol.KEY_ICON_SIZE_PCT to PebbleDictionaryItem.UInt8(st.iconSizePct.toUByte()),
             LaunchpadProtocol.KEY_CUSTOM_ICON_MASK to PebbleDictionaryItem.UInt16(customMask.toUShort()),
         )
         val ok = sendDict(LaunchpadProtocol.WATCHAPP_UUID, payload, targetWatch)

@@ -37,6 +37,7 @@ object LaunchpadProtocol {
     const val KEY_CUSTOM_ICON_MASK: UInt = 12u
     const val KEY_ICON_BYTES: UInt = 13u
     const val KEY_CATEGORIES_PACKED: UInt = 14u
+    const val KEY_ICON_SIZE_PCT: UInt = 15u
 
     // Watch -> Phone opcodes
     const val MSG_W2P_INIT: UByte = 1u
@@ -72,6 +73,11 @@ object LaunchpadProtocol {
     const val LAUNCH_DELAY_STEP_MS = 50
     const val LAUNCH_DELAY_MS = LAUNCH_DELAY_DEFAULT_MS
 
+    const val ICON_SIZE_DEFAULT_PCT = 100
+    const val ICON_SIZE_MIN_PCT = 75
+    const val ICON_SIZE_MAX_PCT = 150
+    const val ICON_SIZE_STEP_PCT = 5
+
     const val ACCENT_CRIMSON = 0xE0
 
     data class AccentColorPreset(
@@ -101,6 +107,13 @@ object LaunchpadProtocol {
         val steps = Math.round((clamped - LAUNCH_DELAY_MIN_MS).toFloat() / LAUNCH_DELAY_STEP_MS)
         return (LAUNCH_DELAY_MIN_MS + steps * LAUNCH_DELAY_STEP_MS)
             .coerceIn(LAUNCH_DELAY_MIN_MS, LAUNCH_DELAY_MAX_MS)
+    }
+
+    fun clampIconSizePct(pct: Int): Int {
+        val clamped = pct.coerceIn(ICON_SIZE_MIN_PCT, ICON_SIZE_MAX_PCT)
+        val steps = Math.round((clamped - ICON_SIZE_MIN_PCT).toFloat() / ICON_SIZE_STEP_PCT)
+        return (ICON_SIZE_MIN_PCT + steps * ICON_SIZE_STEP_PCT)
+            .coerceIn(ICON_SIZE_MIN_PCT, ICON_SIZE_MAX_PCT)
     }
 
     fun findAccentPreset(color8: Int): AccentColorPreset {

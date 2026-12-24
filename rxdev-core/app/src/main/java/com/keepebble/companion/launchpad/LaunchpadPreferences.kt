@@ -37,6 +37,7 @@ data class LaunchpadSettings(
     val themeSource: String = LaunchpadPreferences.THEME_SYSTEM,
     val accentColor8: Int = LaunchpadProtocol.ACCENT_CRIMSON,
     val launchDelayMs: Int = LaunchpadProtocol.LAUNCH_DELAY_DEFAULT_MS,
+    val iconSizePct: Int = LaunchpadProtocol.ICON_SIZE_DEFAULT_PCT,
     val bundledIconsVersion: Int = 0,
     val categoryNames: List<String> = LaunchpadProtocol.defaultCategoryNames(),
     val slots: List<LaunchpadSlot> = LaunchpadProtocol.defaultSlots(),
@@ -71,6 +72,7 @@ class LaunchpadPreferences(context: Context) {
         return decoded.copy(
             accentColor8 = preset.color8,
             launchDelayMs = LaunchpadProtocol.clampLaunchDelayMs(decoded.launchDelayMs),
+            iconSizePct = LaunchpadProtocol.clampIconSizePct(decoded.iconSizePct),
             categoryNames = LaunchpadProtocol.normalizeCategoryNames(decoded.categoryNames),
             slots = LaunchpadProtocol.normalizeSlots(decoded.slots),
         )
@@ -82,6 +84,7 @@ class LaunchpadPreferences(context: Context) {
             it.copy(
                 accentColor8 = preset.color8,
                 launchDelayMs = LaunchpadProtocol.clampLaunchDelayMs(it.launchDelayMs),
+                iconSizePct = LaunchpadProtocol.clampIconSizePct(it.iconSizePct),
                 categoryNames = LaunchpadProtocol.normalizeCategoryNames(it.categoryNames),
                 slots = LaunchpadProtocol.normalizeSlots(it.slots),
             )

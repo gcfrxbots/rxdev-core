@@ -34,6 +34,7 @@ typedef struct {
   char categories[ROW_COUNT][MAX_CATEGORY_BYTES + 1];
   LaunchpadTheme theme;
   uint16_t launch_delay_ms;
+  uint8_t icon_size_pct;
   uint16_t custom_icon_mask;
   bool custom_icon_loaded[SLOT_COUNT];
   uint8_t custom_icons[SLOT_COUNT][CUSTOM_ICON_BYTES];
@@ -46,6 +47,7 @@ void store_unpack_categories(const uint8_t *data, uint16_t len);
 void store_set_theme(uint8_t bg_argb, uint8_t fg_argb, uint8_t accent_argb,
                      uint8_t accent2_argb, uint8_t mode);
 void store_set_launch_delay(uint16_t ms);
+void store_set_icon_size(uint8_t pct);
 void store_set_custom_icon_mask(uint16_t mask);
 void store_set_custom_icon(uint8_t slot_idx, const uint8_t *data, uint16_t len);
 bool store_has_custom_icon(uint8_t slot_idx);
