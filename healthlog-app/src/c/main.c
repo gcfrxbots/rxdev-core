@@ -19,7 +19,7 @@
 
 #define RAIL_W             8
 #define HEADER_H           56
-#define ANIM_MS            33  // Crisp 30 Hz Pebble LCD cadence; stops when idle
+#define ANIM_MS            33  // Locked 30 Hz Pebble LCD cadence; stops completely when idle
 #define SWITCH_TICKS       10  // ~330ms 3-beat graph switch
 #define ZOOM_TICKS         7   // ~230ms crisp zoom wipe
 #define INERTIA_TICKS      8   // ~264ms smooth touch scrub ease-out
@@ -37,66 +37,52 @@
 #define PLOT_W             (PLOT_X1 - PLOT_X0)
 #define PLOT_H             (PLOT_Y1 - PLOT_Y0)
 
-#define MAX_CTRL_PTS       20
-#define MAX_CURVE_PTS      44
+#define MAX_SERIES_PTS     112
 
 typedef struct {
-  int16_t x;
-  int16_t y;
-  bool valid;
-  bool hrv_verified;
-} HlCtrlPt;
-
-typedef struct {
-  int16_t x;
-  int16_t y;
-  int16_t stem_y;
-  bool is_high;
-  bool is_primary;
-  GRect box;
-  char tag[18];
-} HlCachedOutlier;
+  time_t ts;
+  uint8_t val;
+  bool hrv;
+  bool gap_before;
+  bool is_extremum;
+  int16_t tangent; // Monotone cubic Hermite slope (value units per step)
+} HlSeriesPt;
 
 typedef struct {
   bool valid;
   HlGraphType graph;
   uint8_t window_hrs;
-  int16_t off_buckets;
   uint32_t store_rev;
 
-  bool has_visible;
   uint8_t y_min;
   uint8_t y_max;
   char yl_hi[8];
   char yl_mid[8];
   char yl_lo[8];
-  char xl_l[10];
-  char xl_m[10];
-  char xl_r[10];
 
-  // Smoothed fewer-point curve polyline
-  GPoint curve[MAX_CURVE_PTS];
-  uint8_t curve_breaks[MAX_CURVE_PTS]; // 1 = start new segment (don't connect from prev)
-  uint8_t curve_n;
+  HlSeriesPt pts[MAX_SERIES_PTS];
+  uint16_t n;
+} HlSeriesCache;
 
-  // HRV-verified markers
-  GPoint hrv_pts[MAX_CTRL_PTS];
-  uint8_t hrv_n;
-
-  // Cached outlier callouts (zero localtime/snprintf/collision math during animations!)
-  HlCachedOutlier outliers[HL_MAX_OUTLIERS];
-  uint8_t outlier_n;
-} HlPlotCache;
+typedef struct {
+  int16_t idx;
+  int16_t x;
+  int16_t y;
+  uint8_t val;
+  time_t ts;
+  bool is_high;
+  bool is_primary;
+} HlOutlierView;
 
 static Window *s_win = NULL;
 static Layer *s_canvas = NULL;
 static AppTimer *s_anim_timer = NULL;
 static AppTimer *s_backfill_timer = NULL;
-static HlPlotCache s_plot;
+static HlSeriesCache s_series;
 
 static HlGraphType s_graph = HL_GRAPH_STRESS;
 static uint8_t s_window_hrs = HL_DEFAULT_WINDOW_HRS;
-static int16_t s_scroll_offset_min = 0;
+static int32_t s_scroll_offset_sec = 0; // Continuous 1:1 scroll offset in seconds (0 = LIVE)
 static time_t s_last_steps_update = 0;
 
 // Animation state
@@ -105,14 +91,17 @@ static uint8_t s_zoom_tick = ZOOM_TICKS;
 static int16_t s_rail_y = 14;
 static int16_t s_rail_start_y = 14;
 
-// Touch horizontal scrub state
+// Touch horizontal scrub state (anchored to Touchdown for zero cumulative drift!)
 #if HL_HAS_TOUCH
 static bool s_touch_active = false;
+static bool s_drag_dirty = false;
+static int16_t s_touch_start_x = 0;
+static int32_t s_touch_start_off_sec = 0;
 static int16_t s_touch_last_x = 0;
 static int32_t s_touch_prev_ms = 0;
-static int32_t s_touch_vel_min_s = 0;
-static int16_t s_inertia_start = 0;
-static int16_t s_inertia_target = 0;
+static int32_t s_touch_vel_sec_s = 0;
+static int32_t s_inertia_start = 0;
+static int32_t s_inertia_target = 0;
 static uint8_t s_inertia_tick = INERTIA_TICKS;
 #endif
 
@@ -123,15 +112,15 @@ static int16_t ease_out_pct(int16_t t) {
   return (int16_t)(100 - (inv * inv) / 100);
 }
 
-static int16_t max_scroll_min(void) {
-  int16_t m = (int16_t)(1440 - (int16_t)s_window_hrs * 60);
+static int32_t max_scroll_sec(void) {
+  int32_t m = (int32_t)(24 - (int16_t)s_window_hrs) * 3600;
   return (m > 0) ? m : 0;
 }
 
 static void clamp_scroll(void) {
-  int16_t m = max_scroll_min();
-  if (s_scroll_offset_min < 0) s_scroll_offset_min = 0;
-  if (s_scroll_offset_min > m) s_scroll_offset_min = m;
+  int32_t m = max_scroll_sec();
+  if (s_scroll_offset_sec < 0) s_scroll_offset_sec = 0;
+  if (s_scroll_offset_sec > m) s_scroll_offset_sec = m;
 }
 
 static int16_t rail_target_y(HlGraphType g) {
@@ -141,7 +130,7 @@ static int16_t rail_target_y(HlGraphType g) {
 static bool anim_active(void) {
   if (s_switch_tick < SWITCH_TICKS || s_zoom_tick < ZOOM_TICKS) return true;
 #if HL_HAS_TOUCH
-  if (s_inertia_tick < INERTIA_TICKS) return true;
+  if (s_inertia_tick < INERTIA_TICKS || s_drag_dirty) return true;
 #endif
   return false;
 }
@@ -150,25 +139,36 @@ static void anim_cb(void *context) {
   (void)context;
   s_anim_timer = NULL;
 
+  bool need_draw = false;
+
   if (s_switch_tick < SWITCH_TICKS) {
     s_switch_tick++;
     int16_t p = ease_out_pct((int16_t)((s_switch_tick * 100) / SWITCH_TICKS));
     int16_t ty = rail_target_y(s_graph);
     s_rail_y = (int16_t)(s_rail_start_y + ((int32_t)(ty - s_rail_start_y) * p) / 100);
+    need_draw = true;
   }
-  if (s_zoom_tick < ZOOM_TICKS) s_zoom_tick++;
+  if (s_zoom_tick < ZOOM_TICKS) {
+    s_zoom_tick++;
+    need_draw = true;
+  }
 
 #if HL_HAS_TOUCH
+  if (s_drag_dirty) {
+    s_drag_dirty = false;
+    need_draw = true;
+  }
   if (s_inertia_tick < INERTIA_TICKS) {
     s_inertia_tick++;
     int16_t p = ease_out_pct((int16_t)((s_inertia_tick * 100) / INERTIA_TICKS));
-    s_scroll_offset_min = (int16_t)(s_inertia_start +
-                                    ((int32_t)(s_inertia_target - s_inertia_start) * p) / 100);
+    s_scroll_offset_sec = s_inertia_start +
+                          (int32_t)(((int64_t)(s_inertia_target - s_inertia_start) * p) / 100);
     clamp_scroll();
+    need_draw = true;
   }
 #endif
 
-  if (s_canvas) layer_mark_dirty(s_canvas);
+  if (need_draw && s_canvas) layer_mark_dirty(s_canvas);
   if (anim_active()) {
     s_anim_timer = app_timer_register(ANIM_MS, anim_cb, NULL);
   }
@@ -228,7 +228,7 @@ static void on_select_click(ClickRecognizerRef ref, void *ctx) {
 }
 
 static void on_scan_done(void) {
-  s_plot.valid = false;
+  s_series.valid = false;
   if (s_canvas) layer_mark_dirty(s_canvas);
 }
 
@@ -261,33 +261,38 @@ static void on_touch_event(const TouchEvent *event, void *context) {
   switch (event->type) {
     case TouchEvent_Touchdown:
       s_touch_active = true;
+      s_drag_dirty = false;
+      s_touch_start_x = event->x;
+      s_touch_start_off_sec = s_scroll_offset_sec;
       s_touch_last_x = event->x;
       s_touch_prev_ms = now_ms_small();
-      s_touch_vel_min_s = 0;
+      s_touch_vel_sec_s = 0;
       s_inertia_tick = INERTIA_TICKS;
       break;
 
     case TouchEvent_PositionUpdate: {
       if (!s_touch_active) return;
-      int16_t dx = (int16_t)(event->x - s_touch_last_x);
-      if (abs((int)dx) < 2) return;
       int32_t t = now_ms_small();
       int32_t dt = t - s_touch_prev_ms;
+      int16_t step_dx = (int16_t)(event->x - s_touch_last_x);
       s_touch_last_x = event->x;
       s_touch_prev_ms = t;
 
-      int16_t prev_off = s_scroll_offset_min;
-      int32_t window_min = (int32_t)s_window_hrs * 60;
-      int32_t dmin = ((int32_t)dx * window_min) / PLOT_W;
-      s_scroll_offset_min = (int16_t)(s_scroll_offset_min + dmin);
-      clamp_scroll();
+      int32_t window_secs = (int32_t)s_window_hrs * 3600;
+      int32_t total_dx = (int32_t)(event->x - s_touch_start_x);
+      int32_t dsec_total = (int32_t)(((int64_t)total_dx * window_secs) / PLOT_W);
+      int32_t new_off = hl_clamp32(s_touch_start_off_sec + dsec_total, 0, max_scroll_sec());
 
-      if (dt > 0 && dt < 200) {
-        int32_t inst = (dmin * 1000) / dt;
-        s_touch_vel_min_s = (s_touch_vel_min_s + inst) / 2;
+      if (dt > 0 && dt < 220) {
+        int32_t dsec_step = (int32_t)(((int64_t)step_dx * window_secs) / PLOT_W);
+        int32_t inst = (dsec_step * 1000) / dt;
+        s_touch_vel_sec_s = (s_touch_vel_sec_s * 2 + inst * 3) / 5;
       }
-      if (s_canvas && abs((int)(s_scroll_offset_min - prev_off)) >= 5) {
-        layer_mark_dirty(s_canvas);
+
+      if (new_off != s_scroll_offset_sec) {
+        s_scroll_offset_sec = new_off;
+        s_drag_dirty = true;
+        start_anim_if_needed(); // coalesced at 30 Hz!
       }
       break;
     }
@@ -295,12 +300,20 @@ static void on_touch_event(const TouchEvent *event, void *context) {
     case TouchEvent_Liftoff: {
       if (!s_touch_active) return;
       s_touch_active = false;
-      int32_t glide = (s_touch_vel_min_s * 140) / 1000;
-      if (abs((int)glide) >= 10) {
-        s_inertia_start = s_scroll_offset_min;
-        s_inertia_target = (int16_t)hl_clamp32(s_scroll_offset_min + glide, 0, max_scroll_min());
-        s_inertia_tick = 0;
-        start_anim_if_needed();
+      int32_t window_secs = (int32_t)s_window_hrs * 3600;
+      int32_t min_vel = window_secs / 60;
+      if (abs((int)s_touch_vel_sec_s) >= (int)min_vel) {
+        int32_t glide = (s_touch_vel_sec_s * 180) / 1000;
+        s_inertia_start = s_scroll_offset_sec;
+        s_inertia_target = hl_clamp32(s_scroll_offset_sec + glide, 0, max_scroll_sec());
+        if (s_inertia_target != s_inertia_start) {
+          s_inertia_tick = 0;
+          start_anim_if_needed();
+        }
+      }
+      if (s_drag_dirty) {
+        s_drag_dirty = false;
+        if (s_canvas) layer_mark_dirty(s_canvas);
       }
       break;
     }
@@ -315,16 +328,15 @@ static bool rects_overlap(GRect a, GRect b) {
            b.origin.y + b.size.h + 1 < a.origin.y);
 }
 
-static void compute_y_scale(const HlDataStore *st, HlGraphType graph,
-                            uint16_t start_idx, uint16_t end_idx,
-                            uint8_t *out_min, uint8_t *out_max) {
+static void compute_24h_y_scale(const HlDataStore *st, HlGraphType graph,
+                                uint8_t *out_min, uint8_t *out_max) {
   if (graph == HL_GRAPH_STRESS || graph == HL_GRAPH_ACTIVITY) {
     *out_min = 0;
     *out_max = 100;
     return;
   }
   uint8_t mn = 255, mx = 0;
-  for (uint16_t i = start_idx; i <= end_idx; i++) {
+  for (uint16_t i = 0; i < HL_BUCKET_COUNT; i++) {
     bool ok = false;
     uint8_t v = hl_get_bucket_value(st, HL_GRAPH_HR, i, &ok);
     if (!ok) continue;
@@ -345,227 +357,312 @@ static void compute_y_scale(const HlDataStore *st, HlGraphType graph,
   *out_max = hi;
 }
 
-static void rebuild_plot_cache(const HlDataStore *st) {
-  int16_t win_buckets = (int16_t)((s_window_hrs * 60) / (HL_BUCKET_SECS / 60));
-  int16_t off_buckets = (int16_t)(s_scroll_offset_min / (HL_BUCKET_SECS / 60));
+static void append_series_pt(time_t ts, uint8_t val, bool hrv,
+                             bool gap_before, bool is_extremum) {
+  if (s_series.n >= MAX_SERIES_PTS) return;
+  HlSeriesPt *p = &s_series.pts[s_series.n++];
+  p->ts = ts;
+  p->val = val;
+  p->hrv = hrv;
+  p->gap_before = gap_before;
+  p->is_extremum = is_extremum;
+  p->tangent = 0;
+}
 
-  if (s_plot.valid &&
-      s_plot.graph == s_graph &&
-      s_plot.window_hrs == s_window_hrs &&
-      s_plot.off_buckets == off_buckets &&
-      s_plot.store_rev == st->revision) {
+// Rebuilt ONLY when (graph, window_hrs, store_rev) changes — NEVER on scroll!
+static void ensure_series_cache(const HlDataStore *st) {
+  if (s_series.valid &&
+      s_series.graph == s_graph &&
+      s_series.window_hrs == s_window_hrs &&
+      s_series.store_rev == st->revision) {
     return;
   }
 
-  memset(&s_plot, 0, sizeof(s_plot));
-  s_plot.valid = true;
-  s_plot.graph = s_graph;
-  s_plot.window_hrs = s_window_hrs;
-  s_plot.off_buckets = off_buckets;
-  s_plot.store_rev = st->revision;
+  memset(&s_series, 0, sizeof(s_series));
+  s_series.valid = true;
+  s_series.graph = s_graph;
+  s_series.window_hrs = s_window_hrs;
+  s_series.store_rev = st->revision;
 
-  int16_t end_idx = (int16_t)(HL_BUCKET_COUNT - 1 - off_buckets);
-  if (end_idx < 1) end_idx = 1;
-  int16_t start_idx = (int16_t)(end_idx - win_buckets + 1);
-  if (start_idx < 0) start_idx = 0;
-  uint16_t span = (uint16_t)(end_idx - start_idx);
-  if (span == 0) span = 1;
-
-  compute_y_scale(st, s_graph, (uint16_t)start_idx, (uint16_t)end_idx,
-                  &s_plot.y_min, &s_plot.y_max);
-  int32_t y_range = (int32_t)(s_plot.y_max - s_plot.y_min);
-  if (y_range < 1) y_range = 1;
-
-  snprintf(s_plot.yl_hi, sizeof(s_plot.yl_hi), "%u", (unsigned)s_plot.y_max);
-  snprintf(s_plot.yl_mid, sizeof(s_plot.yl_mid), "%u", (unsigned)((s_plot.y_max + s_plot.y_min) / 2));
-  snprintf(s_plot.yl_lo, sizeof(s_plot.yl_lo), "%u", (unsigned)s_plot.y_min);
+  // Fixed 24h Y-scale prevents vertical bouncing during horizontal scrolling
+  compute_24h_y_scale(st, s_graph, &s_series.y_min, &s_series.y_max);
+  snprintf(s_series.yl_hi, sizeof(s_series.yl_hi), "%u", (unsigned)s_series.y_max);
+  snprintf(s_series.yl_mid, sizeof(s_series.yl_mid), "%u", (unsigned)((s_series.y_max + s_series.y_min) / 2));
+  snprintf(s_series.yl_lo, sizeof(s_series.yl_lo), "%u", (unsigned)s_series.y_min);
 
   time_t series_start = st->end_time - (time_t)HL_BUCKET_COUNT * HL_BUCKET_SECS;
-  hl_format_axis_time(series_start + (time_t)start_idx * HL_BUCKET_SECS, false, s_plot.xl_l, sizeof(s_plot.xl_l));
-  hl_format_axis_time(series_start + (time_t)((start_idx + end_idx) / 2) * HL_BUCKET_SECS, false, s_plot.xl_m, sizeof(s_plot.xl_m));
-  hl_format_axis_time(series_start + (time_t)end_idx * HL_BUCKET_SECS, (off_buckets == 0), s_plot.xl_r, sizeof(s_plot.xl_r));
+  uint32_t base_epoch = (uint32_t)(series_start / HL_BUCKET_SECS);
 
-  // Window mean & visible check for peak-preserving downsampling
-  uint32_t sum = 0;
-  uint16_t vcnt = 0;
-  for (int16_t i = start_idx; i <= end_idx; i++) {
-    bool ok = false;
-    uint8_t v = hl_get_bucket_value(st, s_graph, (uint16_t)i, &ok);
-    if (ok) { sum += v; vcnt++; }
-  }
-  s_plot.has_visible = (vcnt > 0);
-  if (!s_plot.has_visible) return;
-  int32_t mean = (int32_t)(sum / vcnt);
-
-  // Fewer display points for smoother, cleaner Pebble line graphs:
-  // 3h -> 12 pts (step 1), 6h -> 12 pts (step 2), 12h -> 16 pts (step 3), 24h -> 16 pts (step 6)
-  int16_t step = (s_window_hrs <= 3) ? 1 :
+  // Absolute-grid grouping avoids parity shifting when scrolling
+  uint8_t step = (s_window_hrs <= 3) ? 1 :
                  (s_window_hrs <= 6) ? 2 :
-                 (s_window_hrs <= 12) ? 3 : 6;
+                 (s_window_hrs <= 12) ? 3 : 4;
 
-  HlCtrlPt ctrl[MAX_CTRL_PTS];
-  uint8_t ctrl_n = 0;
+  bool pending_gap = true;
+  uint16_t b = 0;
+  while (b < HL_BUCKET_COUNT) {
+    uint16_t b0 = b;
+    uint32_t ep0 = base_epoch + b0;
+    uint16_t rem = (uint16_t)(step - (ep0 % step));
+    uint16_t b1 = (uint16_t)(b0 + rem);
+    if (b1 > HL_BUCKET_COUNT) b1 = HL_BUCKET_COUNT;
+    b = b1;
 
-  for (int16_t b0 = start_idx; b0 <= end_idx && ctrl_n < MAX_CTRL_PTS; b0 += step) {
-    int16_t b1 = (int16_t)(b0 + step - 1);
-    if (b1 > end_idx) b1 = end_idx;
+    uint32_t val_sum = 0, idx_sum = 0;
+    uint8_t cnt = 0;
+    int16_t min_i = -1, max_i = -1;
+    uint8_t min_v = 255, max_v = 0;
+    bool min_hrv = false, max_hrv = false, any_hrv = false;
 
-    int16_t pick_idx = -1;
-    uint8_t pick_val = 0;
-    int32_t best_dev = -1;
-    bool any_hrv = false;
-    uint32_t grp_sum = 0;
-    uint32_t idx_sum = 0;
-    uint8_t grp_cnt = 0;
-
-    for (int16_t i = b0; i <= b1; i++) {
+    for (uint16_t i = b0; i < b1; i++) {
       bool ok = false;
-      uint8_t v = hl_get_bucket_value(st, s_graph, (uint16_t)i, &ok);
+      uint8_t v = hl_get_bucket_value(st, s_graph, i, &ok);
       if (!ok) continue;
-      grp_sum += v;
-      idx_sum += (uint32_t)i;
-      grp_cnt++;
-      if (s_graph == HL_GRAPH_STRESS && (st->flags[i] & HL_FLAG_HRV_VERIFIED)) any_hrv = true;
-      int32_t dev = abs((int32_t)v - mean);
-      if (dev > best_dev) {
-        best_dev = dev;
-        pick_idx = i;
-        pick_val = v;
-      }
+      bool hrv = (s_graph == HL_GRAPH_STRESS) && ((st->flags[i] & HL_FLAG_HRV_VERIFIED) != 0);
+      val_sum += v;
+      idx_sum += i;
+      cnt++;
+      if (hrv) any_hrv = true;
+      if (v < min_v) { min_v = v; min_i = (int16_t)i; min_hrv = hrv; }
+      if (v > max_v) { max_v = v; max_i = (int16_t)i; max_hrv = hrv; }
     }
 
-    if (grp_cnt == 0) {
-      ctrl[ctrl_n++] = (HlCtrlPt){ .valid = false };
+    if (cnt == 0) {
+      pending_gap = true;
       continue;
     }
 
-    // Align curve directly onto real data points (zero offset dots on sparse or extreme readings)
-    bool use_pick = (grp_cnt == 1) || (best_dev >= 4 && pick_idx >= 0);
-    uint8_t draw_val = use_pick ? pick_val : (uint8_t)(grp_sum / grp_cnt);
-    int16_t x_idx = use_pick ? pick_idx :
-                    (b1 == end_idx) ? end_idx : (int16_t)(idx_sum / grp_cnt);
-    int16_t x = (int16_t)(PLOT_X0 + ((int32_t)(x_idx - start_idx) * PLOT_W) / span);
-    int32_t clamped = hl_clamp32(draw_val, s_plot.y_min, s_plot.y_max);
-    int16_t y = (int16_t)(PLOT_Y1 - ((clamped - s_plot.y_min) * PLOT_H) / y_range);
+    if (cnt == 1) {
+      time_t ts = series_start + (time_t)min_i * HL_BUCKET_SECS;
+      append_series_pt(ts, min_v, min_hrv, pending_gap, true);
+      pending_gap = false;
+      continue;
+    }
 
-    ctrl[ctrl_n++] = (HlCtrlPt){
-      .x = x,
-      .y = y,
-      .valid = true,
-      .hrv_verified = any_hrv,
+    uint8_t avg_v = (uint8_t)(val_sum / cnt);
+    if ((max_v - min_v) >= 8 && min_i != max_i) {
+      // Preserve both spike and crevice in chronological order!
+      if (min_i < max_i) {
+        append_series_pt(series_start + (time_t)min_i * HL_BUCKET_SECS, min_v, min_hrv, pending_gap, true);
+        append_series_pt(series_start + (time_t)max_i * HL_BUCKET_SECS, max_v, max_hrv, false, true);
+      } else {
+        append_series_pt(series_start + (time_t)max_i * HL_BUCKET_SECS, max_v, max_hrv, pending_gap, true);
+        append_series_pt(series_start + (time_t)min_i * HL_BUCKET_SECS, min_v, min_hrv, false, true);
+      }
+      pending_gap = false;
+      continue;
+    }
+
+    // Check if group contains a notable local spike or crevice
+    int32_t hi_dev = (int32_t)max_v - (int32_t)avg_v;
+    int32_t lo_dev = (int32_t)avg_v - (int32_t)min_v;
+    if (hi_dev >= 3 && hi_dev >= lo_dev) {
+      append_series_pt(series_start + (time_t)max_i * HL_BUCKET_SECS, max_v, max_hrv, pending_gap, true);
+    } else if (lo_dev >= 3) {
+      append_series_pt(series_start + (time_t)min_i * HL_BUCKET_SECS, min_v, min_hrv, pending_gap, true);
+    } else {
+      uint16_t avg_idx = (uint16_t)((idx_sum + cnt / 2) / cnt);
+      append_series_pt(series_start + (time_t)avg_idx * HL_BUCKET_SECS, avg_v, any_hrv, pending_gap, false);
+    }
+    pending_gap = false;
+  }
+
+  // Gentle [1, 2, 1]/4 smoothing ONLY on non-extremum interior points (keeps spikes & crevices sharp!)
+  if (s_series.n >= 3) {
+    uint8_t smoothed[MAX_SERIES_PTS];
+    for (uint16_t i = 0; i < s_series.n; i++) {
+      smoothed[i] = s_series.pts[i].val;
+    }
+    for (uint16_t i = 1; i + 1 < s_series.n; i++) {
+      HlSeriesPt *cur = &s_series.pts[i];
+      if (cur->is_extremum || cur->gap_before || s_series.pts[i + 1].gap_before) continue;
+      uint8_t vl = s_series.pts[i - 1].val;
+      uint8_t vr = s_series.pts[i + 1].val;
+      // Do not flatten true local peaks or crevices
+      if ((cur->val >= vl && cur->val >= vr) || (cur->val <= vl && cur->val <= vr)) {
+        cur->is_extremum = true;
+        continue;
+      }
+      smoothed[i] = (uint8_t)((vl + cur->val * 2 + vr + 2) / 4);
+    }
+    for (uint16_t i = 0; i < s_series.n; i++) {
+      s_series.pts[i].val = smoothed[i];
+    }
+  }
+
+  // Compute monotone cubic Hermite tangents (zero tangent at every peak/crevice => ZERO overshoot!)
+  for (uint16_t i = 0; i < s_series.n; i++) {
+    bool has_prev = (i > 0) && !s_series.pts[i].gap_before;
+    bool has_next = (i + 1 < s_series.n) && !s_series.pts[i + 1].gap_before;
+    if (!has_prev || !has_next) {
+      s_series.pts[i].tangent = 0;
+      continue;
+    }
+    int32_t d0 = (int32_t)s_series.pts[i].val - (int32_t)s_series.pts[i - 1].val;
+    int32_t d1 = (int32_t)s_series.pts[i + 1].val - (int32_t)s_series.pts[i].val;
+    if (d0 * d1 <= 0) {
+      s_series.pts[i].tangent = 0;
+    } else {
+      int32_t m = (d0 + d1) / 2;
+      int32_t min_d = (abs((int)d0) < abs((int)d1)) ? abs((int)d0) : abs((int)d1);
+      int32_t lim = 2 * min_d;
+      m = hl_clamp32(m, -lim, lim);
+      s_series.pts[i].tangent = (int16_t)((m * 3) / 4);
+    }
+  }
+}
+
+static int32_t map_ts_to_x(time_t ts, time_t view_start_ts, int32_t view_span_sec) {
+  int32_t dt = (int32_t)(ts - view_start_ts);
+  return (int32_t)PLOT_X0 + (int32_t)(((int64_t)dt * PLOT_W) / view_span_sec);
+}
+
+static int16_t map_val_to_y(uint8_t val, uint8_t y_min, uint8_t y_max) {
+  int32_t y_range = (int32_t)(y_max - y_min);
+  if (y_range < 1) y_range = 1;
+  int32_t clamped = hl_clamp32(val, y_min, y_max);
+  return (int16_t)(PLOT_Y1 - ((clamped - y_min) * PLOT_H) / y_range);
+}
+
+static void draw_clipped_seg(GContext *ctx, int32_t x0, int32_t y0,
+                             int32_t x1, int32_t y1, int32_t clip_l, int32_t clip_r) {
+  if (x0 == x1) {
+    if (x0 >= clip_l && x0 <= clip_r) {
+      graphics_draw_line(ctx, GPoint((int16_t)x0, (int16_t)y0), GPoint((int16_t)x1, (int16_t)y1));
+    }
+    return;
+  }
+  if (x0 > x1) {
+    int32_t tx = x0; x0 = x1; x1 = tx;
+    int32_t ty = y0; y0 = y1; y1 = ty;
+  }
+  if (x1 < clip_l || x0 > clip_r) return;
+  int32_t dx = x1 - x0;
+  int32_t dy = y1 - y0;
+  if (x0 < clip_l) {
+    y0 = y0 + (dy * (clip_l - x0)) / dx;
+    x0 = clip_l;
+  }
+  if (x1 > clip_r) {
+    y1 = y0 + (dy * (clip_r - x0)) / (x1 - x0);
+    x1 = clip_r;
+  }
+  graphics_draw_line(ctx, GPoint((int16_t)x0, (int16_t)y0), GPoint((int16_t)x1, (int16_t)y1));
+}
+
+static uint8_t find_visible_series_outliers(time_t view_start_ts, time_t view_end_ts,
+                                            int32_t view_span_sec,
+                                            HlOutlierView *out_pts, uint8_t max_pts) {
+  int16_t first = -1, last = -1;
+  uint32_t sum = 0;
+  uint16_t cnt = 0;
+  int16_t max_i = -1, min_i = -1;
+  uint8_t max_v = 0, min_v = 255;
+
+  for (uint16_t i = 0; i < s_series.n; i++) {
+    const HlSeriesPt *p = &s_series.pts[i];
+    if (p->ts < view_start_ts || p->ts > view_end_ts) continue;
+    if (first < 0) first = (int16_t)i;
+    last = (int16_t)i;
+    sum += p->val;
+    cnt++;
+    if (p->val > max_v) { max_v = p->val; max_i = (int16_t)i; }
+    if (p->val < min_v) { min_v = p->val; min_i = (int16_t)i; }
+  }
+  if (cnt == 0 || max_i < 0) return 0;
+
+  uint8_t out_n = 0;
+  uint8_t min_span = (s_graph == HL_GRAPH_HR) ? 3 : 4;
+  if (cnt == 1 || (max_v - min_v) < min_span) {
+    const HlSeriesPt *p = &s_series.pts[max_i];
+    out_pts[out_n++] = (HlOutlierView){
+      .idx = max_i,
+      .x = (int16_t)map_ts_to_x(p->ts, view_start_ts, view_span_sec),
+      .y = map_val_to_y(p->val, s_series.y_min, s_series.y_max),
+      .val = p->val,
+      .ts = p->ts,
+      .is_high = true,
+      .is_primary = true,
     };
-    if (any_hrv && s_plot.hrv_n < MAX_CTRL_PTS) {
-      s_plot.hrv_pts[s_plot.hrv_n++] = GPoint(x, y);
+    return out_n;
+  }
+
+  const HlSeriesPt *pmax = &s_series.pts[max_i];
+  out_pts[out_n++] = (HlOutlierView){
+    .idx = max_i,
+    .x = (int16_t)map_ts_to_x(pmax->ts, view_start_ts, view_span_sec),
+    .y = map_val_to_y(pmax->val, s_series.y_min, s_series.y_max),
+    .val = pmax->val,
+    .ts = pmax->ts,
+    .is_high = true,
+    .is_primary = true,
+  };
+  if (out_n < max_pts && min_i != max_i) {
+    const HlSeriesPt *pmin = &s_series.pts[min_i];
+    out_pts[out_n++] = (HlOutlierView){
+      .idx = min_i,
+      .x = (int16_t)map_ts_to_x(pmin->ts, view_start_ts, view_span_sec),
+      .y = map_val_to_y(pmin->val, s_series.y_min, s_series.y_max),
+      .val = pmin->val,
+      .ts = pmin->ts,
+      .is_high = false,
+      .is_primary = true,
+    };
+  }
+
+  int32_t min_sep_sec = (view_span_sec * 22) / 100;
+  int32_t mean = (int32_t)(sum / cnt);
+  int32_t spread = (int32_t)(max_v - min_v);
+  int32_t hi_thresh = mean + spread / 3;
+  int32_t lo_thresh = mean - spread / 3;
+
+  int16_t sec_hi = -1, sec_lo = -1;
+  uint8_t sec_hi_v = 0, sec_lo_v = 255;
+
+  for (int16_t i = (int16_t)(first + 1); i < last; i++) {
+    const HlSeriesPt *p = &s_series.pts[i];
+    uint8_t vl = p->gap_before ? p->val : s_series.pts[i - 1].val;
+    uint8_t vr = s_series.pts[i + 1].gap_before ? p->val : s_series.pts[i + 1].val;
+
+    bool far_hi = labs((long)(p->ts - s_series.pts[max_i].ts)) >= min_sep_sec;
+    bool far_lo = labs((long)(p->ts - s_series.pts[min_i].ts)) >= min_sep_sec;
+
+    if (far_hi && far_lo && p->val >= vl && p->val >= vr && (int32_t)p->val >= hi_thresh && p->val > sec_hi_v) {
+      sec_hi_v = p->val;
+      sec_hi = i;
+    }
+    if (far_hi && far_lo && p->val <= vl && p->val <= vr && (int32_t)p->val <= lo_thresh && p->val < sec_lo_v) {
+      sec_lo_v = p->val;
+      sec_lo = i;
     }
   }
 
-  // Gentle 3-point smoothing on interior valid control points (preserves endpoints)
-  int16_t sy[MAX_CTRL_PTS];
-  for (uint8_t i = 0; i < ctrl_n; i++) {
-    if (!ctrl[i].valid) { sy[i] = 0; continue; }
-    if (i > 0 && i + 1 < ctrl_n && ctrl[i - 1].valid && ctrl[i + 1].valid) {
-      sy[i] = (int16_t)((ctrl[i - 1].y + ctrl[i].y * 2 + ctrl[i + 1].y) / 4);
-    } else {
-      sy[i] = ctrl[i].y;
-    }
+  if (out_n < max_pts && sec_hi >= 0) {
+    const HlSeriesPt *p = &s_series.pts[sec_hi];
+    out_pts[out_n++] = (HlOutlierView){
+      .idx = sec_hi,
+      .x = (int16_t)map_ts_to_x(p->ts, view_start_ts, view_span_sec),
+      .y = map_val_to_y(p->val, s_series.y_min, s_series.y_max),
+      .val = p->val,
+      .ts = p->ts,
+      .is_high = true,
+      .is_primary = false,
+    };
   }
-  for (uint8_t i = 0; i < ctrl_n; i++) {
-    if (ctrl[i].valid) ctrl[i].y = sy[i];
+  if (out_n < max_pts && sec_lo >= 0 &&
+      (sec_hi < 0 || labs((long)(s_series.pts[sec_lo].ts - s_series.pts[sec_hi].ts)) >= min_sep_sec)) {
+    const HlSeriesPt *p = &s_series.pts[sec_lo];
+    out_pts[out_n++] = (HlOutlierView){
+      .idx = sec_lo,
+      .x = (int16_t)map_ts_to_x(p->ts, view_start_ts, view_span_sec),
+      .y = map_val_to_y(p->val, s_series.y_min, s_series.y_max),
+      .val = p->val,
+      .ts = p->ts,
+      .is_high = false,
+      .is_primary = false,
+    };
   }
-
-  // Quadratic midpoint subdivision for silky smooth curve (<= 44 vertices total)
-  uint8_t i = 0;
-  while (i < ctrl_n && s_plot.curve_n < MAX_CURVE_PTS) {
-    if (!ctrl[i].valid) { i++; continue; }
-    uint8_t seg_start = i;
-    while (i < ctrl_n && ctrl[i].valid) i++;
-    uint8_t seg_len = (uint8_t)(i - seg_start);
-
-    if (seg_len == 1) {
-      s_plot.curve[s_plot.curve_n] = GPoint(ctrl[seg_start].x, ctrl[seg_start].y);
-      s_plot.curve_breaks[s_plot.curve_n++] = 1;
-    } else {
-      s_plot.curve[s_plot.curve_n] = GPoint(ctrl[seg_start].x, ctrl[seg_start].y);
-      s_plot.curve_breaks[s_plot.curve_n++] = 1;
-
-      for (uint8_t k = (uint8_t)(seg_start + 1); k < (uint8_t)(i - 1) && s_plot.curve_n + 2 < MAX_CURVE_PTS; k++) {
-        int16_t m0x = (int16_t)((ctrl[k - 1].x + ctrl[k].x) / 2);
-        int16_t m0y = (int16_t)((ctrl[k - 1].y + ctrl[k].y) / 2);
-        int16_t m1x = (int16_t)((ctrl[k].x + ctrl[k + 1].x) / 2);
-        int16_t m1y = (int16_t)((ctrl[k].y + ctrl[k + 1].y) / 2);
-        int16_t qx = (int16_t)((m0x + ctrl[k].x * 2 + m1x) / 4);
-        int16_t qy = (int16_t)((m0y + ctrl[k].y * 2 + m1y) / 4);
-
-        s_plot.curve[s_plot.curve_n] = GPoint(qx, qy);
-        s_plot.curve_breaks[s_plot.curve_n++] = 0;
-        s_plot.curve[s_plot.curve_n] = GPoint(m1x, m1y);
-        s_plot.curve_breaks[s_plot.curve_n++] = 0;
-      }
-
-      if (s_plot.curve_n < MAX_CURVE_PTS) {
-        s_plot.curve[s_plot.curve_n] = GPoint(ctrl[i - 1].x, ctrl[i - 1].y);
-        s_plot.curve_breaks[s_plot.curve_n++] = 0;
-      }
-    }
-  }
-
-  // Precompute outliers, formatted timestamps, and collision-free pill boxes
-  HlOutlierPoint pts[HL_MAX_OUTLIERS];
-  uint8_t count = hl_find_outliers(st, s_graph, (uint16_t)start_idx, (uint16_t)end_idx,
-                                   pts, HL_MAX_OUTLIERS);
-  GRect placed[HL_MAX_OUTLIERS];
-  uint8_t placed_n = 0;
-
-  for (uint8_t k = 0; k < count && s_plot.outlier_n < HL_MAX_OUTLIERS; k++) {
-    HlOutlierPoint *pt = &pts[k];
-    int16_t x = (int16_t)(PLOT_X0 + ((int32_t)(pt->bucket_idx - start_idx) * PLOT_W) / span);
-    int32_t clamped = hl_clamp32(pt->value, s_plot.y_min, s_plot.y_max);
-    int16_t y = (int16_t)(PLOT_Y1 - ((clamped - s_plot.y_min) * PLOT_H) / y_range);
-
-    char tbuf[10], tag[18];
-    hl_format_short_time(pt->timestamp, tbuf, sizeof(tbuf));
-    snprintf(tag, sizeof(tag), "%u %s", (unsigned)pt->value, tbuf);
-
-    int16_t tag_w = (int16_t)(strlen(tag) * 6 + 8);
-    if (tag_w > 66) tag_w = 66;
-    if (tag_w < 40) tag_w = 40;
-    int16_t tag_h = 16;
-
-    int16_t tx = (int16_t)(x - tag_w / 2);
-    if (tx < GRAPH_CARD_X + 4) tx = GRAPH_CARD_X + 4;
-    if (tx + tag_w > GRAPH_CARD_X + GRAPH_CARD_W - 4) tx = (int16_t)(GRAPH_CARD_X + GRAPH_CARD_W - 4 - tag_w);
-
-    int16_t ty_pref = pt->is_high ? (int16_t)(y - tag_h - 6) : (int16_t)(y + 6);
-    int16_t ty_alt  = pt->is_high ? (int16_t)(y + 6) : (int16_t)(y - tag_h - 6);
-    if (ty_pref < GRAPH_CARD_Y + 3) ty_pref = (int16_t)(y + 6);
-    if (ty_pref + tag_h > 180) ty_pref = (int16_t)(y - tag_h - 6);
-    if (ty_alt < GRAPH_CARD_Y + 3) ty_alt = GRAPH_CARD_Y + 3;
-    if (ty_alt + tag_h > 180) ty_alt = (int16_t)(180 - tag_h);
-
-    GRect box = GRect(tx, ty_pref, tag_w, tag_h);
-    bool collides = false;
-    for (uint8_t p = 0; p < placed_n; p++) {
-      if (rects_overlap(box, placed[p])) { collides = true; break; }
-    }
-    if (collides) {
-      box = GRect(tx, ty_alt, tag_w, tag_h);
-      collides = false;
-      for (uint8_t p = 0; p < placed_n; p++) {
-        if (rects_overlap(box, placed[p])) { collides = true; break; }
-      }
-    }
-    if (collides && !pt->is_primary) continue;
-    placed[placed_n++] = box;
-
-    HlCachedOutlier *dst = &s_plot.outliers[s_plot.outlier_n++];
-    dst->x = x;
-    dst->y = y;
-    dst->stem_y = (box.origin.y < y) ? (int16_t)(box.origin.y + box.size.h) : box.origin.y;
-    dst->is_high = pt->is_high;
-    dst->is_primary = pt->is_primary;
-    dst->box = box;
-    memcpy(dst->tag, tag, sizeof(dst->tag));
-  }
+  return out_n;
 }
 
 static void draw_header(GContext *ctx, const HlDataStore *st, GColor ink, GColor accent) {
@@ -580,12 +677,12 @@ static void draw_header(GContext *ctx, const HlDataStore *st, GColor ink, GColor
   for (uint8_t i = 0; i < HL_GRAPH_COUNT; i++) {
     int16_t dy = rail_target_y((HlGraphType)i);
     if (i != s_graph) {
-      graphics_context_set_fill_color(ctx, GColorFromRGB(0xF7, 0xE5, 0xCA));
+      graphics_context_set_fill_color(ctx, GColorWhite);
       graphics_fill_circle(ctx, GPoint(4, dy), 1);
     }
   }
 
-  // Top Header Band
+  // Top Header Band in active metric color (Teal / Red / Forest Green)
   graphics_context_set_fill_color(ctx, accent);
   graphics_fill_rect(ctx, GRect(RAIL_W, 0, 200 - RAIL_W, HEADER_H), 0, GCornerNone);
   graphics_context_set_fill_color(ctx, ink);
@@ -644,7 +741,9 @@ static void draw_header(GContext *ctx, const HlDataStore *st, GColor ink, GColor
   graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
                      GRect(54, 6, 84, 26),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_context_set_text_color(ctx, GColorFromRGB(0xF7, 0xE5, 0xCA));
+  graphics_context_set_text_color(ctx, (s_graph == HL_GRAPH_STRESS)
+                                           ? GColorWhite
+                                           : GColorFromRGB(0xF7, 0xE5, 0xCA));
   graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(54, 32, 84, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -667,7 +766,7 @@ static void draw_header(GContext *ctx, const HlDataStore *st, GColor ink, GColor
 }
 
 static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GColor accent) {
-  rebuild_plot_cache(st);
+  ensure_series_cache(st);
 
   GRect card = GRect(GRAPH_CARD_X, GRAPH_CARD_Y, GRAPH_CARD_W, GRAPH_CARD_H);
   graphics_context_set_fill_color(ctx, GColorWhite);
@@ -676,15 +775,20 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
   graphics_context_set_stroke_width(ctx, 2);
   graphics_draw_round_rect(ctx, card, 6);
 
-  // Y-axis tick labels
+  // Continuous viewport window in seconds
+  int32_t view_span_sec = (int32_t)s_window_hrs * 3600;
+  time_t view_end_ts = st->end_time - s_scroll_offset_sec;
+  time_t view_start_ts = view_end_ts - view_span_sec;
+
+  // Stable 24h Y-axis labels
   graphics_context_set_text_color(ctx, GColorDarkGray);
-  graphics_draw_text(ctx, s_plot.yl_hi, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+  graphics_draw_text(ctx, s_series.yl_hi, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(GRAPH_CARD_X + 2, PLOT_Y0 - 9, 23, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  graphics_draw_text(ctx, s_plot.yl_mid, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+  graphics_draw_text(ctx, s_series.yl_mid, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(GRAPH_CARD_X + 2, (PLOT_Y0 + PLOT_Y1) / 2 - 9, 23, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  graphics_draw_text(ctx, s_plot.yl_lo, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+  graphics_draw_text(ctx, s_series.yl_lo, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(GRAPH_CARD_X + 2, PLOT_Y1 - 9, 23, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
@@ -697,19 +801,30 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
     }
   }
 
-  // X-axis timestamps
+  // Smoothly scrolling X-axis timestamps
+  char xl_l[10], xl_m[10], xl_r[10];
+  hl_format_axis_time(view_start_ts, false, xl_l, sizeof(xl_l));
+  hl_format_axis_time(view_start_ts + view_span_sec / 2, false, xl_m, sizeof(xl_m));
+  hl_format_axis_time(view_end_ts, (s_scroll_offset_sec < 60), xl_r, sizeof(xl_r));
+
   graphics_context_set_text_color(ctx, GColorDarkGray);
-  graphics_draw_text(ctx, s_plot.xl_l, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+  graphics_draw_text(ctx, xl_l, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(PLOT_X0 - 4, 180, 44, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, s_plot.xl_m, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+  graphics_draw_text(ctx, xl_m, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect((PLOT_X0 + PLOT_X1) / 2 - 22, 180, 44, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, s_plot.xl_r, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+  graphics_draw_text(ctx, xl_r, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(PLOT_X1 - 38, 180, 42, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  if (!s_plot.has_visible) {
+  // Check if any point lies in viewport
+  bool has_visible = false;
+  for (uint16_t i = 0; i < s_series.n; i++) {
+    time_t ts = s_series.pts[i].ts;
+    if (ts >= view_start_ts && ts <= view_end_ts) { has_visible = true; break; }
+  }
+  if (!has_visible) {
     hl_draw_empty_doodle(ctx, (PLOT_X0 + PLOT_X1) / 2, 112, accent);
     graphics_context_set_text_color(ctx, ink);
     graphics_draw_text(ctx, "Waiting for vitals",
@@ -727,9 +842,8 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
   // Baseline reference line (only when data is visible)
   if (s_graph == HL_GRAPH_HR || s_graph == HL_GRAPH_STRESS) {
     uint8_t base_v = (s_graph == HL_GRAPH_HR) ? st->effective_resting_hr : 30;
-    if (base_v > s_plot.y_min && base_v < s_plot.y_max) {
-      int32_t y_range = (int32_t)(s_plot.y_max - s_plot.y_min);
-      int16_t by = (int16_t)(PLOT_Y1 - ((int32_t)(base_v - s_plot.y_min) * PLOT_H) / y_range);
+    if (base_v > s_series.y_min && base_v < s_series.y_max) {
+      int16_t by = map_val_to_y(base_v, s_series.y_min, s_series.y_max);
       graphics_context_set_fill_color(ctx, accent);
       for (int16_t x = PLOT_X0; x <= PLOT_X1; x += 8) {
         graphics_fill_rect(ctx, GRect(x, by, 3, 1), 0, GCornerNone);
@@ -745,60 +859,143 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
   } else if (s_zoom_tick < ZOOM_TICKS) {
     reveal_pct = ease_out_pct((int16_t)((s_zoom_tick * 100) / ZOOM_TICKS));
   }
-  int16_t wipe_x = (int16_t)(PLOT_X0 + (PLOT_W * reveal_pct) / 100);
+  int32_t wipe_x = (int32_t)(PLOT_X0 + (PLOT_W * reveal_pct) / 100);
+  int32_t y_range = (int32_t)(s_series.y_max - s_series.y_min);
+  if (y_range < 1) y_range = 1;
 
-  // Draw cached smooth curve (fast, <= 44 points!)
-  GColor line_col = (s_graph == HL_GRAPH_ACTIVITY) ? ink : accent;
+  // Render spike-preserving Monotone Cubic Hermite Spline (interpolates EVERY vertex exactly!)
   graphics_context_set_antialiased(ctx, true);
-  graphics_context_set_stroke_color(ctx, line_col);
+  graphics_context_set_stroke_color(ctx, accent);
   graphics_context_set_stroke_width(ctx, 2);
-  graphics_context_set_fill_color(ctx, line_col);
+  graphics_context_set_fill_color(ctx, accent);
 
-  for (uint8_t i = 0; i < s_plot.curve_n; i++) {
-    GPoint p = s_plot.curve[i];
-    if (p.x > wipe_x) break;
-    if (s_plot.curve_breaks[i]) {
-      bool isolated = (i + 1 >= s_plot.curve_n) || s_plot.curve_breaks[i + 1];
-      if (isolated) graphics_fill_circle(ctx, p, 2);
-    } else if (i > 0) {
-      graphics_draw_line(ctx, s_plot.curve[i - 1], p);
+  for (uint16_t i = 0; i < s_series.n; i++) {
+    const HlSeriesPt *p1 = &s_series.pts[i];
+    bool has_prev = (i > 0) && !p1->gap_before;
+    bool has_next = (i + 1 < s_series.n) && !s_series.pts[i + 1].gap_before;
+
+    if (!has_prev) {
+      if (!has_next && p1->ts >= view_start_ts && p1->ts <= view_end_ts) {
+        int32_t x = map_ts_to_x(p1->ts, view_start_ts, view_span_sec);
+        if (x >= PLOT_X0 && x <= wipe_x) {
+          graphics_fill_circle(ctx, GPoint((int16_t)x, map_val_to_y(p1->val, s_series.y_min, s_series.y_max)), 2);
+        }
+      }
+      continue;
+    }
+
+    const HlSeriesPt *p0 = &s_series.pts[i - 1];
+    if (p1->ts < view_start_ts || p0->ts > view_end_ts) continue;
+
+    int32_t x0 = map_ts_to_x(p0->ts, view_start_ts, view_span_sec);
+    int32_t y0 = map_val_to_y(p0->val, s_series.y_min, s_series.y_max);
+    int32_t x1 = map_ts_to_x(p1->ts, view_start_ts, view_span_sec);
+    int32_t y1 = map_val_to_y(p1->val, s_series.y_min, s_series.y_max);
+
+    int32_t m0_px = -((int32_t)p0->tangent * PLOT_H) / y_range;
+    int32_t m1_px = -((int32_t)p1->tangent * PLOT_H) / y_range;
+
+    int32_t ymin_px = (y0 < y1) ? y0 : y1;
+    int32_t ymax_px = (y0 > y1) ? y0 : y1;
+
+    // Exact integer Hermite evaluation at t = 1/3 and t = 2/3, clamped for ZERO overshoot
+    int32_t y13 = (20 * y0 + 7 * y1 + 4 * m0_px - 2 * m1_px + 13) / 27;
+    int32_t y23 = (7 * y0 + 20 * y1 + 2 * m0_px - 4 * m1_px + 13) / 27;
+    y13 = hl_clamp32(y13, ymin_px, ymax_px);
+    y23 = hl_clamp32(y23, ymin_px, ymax_px);
+
+    int32_t x13 = x0 + (x1 - x0) / 3;
+    int32_t x23 = x0 + (2 * (x1 - x0)) / 3;
+
+    draw_clipped_seg(ctx, x0, y0, x13, y13, PLOT_X0, wipe_x);
+    draw_clipped_seg(ctx, x13, y13, x23, y23, PLOT_X0, wipe_x);
+    draw_clipped_seg(ctx, x23, y23, x1, y1, PLOT_X0, wipe_x);
+  }
+
+  // Verified HRV stress micro-dots (sit directly on exact s_series coordinates)
+  if (s_graph == HL_GRAPH_STRESS) {
+    for (uint16_t i = 0; i < s_series.n; i++) {
+      const HlSeriesPt *p = &s_series.pts[i];
+      if (!p->hrv || p->ts < view_start_ts || p->ts > view_end_ts) continue;
+      int32_t x = map_ts_to_x(p->ts, view_start_ts, view_span_sec);
+      if (x < PLOT_X0 || x > wipe_x) continue;
+      int16_t y = map_val_to_y(p->val, s_series.y_min, s_series.y_max);
+      graphics_context_set_fill_color(ctx, GColorWhite);
+      graphics_fill_circle(ctx, GPoint((int16_t)x, y), 2);
+      graphics_context_set_stroke_color(ctx, ink);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_circle(ctx, GPoint((int16_t)x, y), 2);
     }
   }
 
-  // Tiny white/ink markers on HRV-verified stress points
-  for (uint8_t i = 0; i < s_plot.hrv_n; i++) {
-    GPoint p = s_plot.hrv_pts[i];
-    if (p.x > wipe_x) break;
-    graphics_context_set_fill_color(ctx, GColorWhite);
-    graphics_fill_circle(ctx, p, 2);
-    graphics_context_set_stroke_color(ctx, ink);
-    graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_circle(ctx, p, 2);
-  }
-
-  // Beat 3: Staggered micro-pop cached outlier markers & pills
+  // Beat 3: Staggered micro-pop outlier dots derived DIRECTLY from s_series (100% attached!)
   bool show_outliers = (s_switch_tick >= (SWITCH_TICKS * 2) / 3) && (s_zoom_tick >= ZOOM_TICKS / 2);
   if (!show_outliers) return;
 
-  for (uint8_t k = 0; k < s_plot.outlier_n; k++) {
-    const HlCachedOutlier *o = &s_plot.outliers[k];
+  HlOutlierView pts[HL_MAX_OUTLIERS];
+  uint8_t count = find_visible_series_outliers(view_start_ts, view_end_ts, view_span_sec,
+                                               pts, HL_MAX_OUTLIERS);
+  GRect placed[HL_MAX_OUTLIERS];
+  uint8_t placed_n = 0;
+
+  for (uint8_t k = 0; k < count; k++) {
+    const HlOutlierView *pt = &pts[k];
+    if (pt->x < PLOT_X0 || pt->x > PLOT_X1) continue;
+
+    // Draw bold outlier node EXACTLY on the rendered curve point (pt->x, pt->y)
     graphics_context_set_fill_color(ctx, ink);
-    graphics_fill_circle(ctx, GPoint(o->x, o->y), o->is_primary ? 5 : 4);
-    graphics_context_set_fill_color(ctx, o->is_high ? accent : GColorWhite);
-    graphics_fill_circle(ctx, GPoint(o->x, o->y), o->is_primary ? 4 : 3);
-    graphics_context_set_fill_color(ctx, o->is_high ? GColorWhite : ink);
-    graphics_fill_circle(ctx, GPoint(o->x, o->y), 1);
+    graphics_fill_circle(ctx, GPoint(pt->x, pt->y), pt->is_primary ? 5 : 4);
+    graphics_context_set_fill_color(ctx, pt->is_high ? accent : GColorWhite);
+    graphics_fill_circle(ctx, GPoint(pt->x, pt->y), pt->is_primary ? 4 : 3);
+    graphics_context_set_fill_color(ctx, pt->is_high ? GColorWhite : ink);
+    graphics_fill_circle(ctx, GPoint(pt->x, pt->y), 1);
 
-    graphics_context_set_stroke_color(ctx, o->is_high ? accent : ink);
+    char tbuf[10], tag[18];
+    hl_format_short_time(pt->ts, tbuf, sizeof(tbuf));
+    snprintf(tag, sizeof(tag), "%u %s", (unsigned)pt->val, tbuf);
+
+    int16_t tag_w = (int16_t)(strlen(tag) * 6 + 8);
+    if (tag_w > 66) tag_w = 66;
+    if (tag_w < 40) tag_w = 40;
+    int16_t tag_h = 16;
+
+    int16_t tx = (int16_t)(pt->x - tag_w / 2);
+    if (tx < PLOT_X0 - 2) tx = PLOT_X0 - 2;
+    if (tx + tag_w > GRAPH_CARD_X + GRAPH_CARD_W - 4) tx = (int16_t)(GRAPH_CARD_X + GRAPH_CARD_W - 4 - tag_w);
+
+    int16_t ty_pref = pt->is_high ? (int16_t)(pt->y - tag_h - 6) : (int16_t)(pt->y + 6);
+    int16_t ty_alt  = pt->is_high ? (int16_t)(pt->y + 6) : (int16_t)(pt->y - tag_h - 6);
+    if (ty_pref < GRAPH_CARD_Y + 3) ty_pref = (int16_t)(pt->y + 6);
+    if (ty_pref + tag_h > 180) ty_pref = (int16_t)(pt->y - tag_h - 6);
+    if (ty_alt < GRAPH_CARD_Y + 3) ty_alt = GRAPH_CARD_Y + 3;
+    if (ty_alt + tag_h > 180) ty_alt = (int16_t)(180 - tag_h);
+
+    GRect box = GRect(tx, ty_pref, tag_w, tag_h);
+    bool collides = false;
+    for (uint8_t p = 0; p < placed_n; p++) {
+      if (rects_overlap(box, placed[p])) { collides = true; break; }
+    }
+    if (collides) {
+      box = GRect(tx, ty_alt, tag_w, tag_h);
+      collides = false;
+      for (uint8_t p = 0; p < placed_n; p++) {
+        if (rects_overlap(box, placed[p])) { collides = true; break; }
+      }
+    }
+    if (collides && !pt->is_primary) continue;
+    placed[placed_n++] = box;
+
+    int16_t stem_y = (box.origin.y < pt->y) ? (int16_t)(box.origin.y + box.size.h) : box.origin.y;
+    graphics_context_set_stroke_color(ctx, pt->is_high ? accent : ink);
     graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_line(ctx, GPoint(o->x, o->y), GPoint(o->x, o->stem_y));
+    graphics_draw_line(ctx, GPoint(pt->x, pt->y), GPoint(pt->x, stem_y));
 
-    graphics_context_set_fill_color(ctx, o->is_high ? GColorWhite : GColorFromRGB(0xF7, 0xE5, 0xCA));
-    graphics_fill_rect(ctx, o->box, 3, GCornersAll);
-    graphics_draw_round_rect(ctx, o->box, 3);
+    graphics_context_set_fill_color(ctx, pt->is_high ? GColorWhite : GColorFromRGB(0xF7, 0xE5, 0xCA));
+    graphics_fill_rect(ctx, box, 3, GCornersAll);
+    graphics_draw_round_rect(ctx, box, 3);
     graphics_context_set_text_color(ctx, ink);
-    graphics_draw_text(ctx, o->tag, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(o->box.origin.x, o->box.origin.y - 1, o->box.size.w, o->box.size.h + 1),
+    graphics_draw_text(ctx, tag, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(box.origin.x, box.origin.y - 1, box.size.w, box.size.h + 1),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
@@ -826,23 +1023,25 @@ static void draw_footer(GContext *ctx, GColor ink, GColor accent) {
 
   int16_t thumb_w = (int16_t)(((int32_t)track.size.w * (int32_t)s_window_hrs) / 24);
   if (thumb_w < 14) thumb_w = 14;
-  int16_t max_off = max_scroll_min();
+  int32_t max_off = max_scroll_sec();
   int16_t avail = (int16_t)(track.size.w - thumb_w);
   int16_t thumb_x = (max_off > 0)
-                        ? (int16_t)(track.origin.x + avail - ((int32_t)avail * s_scroll_offset_min) / max_off)
+                        ? (int16_t)(track.origin.x + avail - (int32_t)(((int64_t)avail * s_scroll_offset_sec) / max_off))
                         : track.origin.x;
   graphics_context_set_fill_color(ctx, accent);
   graphics_fill_rect(ctx, GRect(thumb_x, track.origin.y, thumb_w, track.size.h), 3, GCornersAll);
 
-  char sbuf[10];
-  if (s_scroll_offset_min == 0) {
+  char sbuf[12];
+  if (s_scroll_offset_sec < 60) {
     snprintf(sbuf, sizeof(sbuf), "LIVE");
+  } else if (s_scroll_offset_sec < 3600) {
+    snprintf(sbuf, sizeof(sbuf), "-%dm", (int)(s_scroll_offset_sec / 60));
   } else {
-    int16_t hrs = (int16_t)((s_scroll_offset_min + 30) / 60);
-    if (hrs < 1) snprintf(sbuf, sizeof(sbuf), "-%dm", (int)s_scroll_offset_min);
-    else snprintf(sbuf, sizeof(sbuf), "-%dh", (int)hrs);
+    int16_t tenths = (int16_t)((s_scroll_offset_sec + 180) / 360);
+    if ((tenths % 10) == 0) snprintf(sbuf, sizeof(sbuf), "-%dh", (int)(tenths / 10));
+    else snprintf(sbuf, sizeof(sbuf), "-%d.%dh", (int)(tenths / 10), (int)(tenths % 10));
   }
-  graphics_context_set_text_color(ctx, (s_scroll_offset_min == 0) ? accent : ink);
+  graphics_context_set_text_color(ctx, (s_scroll_offset_sec < 60) ? accent : ink);
   graphics_draw_text(ctx, sbuf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(158, 203, 38, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
@@ -851,10 +1050,10 @@ static void draw_footer(GContext *ctx, GColor ink, GColor accent) {
 static void canvas_update(Layer *layer, GContext *ctx) {
   (void)layer;
   GColor ink = GColorFromRGB(0x0C, 0x09, 0x10);
-  GColor accent = hl_accent_gcolor(hl_config_get()->accent_color8);
+  GColor accent = hl_graph_color(s_graph);
   HlDataStore *st = hl_store_get();
 
-  // Only dither exposed parchment strips around the opaque header & graph card (>80% faster!)
+  // Only dither exposed parchment strips around opaque header & graph card
   hl_fill_parchment(ctx, GRect(RAIL_W, HEADER_H, 200 - RAIL_W, GRAPH_CARD_Y - HEADER_H));
   hl_fill_parchment(ctx, GRect(RAIL_W, GRAPH_CARD_Y, GRAPH_CARD_X - RAIL_W, GRAPH_CARD_H));
   hl_fill_parchment(ctx, GRect(GRAPH_CARD_X + GRAPH_CARD_W, GRAPH_CARD_Y, 200 - (GRAPH_CARD_X + GRAPH_CARD_W), GRAPH_CARD_H));
@@ -901,7 +1100,7 @@ static void on_config_updated(bool window_hrs_changed) {
     s_window_hrs = hl_config_get()->default_window_hrs;
     clamp_scroll();
   }
-  s_plot.valid = false;
+  s_series.valid = false;
   if (s_canvas) layer_mark_dirty(s_canvas);
 }
 
@@ -917,7 +1116,6 @@ static void win_load(Window *window) {
   s_switch_tick = 0;
   start_anim_if_needed();
 
-  // Start non-blocking incremental backfill after frame 1 paints
   if (!s_backfill_timer) {
     s_backfill_timer = app_timer_register(BACKFILL_STEP_MS, backfill_cb, NULL);
   }
@@ -953,7 +1151,6 @@ static void init(void) {
   health_service_events_subscribe(on_health_event, NULL);
   app_worker_message_subscribe(on_worker_message);
 
-  // Auto-launch background VitalGauge profiler when enabled (default ON)
   if (hl_config_get()->bg_worker_enabled && !app_worker_is_running()) {
     app_worker_launch();
   }

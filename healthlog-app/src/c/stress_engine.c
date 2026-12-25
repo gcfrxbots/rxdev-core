@@ -777,6 +777,15 @@ const char *hl_stress_label(uint8_t stress) {
   return "High";
 }
 
+GColor hl_graph_color(HlGraphType graph) {
+  switch (graph) {
+    case HL_GRAPH_STRESS:   return GColorTiffanyBlue;        // Teal (#00AAAA)
+    case HL_GRAPH_HR:       return GColorDarkCandyAppleRed;  // Red (#AA0000)
+    case HL_GRAPH_ACTIVITY: return GColorDarkGreen;          // Forest Green (#005500)
+    default:                return GColorTiffanyBlue;
+  }
+}
+
 GColor hl_accent_gcolor(uint8_t color8) {
   uint8_t norm = (uint8_t)(color8 | 0xC0);
   if (norm == 0xC0 || norm == 0xFF) return GColorFromRGB(0xAA, 0x00, 0x00);

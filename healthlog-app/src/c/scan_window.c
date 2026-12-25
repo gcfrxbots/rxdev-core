@@ -138,7 +138,8 @@ static void click_config_provider(void *context) {
 static void draw_scan_layer(Layer *layer, GContext *ctx) {
   GRect b = layer_get_bounds(layer);
   GColor ink = GColorFromRGB(0x0C, 0x09, 0x10);
-  GColor accent = hl_accent_gcolor(hl_config_get()->accent_color8);
+  GColor accent = hl_graph_color(HL_GRAPH_STRESS); // Teal for stress scan chrome
+  GColor heart_col = hl_graph_color(HL_GRAPH_HR);  // Red for pulsing heart
 
   hl_fill_parchment(ctx, b);
 
@@ -155,7 +156,7 @@ static void draw_scan_layer(Layer *layer, GContext *ctx) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   if (s_phase == ScanPhaseActive) {
-    hl_draw_scan_heart(ctx, b.size.w / 2, 92, 22, s_beat_tick, accent);
+    hl_draw_scan_heart(ctx, b.size.w / 2, 92, 22, s_beat_tick, heart_col);
 
     // Crisp progress bar
     GRect bar = GRect(22, 134, b.size.w - 44, 12);

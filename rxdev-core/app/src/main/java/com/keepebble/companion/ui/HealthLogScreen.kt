@@ -80,10 +80,8 @@ fun HealthLogScreen(
     onLaunchWatchapp: () -> Unit,
 ) {
     val s = state.settings
-    val accentPreset = LaunchpadProtocol.findAccentPreset(s.accentColor8)
-    val chosenAccent = Color(accentPreset.argb)
-    val lum = 0.299f * chosenAccent.red + 0.587f * chosenAccent.green + 0.114f * chosenAccent.blue
-    val chosenAccentFg = if (lum > 0.58f) Color(0xFF0C0910) else Color.White
+    val chosenAccent = Color(0xFF00AAAA) // Stress Teal signature color
+    val chosenAccentFg = Color.White
 
     var restingSlider by remember(s.restingHrOverride) {
         mutableFloatStateOf(
@@ -251,7 +249,7 @@ fun HealthLogScreen(
                 }
             }
 
-            // Accent Color Picker
+            // Dedicated Graph Metric Colors
             item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -263,34 +261,42 @@ fun HealthLogScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("Accent Color (${accentPreset.name})", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Text("Graph Colors", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Text(
+                            text = "Each watch graph uses its dedicated signature color for instant readability.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            LaunchpadProtocol.ACCENT_PRESETS.forEach { preset ->
-                                val selected = preset.color8 == accentPreset.color8
-                                val swatch = Color(preset.argb)
-                                val swLum = 0.299f * swatch.red + 0.587f * swatch.green + 0.114f * swatch.blue
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch)
-                                        .border(
-                                            width = if (selected) 2.5.dp else 1.dp,
-                                            color = if (selected) Color.White else RxBorder,
-                                            shape = CircleShape,
-                                        )
-                                        .clickable { onAccentColorChange(preset.color8) },
-                                    contentAlignment = Alignment.Center,
+                            listOf(
+                                Triple("Stress", "Teal", Color(0xFF00AAAA)),
+                                Triple("Heart Rate", "Red", Color(0xFFAA0000)),
+                                Triple("Activity", "Forest Green", Color(0xFF005500)),
+                            ).forEach { (metric, colorName, swatch) ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = RxCharcoalElevated,
+                                    border = BorderStroke(1.dp, swatch),
                                 ) {
-                                    if (selected) {
-                                        Icon(
-                                            Icons.Default.Check,
-                                            contentDescription = preset.name,
-                                            tint = if (swLum > 0.58f) Color(0xFF0C0910) else Color.White,
-                                            modifier = Modifier.size(18.dp),
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch),
+                                        )
+                                        Text(
+                                            text = "$metric · $colorName",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = RxTextPrimary,
                                         )
                                     }
                                 }

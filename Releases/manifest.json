@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T00:59:09Z",
+    "updatedAtUtc":  "2026-12-25T01:59:09Z",
     "core":  {
-                 "versionCode":  56,
-                 "versionName":  "2.3.1",
+                 "versionCode":  57,
+                 "versionName":  "2.3.2",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "eb2fc279f70825cba6661af8f1deb6dd0f01e9832b6160072a1ff166ec7538ae",
+                 "sha256":  "6fd06ad26ccd2a23f419abbee40d6085d21fddfd8b782ff9a514e0ba50c9ddc5",
                  "sizeBytes":  13889258,
-                 "notes":  "HealthLog v1.1.0 instant-load \u0026 default VitalGauge background profiler"
+                 "notes":  "HealthLog v1.2.0 per-metric colors, smooth scrolling \u0026 connected outlier curves"
              },
     "companionApps":  [
 
@@ -65,15 +65,15 @@
                           "id":  "healthlog",
                           "name":  "HealthLog",
                           "watchappUuid":  "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
-                          "version":  "1.1.0",
+                          "version":  "1.2.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "healthlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
-                          "sha256":  "87bccb1210c2ab7ad378848f54513df1a5effa3c56946d833b2bcc320c803302",
-                          "sizeBytes":  30422,
-                          "notes":  "HealthLog v1.1.0: instant startup via 96-slot background cache, smoother fewer-point curves, default VitalGauge background HRV worker"
+                          "sha256":  "8c4ef4454d73e20f098b51896e694012496dd2b42e3707451e07c4f828178210",
+                          "sizeBytes":  31725,
+                          "notes":  "HealthLog v1.2.0: Teal Stress / Red Heart Rate / Forest Green Activity, silky 1:1 touch scrolling, spike-preserving monotone Hermite curves with exact connected high/low dots"
                       }
                   ]
 }
