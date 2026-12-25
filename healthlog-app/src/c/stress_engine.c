@@ -786,6 +786,15 @@ GColor hl_graph_color(HlGraphType graph) {
   }
 }
 
+GColor hl_graph_fill_tint(HlGraphType graph) {
+  switch (graph) {
+    case HL_GRAPH_STRESS:   return GColorCadetBlue;  // Soft Teal 50/50 dither ~= 30% optical
+    case HL_GRAPH_HR:       return GColorRoseVale;   // Soft Red 50/50 dither ~= 30% optical
+    case HL_GRAPH_ACTIVITY: return GColorMayGreen;   // Soft Forest Green 50/50 dither ~= 30% optical
+    default:                return GColorCadetBlue;
+  }
+}
+
 GColor hl_accent_gcolor(uint8_t color8) {
   uint8_t norm = (uint8_t)(color8 | 0xC0);
   if (norm == 0xC0 || norm == 0xFF) return GColorFromRGB(0xAA, 0x00, 0x00);

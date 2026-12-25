@@ -550,33 +550,121 @@ static void draw_clipped_seg(GContext *ctx, int32_t x0, int32_t y0,
   graphics_draw_line(ctx, GPoint((int16_t)x0, (int16_t)y0), GPoint((int16_t)x1, (int16_t)y1));
 }
 
+static void raster_clipped_col(int16_t *col_y, int32_t x0, int32_t y0,
+                               int32_t x1, int32_t y1, int32_t clip_l, int32_t clip_r) {
+  if (x0 == x1) {
+    if (x0 >= clip_l && x0 <= clip_r) {
+      int32_t ci = x0 - PLOT_X0;
+      if (ci >= 0 && ci <= PLOT_W) {
+        int16_t top = (int16_t)((y0 < y1) ? y0 : y1);
+        if (col_y[ci] < 0 || top < col_y[ci]) col_y[ci] = top;
+      }
+    }
+    return;
+  }
+  if (x0 > x1) {
+    int32_t tx = x0; x0 = x1; x1 = tx;
+    int32_t ty = y0; y0 = y1; y1 = ty;
+  }
+  if (x1 < clip_l || x0 > clip_r) return;
+  int32_t dx = x1 - x0;
+  int32_t dy = y1 - y0;
+  int32_t sx = (x0 < clip_l) ? clip_l : x0;
+  int32_t ex = (x1 > clip_r) ? clip_r : x1;
+  for (int32_t x = sx; x <= ex; x++) {
+    int32_t ci = x - PLOT_X0;
+    if (ci < 0 || ci > PLOT_W) continue;
+    int16_t y = (int16_t)(y0 + (dy * (x - x0)) / dx);
+    if (col_y[ci] < 0 || y < col_y[ci]) col_y[ci] = y;
+  }
+}
+
+static void fill_curve_area_30pct(GContext *ctx, const int16_t *col_y,
+                                  int32_t wipe_x, GColor tint) {
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return;
+
+  GRect fb_b = gbitmap_get_bounds(fb);
+  uint8_t *fb_data = gbitmap_get_data(fb);
+  uint16_t stride = gbitmap_get_bytes_per_row(fb);
+  const uint8_t c_tint = tint.argb;
+
+  int32_t max_x = (wipe_x < PLOT_X1) ? wipe_x : PLOT_X1;
+  if (max_x >= fb_b.size.w) max_x = fb_b.size.w - 1;
+  int32_t min_x = (PLOT_X0 < 0) ? 0 : PLOT_X0;
+  int32_t bot_y = (PLOT_Y1 < fb_b.size.h) ? PLOT_Y1 : (fb_b.size.h - 1);
+
+  for (int32_t x = min_x; x <= max_x; x++) {
+    int16_t ty = col_y[x - PLOT_X0];
+    if (ty < 0) continue;
+    int32_t y_start = (ty < PLOT_Y0) ? PLOT_Y0 : ty;
+    if (y_start > bot_y) continue;
+    for (int32_t y = y_start; y <= bot_y; y++) {
+      if (((x + y) & 1) == 0) {
+        fb_data[y * stride + x] = c_tint;
+      }
+    }
+  }
+  graphics_release_frame_buffer(ctx, fb);
+}
+
 static uint8_t find_visible_series_outliers(time_t view_start_ts, time_t view_end_ts,
-                                            int32_t view_span_sec,
+                                            int32_t view_span_sec, int32_t wipe_x,
                                             HlOutlierView *out_pts, uint8_t max_pts) {
-  int16_t first = -1, last = -1;
+  int32_t vis_right = (wipe_x < (PLOT_X1 - 2)) ? wipe_x : (PLOT_X1 - 2);
+  int32_t vis_left = PLOT_X0 + 2;
+  if (vis_right < vis_left) return 0;
+
   uint32_t sum = 0;
   uint16_t cnt = 0;
-  int16_t max_i = -1, min_i = -1;
-  uint8_t max_v = 0, min_v = 255;
+  uint8_t global_max = 0, global_min = 255;
+
+  int16_t best_hi = -1, best_lo = -1;
+  uint8_t best_hi_v = 0, best_lo_v = 255;
 
   for (uint16_t i = 0; i < s_series.n; i++) {
     const HlSeriesPt *p = &s_series.pts[i];
     if (p->ts < view_start_ts || p->ts > view_end_ts) continue;
-    if (first < 0) first = (int16_t)i;
-    last = (int16_t)i;
+    int32_t x = map_ts_to_x(p->ts, view_start_ts, view_span_sec);
+    if (x < vis_left || x > vis_right) continue;
+
     sum += p->val;
     cnt++;
-    if (p->val > max_v) { max_v = p->val; max_i = (int16_t)i; }
-    if (p->val < min_v) { min_v = p->val; min_i = (int16_t)i; }
+    if (p->val > global_max) global_max = p->val;
+    if (p->val < global_min) global_min = p->val;
+
+    bool has_prev = (i > 0) && !p->gap_before;
+    bool has_next = (i + 1 < s_series.n) && !s_series.pts[i + 1].gap_before;
+    uint8_t vl = has_prev ? s_series.pts[i - 1].val : p->val;
+    uint8_t vr = has_next ? s_series.pts[i + 1].val : p->val;
+
+    // Only genuine local peaks / crevices in s_series (never arbitrary viewport edge cutoffs!)
+    bool is_local_max = (!has_prev || p->val >= vl) && (!has_next || p->val >= vr) &&
+                        (!(has_prev && has_next) || p->val > vl || p->val > vr);
+    bool is_local_min = (!has_prev || p->val <= vl) && (!has_next || p->val <= vr) &&
+                        (!(has_prev && has_next) || p->val < vl || p->val < vr);
+
+    if (is_local_max && (best_hi < 0 || p->val > best_hi_v)) {
+      best_hi = (int16_t)i;
+      best_hi_v = p->val;
+    }
+    if (is_local_min && (best_lo < 0 || p->val < best_lo_v)) {
+      best_lo = (int16_t)i;
+      best_lo_v = p->val;
+    }
   }
-  if (cnt == 0 || max_i < 0) return 0;
+  if (cnt == 0) return 0;
 
   uint8_t out_n = 0;
   uint8_t min_span = (s_graph == HL_GRAPH_HR) ? 3 : 4;
-  if (cnt == 1 || (max_v - min_v) < min_span) {
-    const HlSeriesPt *p = &s_series.pts[max_i];
+
+  // Single visible data point case
+  if (cnt == 1) {
+    int16_t pick = (best_hi >= 0) ? best_hi : best_lo;
+    if (pick < 0) return 0;
+    const HlSeriesPt *p = &s_series.pts[pick];
     out_pts[out_n++] = (HlOutlierView){
-      .idx = max_i,
+      .idx = pick,
       .x = (int16_t)map_ts_to_x(p->ts, view_start_ts, view_span_sec),
       .y = map_val_to_y(p->val, s_series.y_min, s_series.y_max),
       .val = p->val,
@@ -587,20 +675,22 @@ static uint8_t find_visible_series_outliers(time_t view_start_ts, time_t view_en
     return out_n;
   }
 
-  const HlSeriesPt *pmax = &s_series.pts[max_i];
-  out_pts[out_n++] = (HlOutlierView){
-    .idx = max_i,
-    .x = (int16_t)map_ts_to_x(pmax->ts, view_start_ts, view_span_sec),
-    .y = map_val_to_y(pmax->val, s_series.y_min, s_series.y_max),
-    .val = pmax->val,
-    .ts = pmax->ts,
-    .is_high = true,
-    .is_primary = true,
-  };
-  if (out_n < max_pts && min_i != max_i) {
-    const HlSeriesPt *pmin = &s_series.pts[min_i];
+  if (best_hi >= 0 && out_n < max_pts) {
+    const HlSeriesPt *pmax = &s_series.pts[best_hi];
     out_pts[out_n++] = (HlOutlierView){
-      .idx = min_i,
+      .idx = best_hi,
+      .x = (int16_t)map_ts_to_x(pmax->ts, view_start_ts, view_span_sec),
+      .y = map_val_to_y(pmax->val, s_series.y_min, s_series.y_max),
+      .val = pmax->val,
+      .ts = pmax->ts,
+      .is_high = true,
+      .is_primary = true,
+    };
+  }
+  if (best_lo >= 0 && best_lo != best_hi && (global_max - global_min) >= min_span && out_n < max_pts) {
+    const HlSeriesPt *pmin = &s_series.pts[best_lo];
+    out_pts[out_n++] = (HlOutlierView){
+      .idx = best_lo,
       .x = (int16_t)map_ts_to_x(pmin->ts, view_start_ts, view_span_sec),
       .y = map_val_to_y(pmin->val, s_series.y_min, s_series.y_max),
       .val = pmin->val,
@@ -610,30 +700,42 @@ static uint8_t find_visible_series_outliers(time_t view_start_ts, time_t view_en
     };
   }
 
+  if (out_n >= max_pts || (global_max - global_min) < min_span) return out_n;
+
   int32_t min_sep_sec = (view_span_sec * 22) / 100;
   int32_t mean = (int32_t)(sum / cnt);
-  int32_t spread = (int32_t)(max_v - min_v);
+  int32_t spread = (int32_t)(global_max - global_min);
   int32_t hi_thresh = mean + spread / 3;
   int32_t lo_thresh = mean - spread / 3;
 
   int16_t sec_hi = -1, sec_lo = -1;
   uint8_t sec_hi_v = 0, sec_lo_v = 255;
 
-  for (int16_t i = (int16_t)(first + 1); i < last; i++) {
+  for (uint16_t i = 0; i < s_series.n; i++) {
     const HlSeriesPt *p = &s_series.pts[i];
-    uint8_t vl = p->gap_before ? p->val : s_series.pts[i - 1].val;
-    uint8_t vr = s_series.pts[i + 1].gap_before ? p->val : s_series.pts[i + 1].val;
+    if (p->ts < view_start_ts || p->ts > view_end_ts) continue;
+    int32_t x = map_ts_to_x(p->ts, view_start_ts, view_span_sec);
+    if (x < vis_left || x > vis_right) continue;
 
-    bool far_hi = labs((long)(p->ts - s_series.pts[max_i].ts)) >= min_sep_sec;
-    bool far_lo = labs((long)(p->ts - s_series.pts[min_i].ts)) >= min_sep_sec;
+    bool has_prev = (i > 0) && !p->gap_before;
+    bool has_next = (i + 1 < s_series.n) && !s_series.pts[i + 1].gap_before;
+    uint8_t vl = has_prev ? s_series.pts[i - 1].val : p->val;
+    uint8_t vr = has_next ? s_series.pts[i + 1].val : p->val;
 
-    if (far_hi && far_lo && p->val >= vl && p->val >= vr && (int32_t)p->val >= hi_thresh && p->val > sec_hi_v) {
+    bool far_hi = (best_hi < 0) || (labs((long)(p->ts - s_series.pts[best_hi].ts)) >= min_sep_sec);
+    bool far_lo = (best_lo < 0) || (labs((long)(p->ts - s_series.pts[best_lo].ts)) >= min_sep_sec);
+
+    if (far_hi && far_lo && (!has_prev || p->val >= vl) && (!has_next || p->val >= vr) &&
+        (!(has_prev && has_next) || p->val > vl || p->val > vr) &&
+        (int32_t)p->val >= hi_thresh && p->val > sec_hi_v) {
       sec_hi_v = p->val;
-      sec_hi = i;
+      sec_hi = (int16_t)i;
     }
-    if (far_hi && far_lo && p->val <= vl && p->val <= vr && (int32_t)p->val <= lo_thresh && p->val < sec_lo_v) {
+    if (far_hi && far_lo && (!has_prev || p->val <= vl) && (!has_next || p->val <= vr) &&
+        (!(has_prev && has_next) || p->val < vl || p->val < vr) &&
+        (int32_t)p->val <= lo_thresh && p->val < sec_lo_v) {
       sec_lo_v = p->val;
-      sec_lo = i;
+      sec_lo = (int16_t)i;
     }
   }
 
@@ -780,6 +882,60 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
   time_t view_end_ts = st->end_time - s_scroll_offset_sec;
   time_t view_start_ts = view_end_ts - view_span_sec;
 
+  // Check if any point lies in viewport
+  bool has_visible = false;
+  for (uint16_t i = 0; i < s_series.n; i++) {
+    time_t ts = s_series.pts[i].ts;
+    if (ts >= view_start_ts && ts <= view_end_ts) { has_visible = true; break; }
+  }
+
+  // Hard-edged progressive left-to-right wipe reveal (Zero Fades!)
+  int16_t reveal_pct = 100;
+  if (s_switch_tick < SWITCH_TICKS) {
+    uint8_t t = (uint8_t)((s_switch_tick * 100) / SWITCH_TICKS);
+    reveal_pct = (t < 15) ? 0 : ease_out_pct((int16_t)(((t - 15) * 100) / 60));
+  } else if (s_zoom_tick < ZOOM_TICKS) {
+    reveal_pct = ease_out_pct((int16_t)((s_zoom_tick * 100) / ZOOM_TICKS));
+  }
+  int32_t wipe_x = (int32_t)(PLOT_X0 + (PLOT_W * reveal_pct) / 100);
+  int32_t y_range = (int32_t)(s_series.y_max - s_series.y_min);
+  if (y_range < 1) y_range = 1;
+
+  // 1) Rasterize & draw 30% tinted area fill under curve (underneath gridlines, curve, and tags!)
+  if (has_visible) {
+    int16_t col_y[PLOT_W + 1];
+    for (int16_t c = 0; c <= PLOT_W; c++) col_y[c] = -1;
+
+    for (uint16_t i = 0; i < s_series.n; i++) {
+      const HlSeriesPt *p1 = &s_series.pts[i];
+      bool has_prev = (i > 0) && !p1->gap_before;
+      if (!has_prev) continue;
+      const HlSeriesPt *p0 = &s_series.pts[i - 1];
+      if (p1->ts < view_start_ts || p0->ts > view_end_ts) continue;
+
+      int32_t x0 = map_ts_to_x(p0->ts, view_start_ts, view_span_sec);
+      int32_t y0 = map_val_to_y(p0->val, s_series.y_min, s_series.y_max);
+      int32_t x1 = map_ts_to_x(p1->ts, view_start_ts, view_span_sec);
+      int32_t y1 = map_val_to_y(p1->val, s_series.y_min, s_series.y_max);
+
+      int32_t m0_px = -((int32_t)p0->tangent * PLOT_H) / y_range;
+      int32_t m1_px = -((int32_t)p1->tangent * PLOT_H) / y_range;
+      int32_t ymin_px = (y0 < y1) ? y0 : y1;
+      int32_t ymax_px = (y0 > y1) ? y0 : y1;
+
+      int32_t y13 = hl_clamp32((20 * y0 + 7 * y1 + 4 * m0_px - 2 * m1_px + 13) / 27, ymin_px, ymax_px);
+      int32_t y23 = hl_clamp32((7 * y0 + 20 * y1 + 2 * m0_px - 4 * m1_px + 13) / 27, ymin_px, ymax_px);
+      int32_t x13 = x0 + (x1 - x0) / 3;
+      int32_t x23 = x0 + (2 * (x1 - x0)) / 3;
+
+      raster_clipped_col(col_y, x0, y0, x13, y13, PLOT_X0, wipe_x);
+      raster_clipped_col(col_y, x13, y13, x23, y23, PLOT_X0, wipe_x);
+      raster_clipped_col(col_y, x23, y23, x1, y1, PLOT_X0, wipe_x);
+    }
+
+    fill_curve_area_30pct(ctx, col_y, wipe_x, hl_graph_fill_tint(s_graph));
+  }
+
   // Stable 24h Y-axis labels
   graphics_context_set_text_color(ctx, GColorDarkGray);
   graphics_draw_text(ctx, s_series.yl_hi, fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -792,7 +948,7 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
                      GRect(GRAPH_CARD_X + 2, PLOT_Y1 - 9, 23, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  // Subtle dotted horizontal gridlines
+  // Subtle dotted horizontal gridlines (on top of the 30% fill)
   graphics_context_set_fill_color(ctx, GColorLightGray);
   int16_t ys[3] = { PLOT_Y0, (int16_t)((PLOT_Y0 + PLOT_Y1) / 2), PLOT_Y1 };
   for (int k = 0; k < 3; k++) {
@@ -818,12 +974,6 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
                      GRect(PLOT_X1 - 38, 180, 42, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  // Check if any point lies in viewport
-  bool has_visible = false;
-  for (uint16_t i = 0; i < s_series.n; i++) {
-    time_t ts = s_series.pts[i].ts;
-    if (ts >= view_start_ts && ts <= view_end_ts) { has_visible = true; break; }
-  }
   if (!has_visible) {
     hl_draw_empty_doodle(ctx, (PLOT_X0 + PLOT_X1) / 2, 112, accent);
     graphics_context_set_text_color(ctx, ink);
@@ -850,18 +1000,6 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
       }
     }
   }
-
-  // Hard-edged progressive left-to-right wipe reveal (Zero Fades!)
-  int16_t reveal_pct = 100;
-  if (s_switch_tick < SWITCH_TICKS) {
-    uint8_t t = (uint8_t)((s_switch_tick * 100) / SWITCH_TICKS);
-    reveal_pct = (t < 15) ? 0 : ease_out_pct((int16_t)(((t - 15) * 100) / 60));
-  } else if (s_zoom_tick < ZOOM_TICKS) {
-    reveal_pct = ease_out_pct((int16_t)((s_zoom_tick * 100) / ZOOM_TICKS));
-  }
-  int32_t wipe_x = (int32_t)(PLOT_X0 + (PLOT_W * reveal_pct) / 100);
-  int32_t y_range = (int32_t)(s_series.y_max - s_series.y_min);
-  if (y_range < 1) y_range = 1;
 
   // Render spike-preserving Monotone Cubic Hermite Spline (interpolates EVERY vertex exactly!)
   graphics_context_set_antialiased(ctx, true);
@@ -934,13 +1072,13 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
 
   HlOutlierView pts[HL_MAX_OUTLIERS];
   uint8_t count = find_visible_series_outliers(view_start_ts, view_end_ts, view_span_sec,
-                                               pts, HL_MAX_OUTLIERS);
+                                               wipe_x, pts, HL_MAX_OUTLIERS);
   GRect placed[HL_MAX_OUTLIERS];
   uint8_t placed_n = 0;
 
   for (uint8_t k = 0; k < count; k++) {
     const HlOutlierView *pt = &pts[k];
-    if (pt->x < PLOT_X0 || pt->x > PLOT_X1) continue;
+    if (pt->x < PLOT_X0 + 2 || pt->x > PLOT_X1 - 2 || pt->x > wipe_x) continue;
 
     // Draw bold outlier node EXACTLY on the rendered curve point (pt->x, pt->y)
     graphics_context_set_fill_color(ctx, ink);

@@ -77,4 +77,5 @@ void hl_format_short_time(time_t ts, char *buf, size_t len);
 void hl_format_axis_time(time_t ts, bool is_now, char *buf, size_t len);
 const char *hl_stress_label(uint8_t stress);
 GColor hl_graph_color(HlGraphType graph);
+GColor hl_graph_fill_tint(HlGraphType graph);
 GColor hl_accent_gcolor(uint8_t color8);

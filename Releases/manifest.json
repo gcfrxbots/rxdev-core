@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T01:59:09Z",
+    "updatedAtUtc":  "2026-12-25T02:07:06Z",
     "core":  {
                  "versionCode":  57,
                  "versionName":  "2.3.2",
@@ -10,7 +10,7 @@
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
                  "sha256":  "6fd06ad26ccd2a23f419abbee40d6085d21fddfd8b782ff9a514e0ba50c9ddc5",
                  "sizeBytes":  13889258,
-                 "notes":  "HealthLog v1.2.0 per-metric colors, smooth scrolling \u0026 connected outlier curves"
+                 "notes":  "HealthLog v1.2.1 release (30% area fills \u0026 clean off-screen popup hiding)"
              },
     "companionApps":  [
 
@@ -65,15 +65,15 @@
                           "id":  "healthlog",
                           "name":  "HealthLog",
                           "watchappUuid":  "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
-                          "version":  "1.2.0",
+                          "version":  "1.2.1",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "healthlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
-                          "sha256":  "8c4ef4454d73e20f098b51896e694012496dd2b42e3707451e07c4f828178210",
-                          "sizeBytes":  31725,
-                          "notes":  "HealthLog v1.2.0: Teal Stress / Red Heart Rate / Forest Green Activity, silky 1:1 touch scrolling, spike-preserving monotone Hermite curves with exact connected high/low dots"
+                          "sha256":  "e88920bec12efa1b913f3610d91a9df6a9d84d76697ff5998c56fb66373b5888",
+                          "sizeBytes":  33021,
+                          "notes":  "HealthLog v1.2.1: 30% tinted area fill under graphs and hide popups cleanly when dots scroll off screen"
                       }
                   ]
 }
