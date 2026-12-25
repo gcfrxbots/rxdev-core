@@ -9,10 +9,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +24,7 @@ import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -31,6 +34,9 @@ import android.widget.TextView
 import com.keepebble.companion.clairvoyance.ClairvoyanceNavNotificationService
 import com.keepebble.companion.clairvoyance.MapsNavigationTracker
 import com.keepebble.core.clairvoyance.MapsNavigationParser
+import com.keepebble.core.shutterbeam.PhoneOrientation
+import com.keepebble.core.shutterbeam.ShutterbeamOrientationTransform
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -424,6 +430,220 @@ class RxShutterAccessibilityService : AccessibilityService() {
         return performTap(tapX, tapY)
     }
 
+    enum class FlashToggleOutcome {
+        TURNED_ON,
+        TURNED_OFF,
+        UNAVAILABLE,
+    }
+
+    suspend fun triggerToggleFlash(
+        settings: ShutterbeamSettings,
+        lastKnownFlashOn: Boolean,
+    ): FlashToggleOutcome {
+        if (settings.autoDetectShutter) {
+            val root = runCatching { rootInActiveWindow }.getOrNull()
+            if (root != null) {
+                val directBtn = findFlashButtonNode(root)
+                if (directBtn != null) {
+                    val beforeState = parseFlashState(directBtn)
+                    val desiredOn = when (beforeState) {
+                        "on" -> false
+                        "off", "auto" -> true
+                        else -> !lastKnownFlashOn
+                    }
+                    if (clickOrTapNode(directBtn)) {
+                        delay(220L)
+                        return finishFlashToggleAfterTap(desiredOn)
+                    }
+                }
+
+                // Fallback for cameras hiding Flash inside a safe quick-settings drawer (e.g. Pixel Camera v9+)
+                val drawerBtn = findSafeQuickDrawerNode(root)
+                if (drawerBtn != null && clickOrTapNode(drawerBtn)) {
+                    delay(260L)
+                    val drawerRoot = runCatching { rootInActiveWindow }.getOrNull()
+                    if (drawerRoot != null) {
+                        val subTarget = findFlashSubOption(drawerRoot, !lastKnownFlashOn)
+                        if (subTarget != null && clickOrTapNode(subTarget)) {
+                            delay(180L)
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                            return if (!lastKnownFlashOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                        }
+                        val drawerFlash = findFlashButtonNode(drawerRoot)
+                        if (drawerFlash != null) {
+                            val beforeState = parseFlashState(drawerFlash)
+                            val desiredOn = when (beforeState) {
+                                "on" -> false
+                                "off", "auto" -> true
+                                else -> !lastKnownFlashOn
+                            }
+                            if (clickOrTapNode(drawerFlash)) {
+                                delay(180L)
+                                val outcome = finishFlashToggleAfterTap(desiredOn)
+                                performGlobalAction(GLOBAL_ACTION_BACK)
+                                return outcome
+                            }
+                        }
+                    }
+                    // No flash control inside drawer: immediately back out safely
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+            }
+        }
+
+        val metrics = resources.displayMetrics
+        val w = metrics.widthPixels.toFloat().coerceAtLeast(1f)
+        val h = metrics.heightPixels.toFloat().coerceAtLeast(1f)
+        val isLandscape = w > h
+        val fx = if (isLandscape) settings.flashLandscapeTapXFrac else settings.flashPortraitTapXFrac
+        val fy = if (isLandscape) settings.flashLandscapeTapYFrac else settings.flashPortraitTapYFrac
+        if (fx >= 0f && fy >= 0f) {
+            if (performTap(fx * w, fy * h)) {
+                delay(180L)
+                return if (!lastKnownFlashOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+            }
+        }
+        return FlashToggleOutcome.UNAVAILABLE
+    }
+
+    private suspend fun finishFlashToggleAfterTap(desiredOn: Boolean): FlashToggleOutcome {
+        val wantState = if (desiredOn) "on" else "off"
+        var root = runCatching { rootInActiveWindow }.getOrNull()
+        if (root != null) {
+            val subOption = findFlashSubOption(root, desiredOn)
+            if (subOption != null && clickOrTapNode(subOption)) {
+                delay(160L)
+                return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+            }
+            val updatedBtn = findFlashButtonNode(root)
+            if (updatedBtn != null) {
+                var afterState = parseFlashState(updatedBtn)
+                var extraTaps = 0
+                while (afterState == "auto" && extraTaps < 2) {
+                    extraTaps++
+                    if (!clickOrTapNode(updatedBtn)) break
+                    delay(180L)
+                    root = runCatching { rootInActiveWindow }.getOrNull() ?: break
+                    val nextBtn = findFlashButtonNode(root) ?: break
+                    afterState = parseFlashState(nextBtn)
+                    if (afterState == wantState) break
+                }
+                return when (afterState) {
+                    "on" -> FlashToggleOutcome.TURNED_ON
+                    "off" -> FlashToggleOutcome.TURNED_OFF
+                    else -> if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                }
+            }
+        }
+        return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+    }
+
+    private fun parseFlashState(node: AccessibilityNodeInfo): String? {
+        val stateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            node.stateDescription?.toString()?.lowercase().orEmpty()
+        } else {
+            ""
+        }
+        val combined = listOf(
+            node.contentDescription?.toString()?.lowercase().orEmpty(),
+            node.text?.toString()?.lowercase().orEmpty(),
+            stateDesc,
+            node.viewIdResourceName?.lowercase().orEmpty(),
+        ).joinToString(" ")
+        return when {
+            combined.contains("flash auto") || combined.contains("auto flash") ||
+                Regex("""\bauto\b""").containsMatchIn(stateDesc) ||
+                combined.contains("flash_auto") -> "auto"
+            combined.contains("turn flash off") || combined.contains("flash off") ||
+                combined.contains("flash_off") ||
+                Regex("""\boff\b""").containsMatchIn(stateDesc) -> "off"
+            combined.contains("turn flash on") || combined.contains("flash on") ||
+                combined.contains("flash_on") ||
+                Regex("""\bon\b""").containsMatchIn(stateDesc) -> "on"
+            else -> null
+        }
+    }
+
+    private fun nodeMatchesAny(node: AccessibilityNodeInfo, keywords: List<String>): Boolean {
+        val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+        val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+        val text = node.text?.toString()?.lowercase().orEmpty()
+        return keywords.any { kw -> viewId.contains(kw) || desc.contains(kw) || text.contains(kw) }
+    }
+
+    private fun findFlashButtonNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (root.isClickable) {
+            val excluded = nodeMatchesAny(root, SHUTTER_KEYWORDS) ||
+                nodeMatchesAny(root, SWITCH_CAMERA_KEYWORDS) ||
+                nodeMatchesAny(root, FLASH_EXCLUDE_KEYWORDS)
+            if (!excluded && nodeMatchesAny(root, FLASH_KEYWORDS)) {
+                return root
+            }
+        }
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val hit = findFlashButtonNode(child)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun findSafeQuickDrawerNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (root.isClickable) {
+            val excluded = nodeMatchesAny(root, SHUTTER_KEYWORDS) ||
+                nodeMatchesAny(root, SWITCH_CAMERA_KEYWORDS) ||
+                nodeMatchesAny(root, FLASH_EXCLUDE_KEYWORDS)
+            if (!excluded && nodeMatchesAny(root, QUICK_DRAWER_KEYWORDS)) {
+                return root
+            }
+        }
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val hit = findSafeQuickDrawerNode(child)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun hasSiblingWord(node: AccessibilityNodeInfo, targetWord: String): Boolean {
+        val parent = node.parent ?: return false
+        for (i in 0 until parent.childCount) {
+            val sib = parent.getChild(i) ?: continue
+            if (sib == node) continue
+            val label = (sib.text?.toString().orEmpty() + " " + sib.contentDescription?.toString().orEmpty())
+                .trim()
+                .lowercase()
+            if (label == targetWord || label.contains("flash $targetWord") || label.contains("turn flash $targetWord")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun findFlashSubOption(root: AccessibilityNodeInfo, wantOn: Boolean): AccessibilityNodeInfo? {
+        val wantPhrase = if (wantOn) listOf("flash on", "turn flash on", "flash_on") else listOf("flash off", "turn flash off", "flash_off")
+        val wantExact = if (wantOn) "on" else "off"
+        val oppositeExact = if (wantOn) "off" else "on"
+
+        if (root.isClickable) {
+            val viewId = root.viewIdResourceName?.lowercase().orEmpty()
+            val desc = root.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val text = root.text?.toString()?.trim()?.lowercase().orEmpty()
+            if (wantPhrase.any { kw -> viewId.contains(kw) || desc.contains(kw) || text.contains(kw) }) {
+                return root
+            }
+            if ((text == wantExact || desc == wantExact) && hasSiblingWord(root, oppositeExact)) {
+                return root
+            }
+        }
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val hit = findFlashSubOption(child, wantOn)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
     private suspend fun clickOrTapNode(node: AccessibilityNodeInfo): Boolean {
         val rect = Rect()
         node.getBoundsInScreen(rect)
@@ -440,6 +660,7 @@ class RxShutterAccessibilityService : AccessibilityService() {
         targetHeight: Int,
         cropTopFrac: Float,
         cropBottomFrac: Float,
+        phoneOrientation: PhoneOrientation = PhoneOrientation.PORTRAIT,
     ): IntArray? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return null
@@ -469,6 +690,7 @@ class RxShutterAccessibilityService : AccessibilityService() {
                                         targetHeight = targetHeight,
                                         cropTopFrac = cropTopFrac,
                                         cropBottomFrac = cropBottomFrac,
+                                        phoneOrientation = phoneOrientation,
                                     )
                                 } else {
                                     null
@@ -638,6 +860,7 @@ class RxShutterAccessibilityService : AccessibilityService() {
         targetHeight: Int,
         cropTopFrac: Float,
         cropBottomFrac: Float,
+        phoneOrientation: PhoneOrientation,
     ): IntArray {
         var bmp = reusableBitmap
         if (bmp == null || reusableWidth != targetWidth || reusableHeight != targetHeight) {
@@ -649,20 +872,48 @@ class RxShutterAccessibilityService : AccessibilityService() {
             reusableHeight = targetHeight
         }
 
-        val srcW = source.width
-        val srcH = source.height
-        val topPx = (srcH * cropTopFrac).toInt().coerceIn(0, (srcH - 16).coerceAtLeast(0))
-        val botPx = (srcH * cropBottomFrac).toInt().coerceIn(topPx + 16, srcH)
-        val cropH = (botPx - topPx).coerceAtLeast(1)
+        val dm = getSystemService(DisplayManager::class.java)
+        val surfaceRotation = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        val displayRotCw = ShutterbeamOrientationTransform.displayRotationToCwDegrees(surfaceRotation)
+        val plan = ShutterbeamOrientationTransform.computeSamplingPlan(
+            srcW = source.width,
+            srcH = source.height,
+            targetW = targetWidth,
+            targetH = targetHeight,
+            cropTopFrac = cropTopFrac,
+            cropBottomFrac = cropBottomFrac,
+            phoneOrientation = phoneOrientation,
+            displayRotationCw = displayRotCw,
+        )
 
-        // Center-crop horizontally to match target watch aspect ratio without stretching
-        val targetAspect = targetWidth.toFloat() / targetHeight.toFloat()
-        val desiredSrcW = (cropH * targetAspect).toInt().coerceIn(16, srcW)
-        val leftPx = ((srcW - desiredSrcW) / 2).coerceAtLeast(0)
-        val srcRect = Rect(leftPx, topPx, (leftPx + desiredSrcW).coerceAtMost(srcW), botPx)
-        val dstRect = Rect(0, 0, targetWidth, targetHeight)
+        val canvas = reusableCanvas
+        if (canvas != null) {
+            canvas.drawColor(Color.BLACK)
+            canvas.save()
+            canvas.clipRect(0, plan.dstBoxTop, targetWidth, plan.dstBoxTop + plan.dstBoxH)
+            val matrix = Matrix()
+            val cropCx = plan.srcLeft + plan.srcSpanW / 2f
+            val cropCy = plan.srcTop + plan.srcSpanH / 2f
+            val rotSrcW = if (plan.extraRotateCw == 90 || plan.extraRotateCw == 270) {
+                plan.srcSpanH.toFloat()
+            } else {
+                plan.srcSpanW.toFloat()
+            }
+            val rotSrcH = if (plan.extraRotateCw == 90 || plan.extraRotateCw == 270) {
+                plan.srcSpanW.toFloat()
+            } else {
+                plan.srcSpanH.toFloat()
+            }
+            matrix.setTranslate(-cropCx, -cropCy)
+            if (plan.extraRotateCw != 0) {
+                matrix.postRotate(plan.extraRotateCw.toFloat())
+            }
+            matrix.postScale(targetWidth / rotSrcW.coerceAtLeast(1f), plan.dstBoxH / rotSrcH.coerceAtLeast(1f))
+            matrix.postTranslate(targetWidth / 2f, plan.dstBoxTop + plan.dstBoxH / 2f)
+            canvas.drawBitmap(source, matrix, SMOOTH_PAINT)
+            canvas.restore()
+        }
 
-        reusableCanvas?.drawBitmap(source, srcRect, dstRect, SMOOTH_PAINT)
         val needed = targetWidth * targetHeight
         var out = reusablePixels
         if (out == null || out.size != needed) {
@@ -731,6 +982,39 @@ class RxShutterAccessibilityService : AccessibilityService() {
             "rear camera",
             "rotate camera",
             "selfie",
+        )
+
+        private val FLASH_KEYWORDS = listOf(
+            "flash_button",
+            "btn_flash",
+            "camera_flash",
+            "flash_mode",
+            "flash_toggle",
+            "top_flash",
+            "quick_setting_flash",
+            "ic_flash",
+            "flash off",
+            "flash on",
+            "flash auto",
+            "auto flash",
+            "turn flash on",
+            "turn flash off",
+            "flash",
+        )
+
+        private val FLASH_EXCLUDE_KEYWORDS = listOf(
+            "gallery",
+            "thumbnail",
+            "video",
+            "record",
+        )
+
+        private val QUICK_DRAWER_KEYWORDS = listOf(
+            "options_menu_button",
+            "quick_settings_toggle",
+            "open camera settings",
+            "more settings",
+            "photo settings",
         )
 
         @Volatile

@@ -2,7 +2,10 @@ package com.keepebble.companion.core
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.OrientationEventListener
 import com.keepebble.companion.pebble.EmulatorBridgeClient
 import com.keepebble.companion.pebble.WatchMessageProcessor.Companion.getUInt
 import com.keepebble.companion.shutterbeam.MediaProjectionPromptActivity
@@ -10,6 +13,8 @@ import com.keepebble.companion.shutterbeam.RxShutterAccessibilityService
 import com.keepebble.companion.shutterbeam.ShutterbeamMediaProjectionService
 import com.keepebble.companion.shutterbeam.ShutterbeamPreferences
 import com.keepebble.companion.shutterbeam.ShutterbeamSettings
+import com.keepebble.core.shutterbeam.OrientationHysteresis
+import com.keepebble.core.shutterbeam.PhoneOrientation
 import com.keepebble.core.shutterbeam.ShutterbeamFrameEncoder
 import com.keepebble.core.shutterbeam.ShutterbeamProtocol
 import io.rebble.pebblekit2.client.DefaultPebbleSender
@@ -58,12 +63,19 @@ class ShutterbeamModule(
 ) : PebbleAppModule {
 
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val encoder = ShutterbeamFrameEncoder()
+    private val orientationHysteresis = OrientationHysteresis(debounceMs = 250L)
     private val sendMutex = Mutex()
 
     private var streamJob: Job? = null
+    private var orientationListener: OrientationEventListener? = null
     @Volatile
     private var activeWatch: WatchIdentifier? = null
+    @Volatile
+    private var currentOrientation: PhoneOrientation = PhoneOrientation.PORTRAIT
+    @Volatile
+    private var lastKnownFlashOn: Boolean = false
     @Volatile
     private var pendingShutterAbortId: Long = 0L
     @Volatile
@@ -156,6 +168,10 @@ class ShutterbeamModule(
                 handleSwitchCameraRequest(watch ?: activeWatch)
             }
 
+            ShutterbeamProtocol.MSG_W2P_TOGGLE_FLASH -> {
+                handleToggleFlashRequest(watch ?: activeWatch)
+            }
+
             ShutterbeamProtocol.MSG_W2P_STOP -> {
                 stopStreamingLoop()
             }
@@ -211,10 +227,44 @@ class ShutterbeamModule(
         return a11y.isCameraInForeground(settings.cameraPackage)
     }
 
+    private fun startOrientationListener(targetWatch: WatchIdentifier?) {
+        mainHandler.post {
+            stopOrientationListenerOnMain()
+            orientationHysteresis.reset(PhoneOrientation.PORTRAIT)
+            currentOrientation = PhoneOrientation.PORTRAIT
+            val listener = object : OrientationEventListener(appContext) {
+                override fun onOrientationChanged(orientation: Int) {
+                    val committed = orientationHysteresis.onSensorAngle(orientation, System.currentTimeMillis())
+                        ?: return
+                    currentOrientation = committed
+                    pendingShutterAbortId++
+                    encoder.reset()
+                    scope.launch(Dispatchers.Default) {
+                        sendOrientation(committed, targetWatch ?: activeWatch)
+                    }
+                }
+            }
+            if (listener.canDetectOrientation()) {
+                listener.enable()
+                orientationListener = listener
+            }
+        }
+    }
+
+    private fun stopOrientationListener() {
+        mainHandler.post { stopOrientationListenerOnMain() }
+    }
+
+    private fun stopOrientationListenerOnMain() {
+        runCatching { orientationListener?.disable() }
+        orientationListener = null
+    }
+
     private fun startStreamingLoop(targetWatch: WatchIdentifier?) {
         if (streamJob?.isActive == true) {
             return
         }
+        startOrientationListener(targetWatch)
         streamJob = scope.launch(Dispatchers.Default) {
             _uiState.update { it.copy(streaming = true, lastStatusNote = "Streaming active") }
             encoder.reset()
@@ -323,7 +373,8 @@ class ShutterbeamModule(
                     val targetW = if (hiRes) ShutterbeamProtocol.EMERY_WIDTH else ShutterbeamProtocol.HALF_WIDTH
                     val targetH = if (hiRes) ShutterbeamProtocol.EMERY_HEIGHT else ShutterbeamProtocol.HALF_HEIGHT
 
-                    val (pixels, sourceName) = captureNextPixels(settings, targetW, targetH)
+                    val frameOrientation = currentOrientation
+                    val (pixels, sourceName) = captureNextPixels(settings, targetW, targetH, frameOrientation)
                     if (pixels == null) {
                         val a11yReady = RxShutterAccessibilityService.isConnected.value
                         val projReady = ShutterbeamMediaProjectionService.isRunning.value
@@ -421,10 +472,13 @@ class ShutterbeamModule(
                                 sentOk = false
                                 break
                             }
-                            val wireFlags = if (settings.keepBacklightOn) {
+                            var wireFlags = if (settings.keepBacklightOn) {
                                 chunk.flags or ShutterbeamProtocol.FLAG_KEEP_BACKLIGHT
                             } else {
                                 chunk.flags
+                            }
+                            if (frameOrientation.isLandscape) {
+                                wireFlags = wireFlags or ShutterbeamProtocol.FLAG_LANDSCAPE
                             }
                             val dict: PebbleDictionary = mapOf(
                                 ShutterbeamProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(
@@ -475,6 +529,7 @@ class ShutterbeamModule(
                 Log.w(TAG, "Shutterbeam stream error", t)
                 _uiState.update { it.copy(lastStatusNote = t.message) }
             } finally {
+                stopOrientationListener()
                 runCatching { persistentSender?.close() }
                 persistentSender = null
                 _uiState.update { it.copy(streaming = false, fps = 0f, captureSourceLabel = "Standby") }
@@ -483,6 +538,7 @@ class ShutterbeamModule(
     }
 
     private fun stopStreamingLoop() {
+        stopOrientationListener()
         streamJob?.cancel()
         streamJob = null
         cameraClosedNotified = false
@@ -495,15 +551,28 @@ class ShutterbeamModule(
         settings: ShutterbeamSettings,
         targetW: Int,
         targetH: Int,
+        phoneOrientation: PhoneOrientation,
     ): Pair<IntArray?, String> {
         val projection = ShutterbeamMediaProjectionService.instance
         if (projection != null && ShutterbeamMediaProjectionService.isRunning.value) {
-            val px = projection.captureLatestPixels(targetW, targetH, settings.cropTopFrac, settings.cropBottomFrac)
+            val px = projection.captureLatestPixels(
+                targetW,
+                targetH,
+                settings.cropTopFrac,
+                settings.cropBottomFrac,
+                phoneOrientation,
+            )
             if (px != null) return px to "High-FPS Projection"
         }
         val a11y = RxShutterAccessibilityService.instance
         if (a11y != null) {
-            val px = a11y.captureScreen(targetW, targetH, settings.cropTopFrac, settings.cropBottomFrac)
+            val px = a11y.captureScreen(
+                targetW,
+                targetH,
+                settings.cropTopFrac,
+                settings.cropBottomFrac,
+                phoneOrientation,
+            )
             if (px != null) return px to "Accessibility Capture"
         }
         return null to "Capture unavailable"
@@ -568,6 +637,84 @@ class ShutterbeamModule(
             message = if (switched) "Camera switched" else "Flip btn not found",
             targetWatch = targetWatch,
         )
+    }
+
+    private suspend fun handleToggleFlashRequest(targetWatch: WatchIdentifier?) {
+        pendingShutterAbortId++
+        shutterPauseUntilMs = System.currentTimeMillis() + 1800L
+
+        val settings = prefs.load()
+        val a11y = RxShutterAccessibilityService.instance
+        if (a11y == null) {
+            shutterPauseUntilMs = System.currentTimeMillis() + 200L
+            _uiState.update { it.copy(lastStatusNote = "Enable Accessibility to toggle flash") }
+            sendFlashState(
+                stateCode = ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE,
+                message = "Enable Accessibility",
+                targetWatch = targetWatch,
+            )
+            return
+        }
+
+        val outcome = a11y.triggerToggleFlash(settings, lastKnownFlashOn)
+        shutterPauseUntilMs = System.currentTimeMillis() + 250L
+        encoder.reset()
+
+        val (wireState, note) = when (outcome) {
+            RxShutterAccessibilityService.FlashToggleOutcome.TURNED_ON -> {
+                lastKnownFlashOn = true
+                ShutterbeamProtocol.FLASH_STATE_ON to "Flash turned ON"
+            }
+            RxShutterAccessibilityService.FlashToggleOutcome.TURNED_OFF -> {
+                lastKnownFlashOn = false
+                ShutterbeamProtocol.FLASH_STATE_OFF to "Flash turned OFF"
+            }
+            RxShutterAccessibilityService.FlashToggleOutcome.UNAVAILABLE -> {
+                ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE to "Flash btn not found"
+            }
+        }
+        _uiState.update { it.copy(lastStatusNote = note) }
+        sendFlashState(
+            stateCode = wireState,
+            message = if (wireState == ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE) note else null,
+            targetWatch = targetWatch,
+        )
+    }
+
+    private suspend fun sendOrientation(
+        orientation: PhoneOrientation,
+        targetWatch: WatchIdentifier?,
+    ) {
+        val dict: PebbleDictionary = mapOf(
+            ShutterbeamProtocol.KEY_MSG_TYPE to PebbleDictionaryItem.UInt8(
+                ShutterbeamProtocol.MSG_P2W_ORIENTATION,
+            ),
+            ShutterbeamProtocol.KEY_STATUS to PebbleDictionaryItem.UInt8(orientation.wireCode),
+        )
+        sendMutex.withLock {
+            withSender { sender ->
+                sendDict(sender, dict, targetWatch)
+            }
+        }
+    }
+
+    private suspend fun sendFlashState(
+        stateCode: UByte,
+        message: String?,
+        targetWatch: WatchIdentifier?,
+    ) {
+        val dict: PebbleDictionary = buildMap {
+            put(ShutterbeamProtocol.KEY_MSG_TYPE, PebbleDictionaryItem.UInt8(ShutterbeamProtocol.MSG_P2W_FLASH_STATE))
+            put(ShutterbeamProtocol.KEY_STATUS, PebbleDictionaryItem.UInt8(stateCode))
+            if (!message.isNullOrBlank()) {
+                put(ShutterbeamProtocol.KEY_TEXT, PebbleDictionaryItem.Text(message.take(40)))
+            }
+        }
+        sendMutex.withLock {
+            withSender { sender ->
+                sendDict(sender, dict, targetWatch)
+            }
+        }
     }
 
     private suspend fun sendStatus(

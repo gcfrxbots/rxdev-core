@@ -25,11 +25,14 @@ object ShutterbeamProtocol {
     const val MSG_W2P_FRAME_ACK: UByte = 4u
     const val MSG_W2P_STOP: UByte = 5u
     const val MSG_W2P_SWITCH_CAMERA: UByte = 6u
+    const val MSG_W2P_TOGGLE_FLASH: UByte = 7u
 
     // Phone -> Watch opcodes
     const val MSG_P2W_TILE_CHUNK: UByte = 10u
     const val MSG_P2W_STATUS: UByte = 11u
     const val MSG_P2W_SHUTTER_ACK: UByte = 12u
+    const val MSG_P2W_ORIENTATION: UByte = 13u
+    const val MSG_P2W_FLASH_STATE: UByte = 14u
 
     // Frame flags bitmask
     const val FLAG_HI_RES: UByte = 0x01u
@@ -38,6 +41,17 @@ object ShutterbeamProtocol {
     const val FLAG_LAST_CHUNK: UByte = 0x08u
     const val FLAG_COLOR256: UByte = 0x10u
     const val FLAG_KEEP_BACKLIGHT: UByte = 0x20u
+    const val FLAG_LANDSCAPE: UByte = 0x40u
+
+    // Orientation codes (KEY_STATUS payload for MSG_P2W_ORIENTATION)
+    const val ORIENT_PORTRAIT: UByte = 0u
+    const val ORIENT_LANDSCAPE_LEFT: UByte = 1u
+    const val ORIENT_LANDSCAPE_RIGHT: UByte = 2u
+
+    // Flash state codes (KEY_STATUS payload for MSG_P2W_FLASH_STATE)
+    const val FLASH_STATE_OFF: UByte = 0u
+    const val FLASH_STATE_ON: UByte = 1u
+    const val FLASH_STATE_UNAVAILABLE: UByte = 2u
 
     // Status codes
     const val STATUS_STREAMING: UByte = 0u

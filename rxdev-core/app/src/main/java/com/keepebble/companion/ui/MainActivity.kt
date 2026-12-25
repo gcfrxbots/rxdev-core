@@ -594,6 +594,23 @@ private fun RxDevCoreApp(
                         }
                     }
                 },
+                onCalibrateFlash = {
+                    val a11y = RxShutterAccessibilityService.instance
+                    if (a11y != null) {
+                        shutterbeamModule.testLaunchCamera()
+                        a11y.showCalibrationOverlay(
+                            bannerText = "Tap the camera's Flash button to save coordinates",
+                        ) { isLandscape, xFrac, yFrac ->
+                            shutterbeamModule.updateSettings {
+                                if (isLandscape) {
+                                    it.copy(flashLandscapeTapXFrac = xFrac, flashLandscapeTapYFrac = yFrac)
+                                } else {
+                                    it.copy(flashPortraitTapXFrac = xFrac, flashPortraitTapYFrac = yFrac)
+                                }
+                            }
+                        }
+                    }
+                },
                 onPresetChange = { preset ->
                     shutterbeamModule.updateSettings { it.copy(preset = preset) }
                 },
@@ -1716,6 +1733,7 @@ private fun ShutterbeamScreen(
     onToggleAutoDetect: (Boolean) -> Unit,
     onCalibrateShutter: () -> Unit,
     onCalibrateFlip: () -> Unit,
+    onCalibrateFlash: () -> Unit,
     onPresetChange: (Int) -> Unit,
     onCropChange: (Float, Float) -> Unit,
     onToggleKeepBacklight: (Boolean) -> Unit,
@@ -1897,6 +1915,15 @@ private fun ShutterbeamScreen(
                                 Text("Calibrate Flip")
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onCalibrateFlash,
+                            enabled = a11yConnected,
+                            border = BorderStroke(1.dp, RxBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Calibrate Flash")
+                        }
 
                         Spacer(Modifier.height(10.dp))
                         Row(
@@ -1906,8 +1933,13 @@ private fun ShutterbeamScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Auto-detect camera buttons", color = RxTextPrimary)
+                                val flashCoordLabel = if (settings.flashPortraitTapXFrac >= 0f && settings.flashPortraitTapYFrac >= 0f) {
+                                    "(${(settings.flashPortraitTapXFrac * 100).roundToInt()}%, ${(settings.flashPortraitTapYFrac * 100).roundToInt()}%)"
+                                } else {
+                                    "auto"
+                                }
                                 Text(
-                                    "Fallback taps: Shutter (${(settings.portraitTapXFrac * 100).roundToInt()}%, ${(settings.portraitTapYFrac * 100).roundToInt()}%) · Flip (${(settings.switchPortraitTapXFrac * 100).roundToInt()}%, ${(settings.switchPortraitTapYFrac * 100).roundToInt()}%)",
+                                    "Fallback taps: Shutter (${(settings.portraitTapXFrac * 100).roundToInt()}%, ${(settings.portraitTapYFrac * 100).roundToInt()}%) · Flip (${(settings.switchPortraitTapXFrac * 100).roundToInt()}%, ${(settings.switchPortraitTapYFrac * 100).roundToInt()}%) · Flash $flashCoordLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = RxTextSecondary,
                                 )
