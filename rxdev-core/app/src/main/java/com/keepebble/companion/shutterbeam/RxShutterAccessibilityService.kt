@@ -34,8 +34,12 @@ import android.widget.TextView
 import com.keepebble.companion.clairvoyance.ClairvoyanceNavNotificationService
 import com.keepebble.companion.clairvoyance.MapsNavigationTracker
 import com.keepebble.core.clairvoyance.MapsNavigationParser
+import com.keepebble.core.shutterbeam.FlashMode
+import com.keepebble.core.shutterbeam.FlashNodeCandidate
 import com.keepebble.core.shutterbeam.PhoneOrientation
+import com.keepebble.core.shutterbeam.ShutterbeamFlashParser
 import com.keepebble.core.shutterbeam.ShutterbeamOrientationTransform
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -440,46 +444,84 @@ class RxShutterAccessibilityService : AccessibilityService() {
         settings: ShutterbeamSettings,
         lastKnownFlashOn: Boolean,
     ): FlashToggleOutcome {
-        if (settings.autoDetectShutter) {
-            val root = runCatching { rootInActiveWindow }.getOrNull()
-            if (root != null) {
-                val directBtn = findFlashButtonNode(root)
-                if (directBtn != null) {
-                    val beforeState = parseFlashState(directBtn)
-                    val desiredOn = when (beforeState) {
-                        "on" -> false
-                        "off", "auto" -> true
-                        else -> !lastKnownFlashOn
-                    }
-                    if (clickOrTapNode(directBtn)) {
-                        delay(220L)
-                        return finishFlashToggleAfterTap(desiredOn)
-                    }
-                }
+        val activePkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+            ?: activeForegroundPackage
+        val isHyperOs = ShutterbeamFlashParser.isXiaomiCamera(
+            pkg = activePkg,
+            manufacturer = Build.MANUFACTURER.orEmpty(),
+            brand = Build.BRAND.orEmpty(),
+        )
+        val initialRoot = runCatching { rootInActiveWindow }.getOrNull()
+        val preTapBounds = if (initialRoot != null) collectClickableBoundsKeys(initialRoot) else emptySet()
 
-                // Fallback for cameras hiding Flash inside a safe quick-settings drawer (e.g. Pixel Camera v9+)
-                val drawerBtn = findSafeQuickDrawerNode(root)
-                if (drawerBtn != null && clickOrTapNode(drawerBtn)) {
+        if (settings.autoDetectShutter && initialRoot != null) {
+            val directBtn = findFlashButtonNode(initialRoot)
+            if (directBtn != null) {
+                val rect = Rect()
+                directBtn.getBoundsInScreen(rect)
+                val labels = collectNodeLabels(directBtn)
+                val beforeMode = ShutterbeamFlashParser.parseFlashMode(
+                    labels = labels,
+                    viewId = directBtn.viewIdResourceName.orEmpty(),
+                )
+                val desiredOn = ShutterbeamFlashParser.desiredFlashOn(beforeMode, lastKnownFlashOn)
+                Log.d(TAG, "Flash btn found pkg=$activePkg hyperOs=$isHyperOs before=$beforeMode desiredOn=$desiredOn labels=$labels")
+                if (clickOrTapNode(directBtn)) {
+                    return finishFlashToggleAfterTap(
+                        beforeMode = beforeMode,
+                        desiredOn = desiredOn,
+                        originX = rect.centerX(),
+                        originY = rect.centerY(),
+                        preTapBounds = preTapBounds,
+                        isHyperOs = isHyperOs,
+                    )
+                }
+            }
+
+            // Fallback for cameras hiding Flash inside a safe top-bar quick-settings drawer
+            val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            val drawerBtn = findSafeQuickDrawerNode(initialRoot, maxCenterY = (screenH * 0.22f).toInt())
+            if (drawerBtn != null) {
+                val drawerBounds = collectClickableBoundsKeys(initialRoot)
+                if (clickOrTapNode(drawerBtn)) {
                     delay(260L)
                     val drawerRoot = runCatching { rootInActiveWindow }.getOrNull()
                     if (drawerRoot != null) {
-                        val subTarget = findFlashSubOption(drawerRoot, !lastKnownFlashOn)
-                        if (subTarget != null && clickOrTapNode(subTarget)) {
-                            delay(180L)
-                            performGlobalAction(GLOBAL_ACTION_BACK)
-                            return if (!lastKnownFlashOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                        val (cands, nodeMap) = collectClickableFlashCandidates(drawerRoot, drawerBounds)
+                        val desiredOn = !lastKnownFlashOn
+                        val trayTarget = ShutterbeamFlashParser.selectExpandedTrayTarget(
+                            candidates = cands,
+                            desiredOn = desiredOn,
+                            originY = (screenH * 0.14f).toInt(),
+                            isXiaomiHyperOs = isHyperOs,
+                        )
+                        if (trayTarget != null) {
+                            val node = nodeMap[trayTarget.id]
+                            if (node != null && clickOrTapNode(node)) {
+                                delay(200L)
+                                performGlobalAction(GLOBAL_ACTION_BACK)
+                                return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                            }
                         }
                         val drawerFlash = findFlashButtonNode(drawerRoot)
                         if (drawerFlash != null) {
-                            val beforeState = parseFlashState(drawerFlash)
-                            val desiredOn = when (beforeState) {
-                                "on" -> false
-                                "off", "auto" -> true
-                                else -> !lastKnownFlashOn
-                            }
+                            val rect = Rect()
+                            drawerFlash.getBoundsInScreen(rect)
+                            val beforeMode = ShutterbeamFlashParser.parseFlashMode(
+                                labels = collectNodeLabels(drawerFlash),
+                                viewId = drawerFlash.viewIdResourceName.orEmpty(),
+                            )
+                            val targetOn = ShutterbeamFlashParser.desiredFlashOn(beforeMode, lastKnownFlashOn)
+                            val preSubBounds = collectClickableBoundsKeys(drawerRoot)
                             if (clickOrTapNode(drawerFlash)) {
-                                delay(180L)
-                                val outcome = finishFlashToggleAfterTap(desiredOn)
+                                val outcome = finishFlashToggleAfterTap(
+                                    beforeMode = beforeMode,
+                                    desiredOn = targetOn,
+                                    originX = rect.centerX(),
+                                    originY = rect.centerY(),
+                                    preTapBounds = preSubBounds,
+                                    isHyperOs = isHyperOs,
+                                )
                                 performGlobalAction(GLOBAL_ACTION_BACK)
                                 return outcome
                             }
@@ -498,70 +540,231 @@ class RxShutterAccessibilityService : AccessibilityService() {
         val fx = if (isLandscape) settings.flashLandscapeTapXFrac else settings.flashPortraitTapXFrac
         val fy = if (isLandscape) settings.flashLandscapeTapYFrac else settings.flashPortraitTapYFrac
         if (fx >= 0f && fy >= 0f) {
-            if (performTap(fx * w, fy * h)) {
-                delay(180L)
-                return if (!lastKnownFlashOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+            val tapX = fx * w
+            val tapY = fy * h
+            val freshRoot = runCatching { rootInActiveWindow }.getOrNull()
+            val preCalBounds = if (freshRoot != null) collectClickableBoundsKeys(freshRoot) else preTapBounds
+            if (performTap(tapX, tapY)) {
+                return finishFlashToggleAfterTap(
+                    beforeMode = if (lastKnownFlashOn) FlashMode.ON else FlashMode.OFF,
+                    desiredOn = !lastKnownFlashOn,
+                    originX = tapX.toInt(),
+                    originY = tapY.toInt(),
+                    preTapBounds = preCalBounds,
+                    isHyperOs = isHyperOs,
+                )
             }
         }
         return FlashToggleOutcome.UNAVAILABLE
     }
 
-    private suspend fun finishFlashToggleAfterTap(desiredOn: Boolean): FlashToggleOutcome {
-        val wantState = if (desiredOn) "on" else "off"
-        var root = runCatching { rootInActiveWindow }.getOrNull()
-        if (root != null) {
-            val subOption = findFlashSubOption(root, desiredOn)
-            if (subOption != null && clickOrTapNode(subOption)) {
-                delay(160L)
-                return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+    private suspend fun finishFlashToggleAfterTap(
+        beforeMode: FlashMode,
+        desiredOn: Boolean,
+        originX: Int,
+        originY: Int,
+        preTapBounds: Set<String>,
+        isHyperOs: Boolean,
+    ): FlashToggleOutcome {
+        val wantMode = if (desiredOn) FlashMode.ON else FlashMode.OFF
+        var sawExpandedTray = false
+
+        // Phase 1: Poll for HyperOS / OEM expanded horizontal flash tray
+        for (attempt in 0 until 3) {
+            delay(180L)
+            val root = runCatching { rootInActiveWindow }.getOrNull() ?: continue
+            val (candidates, nodeMap) = collectClickableFlashCandidates(root, preTapBounds)
+            val labeledCluster = ShutterbeamFlashParser.findExpandedTrayCluster(candidates, originY)
+            if (labeledCluster.isNotEmpty()) {
+                sawExpandedTray = true
             }
-            val updatedBtn = findFlashButtonNode(root)
-            if (updatedBtn != null) {
-                var afterState = parseFlashState(updatedBtn)
-                var extraTaps = 0
-                while (afterState == "auto" && extraTaps < 2) {
-                    extraTaps++
-                    if (!clickOrTapNode(updatedBtn)) break
-                    delay(180L)
-                    root = runCatching { rootInActiveWindow }.getOrNull() ?: break
-                    val nextBtn = findFlashButtonNode(root) ?: break
-                    afterState = parseFlashState(nextBtn)
-                    if (afterState == wantState) break
+
+            val target = ShutterbeamFlashParser.selectExpandedTrayTarget(
+                candidates = candidates,
+                desiredOn = desiredOn,
+                originY = originY,
+                isXiaomiHyperOs = isHyperOs,
+            )
+            if (target != null) {
+                val targetNode = nodeMap[target.id]
+                if (targetNode != null && clickOrTapNode(targetNode)) {
+                    delay(220L)
+                    val verifyRoot = runCatching { rootInActiveWindow }.getOrNull()
+                    val verifiedBtn = verifyRoot?.let { findFlashButtonNode(it, originX, originY) }
+                    val verifiedMode = verifiedBtn?.let {
+                        ShutterbeamFlashParser.parseFlashMode(
+                            labels = collectNodeLabels(it),
+                            viewId = it.viewIdResourceName.orEmpty(),
+                        )
+                    } ?: FlashMode.UNKNOWN
+                    Log.d(TAG, "Flash tray picked id=${target.id} labels=${target.labels} verified=$verifiedMode desiredOn=$desiredOn")
+                    return when (verifiedMode) {
+                        FlashMode.ON -> FlashToggleOutcome.TURNED_ON
+                        FlashMode.OFF -> FlashToggleOutcome.TURNED_OFF
+                        else -> if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                    }
                 }
-                return when (afterState) {
-                    "on" -> FlashToggleOutcome.TURNED_ON
-                    "off" -> FlashToggleOutcome.TURNED_OFF
-                    else -> if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+            }
+
+            if (sawExpandedTray) {
+                // Tray is open (avoid falling through to cycling loop!)
+                if (attempt == 2) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                }
+                continue
+            }
+
+            // Fast path on direct single-button cameras that immediately flip OFF <-> ON
+            if (attempt == 0) {
+                val directBtn = findFlashButtonNode(root, originX, originY)
+                if (directBtn != null) {
+                    val curMode = ShutterbeamFlashParser.parseFlashMode(
+                        labels = collectNodeLabels(directBtn),
+                        viewId = directBtn.viewIdResourceName.orEmpty(),
+                    )
+                    if (curMode == wantMode && curMode != beforeMode) {
+                        return if (curMode == FlashMode.ON) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                    }
                 }
             }
         }
+
+        if (sawExpandedTray) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+        }
+
+        // Phase 2: Single-button cycling fallback (ONLY when no expanded tray appeared)
+        val initialCycleRoot = runCatching { rootInActiveWindow }.getOrNull()
+        val initialCycleBtn = initialCycleRoot?.let { findFlashButtonNode(it, originX, originY) }
+        if (initialCycleBtn != null) {
+            var activeBtn: AccessibilityNodeInfo = initialCycleBtn
+            var mode = ShutterbeamFlashParser.parseFlashMode(
+                labels = collectNodeLabels(activeBtn),
+                viewId = activeBtn.viewIdResourceName.orEmpty(),
+            )
+            var extraTaps = 0
+            while ((mode == FlashMode.AUTO || mode == FlashMode.TORCH) && extraTaps < 3) {
+                extraTaps++
+                if (!clickOrTapNode(activeBtn)) break
+                delay(200L)
+                val nextRoot = runCatching { rootInActiveWindow }.getOrNull() ?: break
+                activeBtn = findFlashButtonNode(nextRoot, originX, originY) ?: break
+                mode = ShutterbeamFlashParser.parseFlashMode(
+                    labels = collectNodeLabels(activeBtn),
+                    viewId = activeBtn.viewIdResourceName.orEmpty(),
+                )
+                if (mode == wantMode) break
+            }
+            return when (mode) {
+                FlashMode.ON -> FlashToggleOutcome.TURNED_ON
+                FlashMode.OFF -> FlashToggleOutcome.TURNED_OFF
+                else -> if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+            }
+        }
+
         return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
     }
 
-    private fun parseFlashState(node: AccessibilityNodeInfo): String? {
-        val stateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            node.stateDescription?.toString()?.lowercase().orEmpty()
-        } else {
-            ""
+    private fun collectNodeLabels(node: AccessibilityNodeInfo, maxDepth: Int = 3): List<String> {
+        val out = ArrayList<String>(6)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(node to 0)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 18) {
+            val (cur, depth) = queue.removeFirst()
+            visited++
+            cur.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            cur.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                cur.stateDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            }
+            if (depth < maxDepth) {
+                for (i in 0 until cur.childCount) {
+                    cur.getChild(i)?.let { queue.addLast(it to (depth + 1)) }
+                }
+            }
         }
-        val combined = listOf(
-            node.contentDescription?.toString()?.lowercase().orEmpty(),
-            node.text?.toString()?.lowercase().orEmpty(),
-            stateDesc,
-            node.viewIdResourceName?.lowercase().orEmpty(),
-        ).joinToString(" ")
-        return when {
-            combined.contains("flash auto") || combined.contains("auto flash") ||
-                Regex("""\bauto\b""").containsMatchIn(stateDesc) ||
-                combined.contains("flash_auto") -> "auto"
-            combined.contains("turn flash off") || combined.contains("flash off") ||
-                combined.contains("flash_off") ||
-                Regex("""\boff\b""").containsMatchIn(stateDesc) -> "off"
-            combined.contains("turn flash on") || combined.contains("flash on") ||
-                combined.contains("flash_on") ||
-                Regex("""\bon\b""").containsMatchIn(stateDesc) -> "on"
-            else -> null
+        return out
+    }
+
+    private fun collectClickableBoundsKeys(root: AccessibilityNodeInfo): Set<String> {
+        val keys = HashSet<String>(48)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(root to 0)
+        val rect = Rect()
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 260) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (node.isClickable) {
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty) {
+                    keys.add("${rect.left},${rect.top},${rect.right},${rect.bottom}")
+                }
+            }
+            if (depth < 16) {
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.addLast(it to (depth + 1)) }
+                }
+            }
         }
+        return keys
+    }
+
+    private fun collectClickableFlashCandidates(
+        root: AccessibilityNodeInfo,
+        preTapBounds: Set<String>,
+    ): Pair<List<FlashNodeCandidate>, Map<Int, AccessibilityNodeInfo>> {
+        val candidates = ArrayList<FlashNodeCandidate>(40)
+        val nodeMap = HashMap<Int, AccessibilityNodeInfo>(40)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(root to 0)
+        val rect = Rect()
+        val pRect = Rect()
+        var visited = 0
+        var nextId = 1
+
+        while (queue.isNotEmpty() && visited < 260) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (node.isClickable) {
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty && rect.width() > 8 && rect.height() > 8) {
+                    val viewId = node.viewIdResourceName.orEmpty()
+                    val labels = collectNodeLabels(node, maxDepth = 3)
+                    val parent = node.parent
+                    val parentKey = if (parent != null) {
+                        parent.getBoundsInScreen(pRect)
+                        "${parent.viewIdResourceName.orEmpty()}@${pRect.left},${pRect.top},${pRect.right},${pRect.bottom}"
+                    } else {
+                        ""
+                    }
+                    val boundsKey = "${rect.left},${rect.top},${rect.right},${rect.bottom}"
+                    val id = nextId++
+                    candidates.add(
+                        FlashNodeCandidate(
+                            id = id,
+                            viewId = viewId,
+                            labels = labels,
+                            centerX = rect.centerX(),
+                            centerY = rect.centerY(),
+                            parentKey = parentKey,
+                            isClickable = true,
+                            isNewAfterTap = boundsKey !in preTapBounds,
+                        ),
+                    )
+                    nodeMap[id] = node
+                }
+            }
+            if (depth < 16) {
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.addLast(it to (depth + 1)) }
+                }
+            }
+        }
+        return candidates to nodeMap
     }
 
     private fun nodeMatchesAny(node: AccessibilityNodeInfo, keywords: List<String>): Boolean {
@@ -571,75 +774,89 @@ class RxShutterAccessibilityService : AccessibilityService() {
         return keywords.any { kw -> viewId.contains(kw) || desc.contains(kw) || text.contains(kw) }
     }
 
-    private fun findFlashButtonNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (root.isClickable) {
-            val excluded = nodeMatchesAny(root, SHUTTER_KEYWORDS) ||
-                nodeMatchesAny(root, SWITCH_CAMERA_KEYWORDS) ||
-                nodeMatchesAny(root, FLASH_EXCLUDE_KEYWORDS)
-            if (!excluded && nodeMatchesAny(root, FLASH_KEYWORDS)) {
-                return root
-            }
-        }
-        for (i in 0 until root.childCount) {
-            val child = root.getChild(i) ?: continue
-            val hit = findFlashButtonNode(child)
-            if (hit != null) return hit
-        }
-        return null
-    }
-
-    private fun findSafeQuickDrawerNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (root.isClickable) {
-            val excluded = nodeMatchesAny(root, SHUTTER_KEYWORDS) ||
-                nodeMatchesAny(root, SWITCH_CAMERA_KEYWORDS) ||
-                nodeMatchesAny(root, FLASH_EXCLUDE_KEYWORDS)
-            if (!excluded && nodeMatchesAny(root, QUICK_DRAWER_KEYWORDS)) {
-                return root
-            }
-        }
-        for (i in 0 until root.childCount) {
-            val child = root.getChild(i) ?: continue
-            val hit = findSafeQuickDrawerNode(child)
-            if (hit != null) return hit
-        }
-        return null
-    }
-
-    private fun hasSiblingWord(node: AccessibilityNodeInfo, targetWord: String): Boolean {
-        val parent = node.parent ?: return false
-        for (i in 0 until parent.childCount) {
-            val sib = parent.getChild(i) ?: continue
-            if (sib == node) continue
-            val label = (sib.text?.toString().orEmpty() + " " + sib.contentDescription?.toString().orEmpty())
-                .trim()
-                .lowercase()
-            if (label == targetWord || label.contains("flash $targetWord") || label.contains("turn flash $targetWord")) {
-                return true
-            }
+    private fun labelsMatchAny(labels: List<String>, viewId: String, keywords: List<String>): Boolean {
+        val idLower = viewId.lowercase()
+        if (keywords.any { kw -> idLower.contains(kw) }) return true
+        for (lbl in labels) {
+            val l = lbl.lowercase()
+            if (keywords.any { kw -> l.contains(kw) }) return true
         }
         return false
     }
 
-    private fun findFlashSubOption(root: AccessibilityNodeInfo, wantOn: Boolean): AccessibilityNodeInfo? {
-        val wantPhrase = if (wantOn) listOf("flash on", "turn flash on", "flash_on") else listOf("flash off", "turn flash off", "flash_off")
-        val wantExact = if (wantOn) "on" else "off"
-        val oppositeExact = if (wantOn) "off" else "on"
+    private fun findFlashButtonNode(
+        root: AccessibilityNodeInfo,
+        preferNearX: Int = -1,
+        preferNearY: Int = -1,
+    ): AccessibilityNodeInfo? {
+        val matches = ArrayList<Pair<AccessibilityNodeInfo, Rect>>(4)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(root to 0)
+        var visited = 0
 
-        if (root.isClickable) {
-            val viewId = root.viewIdResourceName?.lowercase().orEmpty()
-            val desc = root.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-            val text = root.text?.toString()?.trim()?.lowercase().orEmpty()
-            if (wantPhrase.any { kw -> viewId.contains(kw) || desc.contains(kw) || text.contains(kw) }) {
-                return root
+        while (queue.isNotEmpty() && visited < 260) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (node.isClickable) {
+                val viewId = node.viewIdResourceName.orEmpty()
+                val labels = collectNodeLabels(node, maxDepth = 2)
+                val excluded = labelsMatchAny(labels, viewId, SHUTTER_KEYWORDS) ||
+                    labelsMatchAny(labels, viewId, SWITCH_CAMERA_KEYWORDS) ||
+                    labelsMatchAny(labels, viewId, FLASH_EXCLUDE_KEYWORDS) ||
+                    ShutterbeamFlashParser.isNonFlashCameraControl(labels, viewId)
+                if (!excluded && labelsMatchAny(labels, viewId, FLASH_KEYWORDS)) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty && rect.width() > 8 && rect.height() > 8) {
+                        matches.add(node to rect)
+                    }
+                }
             }
-            if ((text == wantExact || desc == wantExact) && hasSiblingWord(root, oppositeExact)) {
-                return root
+            if (depth < 16) {
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.addLast(it to (depth + 1)) }
+                }
             }
         }
-        for (i in 0 until root.childCount) {
-            val child = root.getChild(i) ?: continue
-            val hit = findFlashSubOption(child, wantOn)
-            if (hit != null) return hit
+
+        if (matches.isEmpty()) return null
+        if (preferNearX >= 0 && preferNearY >= 0) {
+            return matches.minByOrNull { (_, r) ->
+                abs(r.centerX() - preferNearX) + abs(r.centerY() - preferNearY)
+            }?.first
+        }
+        return matches.minByOrNull { (_, r) -> r.centerY() }?.first
+    }
+
+    private fun findSafeQuickDrawerNode(
+        root: AccessibilityNodeInfo,
+        maxCenterY: Int,
+    ): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(root to 0)
+        val rect = Rect()
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 240) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (node.isClickable) {
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty && rect.centerY() <= maxCenterY) {
+                    val viewId = node.viewIdResourceName.orEmpty()
+                    val labels = collectNodeLabels(node, maxDepth = 2)
+                    val excluded = labelsMatchAny(labels, viewId, SHUTTER_KEYWORDS) ||
+                        labelsMatchAny(labels, viewId, SWITCH_CAMERA_KEYWORDS) ||
+                        labelsMatchAny(labels, viewId, FLASH_EXCLUDE_KEYWORDS)
+                    if (!excluded && labelsMatchAny(labels, viewId, QUICK_DRAWER_KEYWORDS)) {
+                        return node
+                    }
+                }
+            }
+            if (depth < 16) {
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.addLast(it to (depth + 1)) }
+                }
+            }
         }
         return null
     }
@@ -1015,6 +1232,9 @@ class RxShutterAccessibilityService : AccessibilityService() {
             "open camera settings",
             "more settings",
             "photo settings",
+            "more features",
+            "more options",
+            "top_config_extra",
         )
 
         @Volatile

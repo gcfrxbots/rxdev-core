@@ -641,7 +641,7 @@ class ShutterbeamModule(
 
     private suspend fun handleToggleFlashRequest(targetWatch: WatchIdentifier?) {
         pendingShutterAbortId++
-        shutterPauseUntilMs = System.currentTimeMillis() + 1800L
+        shutterPauseUntilMs = System.currentTimeMillis() + 2400L
 
         val settings = prefs.load()
         val a11y = RxShutterAccessibilityService.instance

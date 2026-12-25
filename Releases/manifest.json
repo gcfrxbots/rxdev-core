@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T16:41:40Z",
+    "updatedAtUtc":  "2026-12-25T16:54:27Z",
     "core":  {
-                 "versionCode":  59,
-                 "versionName":  "2.3.4",
+                 "versionCode":  60,
+                 "versionName":  "2.3.5",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "7785015005038fcbc77798895428d97396929091438c839202ebf19ec4561613",
-                 "sizeBytes":  13905642,
-                 "notes":  "Shutterbeam v1.4.0: landscape auto-rotation with animation, Hold-UP flash toggle with 2s animation, larger circle-less ? icon"
+                 "sha256":  "5b672a07c719650e37d119f5103921b20a124dddbed4daa9954bc5bdaabe6266",
+                 "sizeBytes":  13922026,
+                 "notes":  "Shutterbeam HyperOS 4 flash toggle fix: reliably selects Flash On/Off from expanded flash tray instead of Automatic"
              },
     "companionApps":  [
 
@@ -45,7 +45,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
                           "sha256":  "24c86520719ddb45643626b0541774e12a3d12f5d2e69fef1e0ed59489a42278",
                           "sizeBytes":  19093,
-                          "notes":  "Shutterbeam v1.4.0: auto-rotate landscape viewfinder upright with rotation animation, Hold-UP flash toggle with 2s ON/OFF animation, larger circle-less ? icon"
+                          "notes":  "Shutterbeam watchapp release"
                       },
                       {
                           "id":  "launchpad",
