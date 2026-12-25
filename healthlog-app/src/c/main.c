@@ -17,23 +17,22 @@
 #endif
 #pragma GCC diagnostic pop
 
-#define RAIL_W             8
-#define HEADER_H           56
+#define HEADER_H           44
 #define ANIM_MS            33  // Locked 30 Hz Pebble LCD cadence; stops completely when idle
 #define SWITCH_TICKS       10  // ~330ms 3-beat graph switch
 #define ZOOM_TICKS         7   // ~230ms crisp zoom wipe
 #define INERTIA_TICKS      8   // ~264ms smooth touch scrub ease-out
 #define BACKFILL_STEP_MS   45  // Non-blocking 1-hour slice after first frame
 
-#define GRAPH_CARD_X       12
-#define GRAPH_CARD_Y       60
-#define GRAPH_CARD_W       184
-#define GRAPH_CARD_H       138
+#define GRAPH_CARD_X       4
+#define GRAPH_CARD_Y       48
+#define GRAPH_CARD_W       192
+#define GRAPH_CARD_H       154
 
-#define PLOT_X0            40
-#define PLOT_Y0            78
-#define PLOT_X1            188
-#define PLOT_Y1            176
+#define PLOT_X0            32
+#define PLOT_Y0            66
+#define PLOT_X1            191
+#define PLOT_Y1            180
 #define PLOT_W             (PLOT_X1 - PLOT_X0)
 #define PLOT_H             (PLOT_Y1 - PLOT_Y0)
 
@@ -88,8 +87,8 @@ static time_t s_last_steps_update = 0;
 // Animation state
 static uint8_t s_switch_tick = SWITCH_TICKS;
 static uint8_t s_zoom_tick = ZOOM_TICKS;
-static int16_t s_rail_y = 14;
-static int16_t s_rail_start_y = 14;
+static int16_t s_rail_y = 10;
+static int16_t s_rail_start_y = 10;
 
 // Touch horizontal scrub state (anchored to Touchdown for zero cumulative drift!)
 #if HL_HAS_TOUCH
@@ -124,7 +123,7 @@ static void clamp_scroll(void) {
 }
 
 static int16_t rail_target_y(HlGraphType g) {
-  return (int16_t)(14 + (int16_t)g * 14);
+  return (int16_t)(10 + (int16_t)g * 11);
 }
 
 static bool anim_active(void) {
@@ -768,47 +767,42 @@ static uint8_t find_visible_series_outliers(time_t view_start_ts, time_t view_en
 }
 
 static void draw_header(GContext *ctx, const HlDataStore *st, GColor ink, GColor accent) {
-  // Persistent Left Accent Rail + active graph notch
+  // Full-width slim Top Header Band in active metric color (no left vertical rail below header!)
   graphics_context_set_fill_color(ctx, accent);
-  graphics_fill_rect(ctx, GRect(0, 0, RAIL_W, 228), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 0, 200, HEADER_H), 0, GCornerNone);
   graphics_context_set_fill_color(ctx, ink);
-  graphics_fill_rect(ctx, GRect(RAIL_W - 1, HEADER_H - 2, 1, 228 - (HEADER_H - 2)), 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, GRect(2, s_rail_y - 5, 4, 10), 2, GCornersAll);
+  graphics_fill_rect(ctx, GRect(0, HEADER_H - 2, 200, 2), 0, GCornerNone);
 
+  // Compact 3-graph indicator strictly inside header left margin
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, GRect(2, s_rail_y - 4, 3, 8), 1, GCornersAll);
   for (uint8_t i = 0; i < HL_GRAPH_COUNT; i++) {
     int16_t dy = rail_target_y((HlGraphType)i);
     if (i != s_graph) {
       graphics_context_set_fill_color(ctx, GColorWhite);
-      graphics_fill_circle(ctx, GPoint(4, dy), 1);
+      graphics_fill_circle(ctx, GPoint(3, dy), 1);
     }
   }
 
-  // Top Header Band in active metric color (Teal / Red / Forest Green)
-  graphics_context_set_fill_color(ctx, accent);
-  graphics_fill_rect(ctx, GRect(RAIL_W, 0, 200 - RAIL_W, HEADER_H), 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, ink);
-  graphics_fill_rect(ctx, GRect(RAIL_W, HEADER_H - 2, 200 - RAIL_W, 2), 0, GCornerNone);
-
-  // Icon animation: dot anticipation -> +10% spring overshoot -> settle -> micro-pop
-  int16_t icon_r = 16;
+  // Icon animation: dot anticipation -> spring overshoot -> settle (r=13 for 44px header)
+  int16_t icon_r = 13;
   uint8_t micro_pct = 100;
   if (s_switch_tick < SWITCH_TICKS) {
     uint8_t t = (uint8_t)((s_switch_tick * 100) / SWITCH_TICKS);
     if (t < 22) {
-      icon_r = 4;
+      icon_r = 3;
       micro_pct = 0;
     } else if (t < 58) {
       int16_t p = (int16_t)(((t - 22) * 100) / 36);
-      icon_r = (int16_t)(5 + (14 * p) / 100);
+      icon_r = (int16_t)(4 + (11 * p) / 100);
       micro_pct = 0;
     } else {
       int16_t p = (int16_t)(((t - 58) * 100) / 42);
-      icon_r = (int16_t)(19 - (3 * ease_out_pct(p)) / 100);
+      icon_r = (int16_t)(15 - (2 * ease_out_pct(p)) / 100);
       micro_pct = (uint8_t)hl_clamp32(((int32_t)t - 52) * 2, 0, 100);
     }
   }
-  hl_draw_graph_icon(ctx, s_graph, 32, 27, icon_r, ink, GColorWhite, accent,
+  hl_draw_graph_icon(ctx, s_graph, 24, 21, icon_r, ink, GColorWhite, accent,
                      micro_pct, st->live_stress);
 
   const char *title = (s_graph == HL_GRAPH_STRESS) ? "STRESS" :
@@ -840,30 +834,30 @@ static void draw_header(GContext *ctx, const HlDataStore *st, GColor ink, GColor
   }
 
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(54, 6, 84, 26),
+  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(44, 2, 92, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, (s_graph == HL_GRAPH_STRESS)
                                            ? GColorWhite
                                            : GColorFromRGB(0xF7, 0xE5, 0xCA));
   graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(54, 32, 84, 18),
+                     GRect(44, 21, 92, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  GRect pill = GRect(138, 7, 56, 40);
+  GRect pill = GRect(140, 4, 56, 34);
   graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, pill, 6, GCornersAll);
+  graphics_fill_rect(ctx, pill, 5, GCornersAll);
   graphics_context_set_stroke_color(ctx, ink);
   graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_round_rect(ctx, pill, 6);
+  graphics_draw_round_rect(ctx, pill, 5);
 
   graphics_context_set_text_color(ctx, ink);
-  graphics_draw_text(ctx, val_str, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(pill.origin.x, pill.origin.y, pill.size.w, 26),
+  graphics_draw_text(ctx, val_str, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(pill.origin.x, pill.origin.y - 1, pill.size.w, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_context_set_text_color(ctx, accent);
   graphics_draw_text(ctx, unit, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(pill.origin.x, pill.origin.y + 22, pill.size.w, 16),
+                     GRect(pill.origin.x, pill.origin.y + 16, pill.size.w, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
@@ -965,13 +959,13 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
 
   graphics_context_set_text_color(ctx, GColorDarkGray);
   graphics_draw_text(ctx, xl_l, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(PLOT_X0 - 4, 180, 44, 16),
+                     GRect(PLOT_X0 - 4, 184, 44, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_draw_text(ctx, xl_m, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect((PLOT_X0 + PLOT_X1) / 2 - 22, 180, 44, 16),
+                     GRect((PLOT_X0 + PLOT_X1) / 2 - 22, 184, 44, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, xl_r, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(PLOT_X1 - 38, 180, 42, 16),
+                     GRect(PLOT_X1 - 38, 184, 42, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   if (!has_visible) {
@@ -1104,9 +1098,9 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
     int16_t ty_pref = pt->is_high ? (int16_t)(pt->y - tag_h - 6) : (int16_t)(pt->y + 6);
     int16_t ty_alt  = pt->is_high ? (int16_t)(pt->y + 6) : (int16_t)(pt->y - tag_h - 6);
     if (ty_pref < GRAPH_CARD_Y + 3) ty_pref = (int16_t)(pt->y + 6);
-    if (ty_pref + tag_h > 180) ty_pref = (int16_t)(pt->y - tag_h - 6);
+    if (ty_pref + tag_h > 184) ty_pref = (int16_t)(pt->y - tag_h - 6);
     if (ty_alt < GRAPH_CARD_Y + 3) ty_alt = GRAPH_CARD_Y + 3;
-    if (ty_alt + tag_h > 180) ty_alt = (int16_t)(180 - tag_h);
+    if (ty_alt + tag_h > 184) ty_alt = (int16_t)(184 - tag_h);
 
     GRect box = GRect(tx, ty_pref, tag_w, tag_h);
     bool collides = false;
@@ -1139,7 +1133,7 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, GColor ink, GC
 }
 
 static void draw_footer(GContext *ctx, GColor ink, GColor accent) {
-  GRect zpill = GRect(12, 204, 34, 18);
+  GRect zpill = GRect(4, 206, 34, 18);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, zpill, 4, GCornersAll);
   graphics_context_set_stroke_color(ctx, ink);
@@ -1152,7 +1146,7 @@ static void draw_footer(GContext *ctx, GColor ink, GColor accent) {
                      GRect(zpill.origin.x, zpill.origin.y - 1, zpill.size.w, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-  GRect track = GRect(52, 210, 102, 6);
+  GRect track = GRect(44, 212, 112, 6);
   graphics_context_set_fill_color(ctx, GColorLightGray);
   graphics_fill_rect(ctx, track, 3, GCornersAll);
   graphics_context_set_stroke_color(ctx, ink);
@@ -1181,7 +1175,7 @@ static void draw_footer(GContext *ctx, GColor ink, GColor accent) {
   }
   graphics_context_set_text_color(ctx, (s_scroll_offset_sec < 60) ? accent : ink);
   graphics_draw_text(ctx, sbuf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(158, 203, 38, 18),
+                     GRect(160, 205, 36, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
@@ -1192,10 +1186,10 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   HlDataStore *st = hl_store_get();
 
   // Only dither exposed parchment strips around opaque header & graph card
-  hl_fill_parchment(ctx, GRect(RAIL_W, HEADER_H, 200 - RAIL_W, GRAPH_CARD_Y - HEADER_H));
-  hl_fill_parchment(ctx, GRect(RAIL_W, GRAPH_CARD_Y, GRAPH_CARD_X - RAIL_W, GRAPH_CARD_H));
+  hl_fill_parchment(ctx, GRect(0, HEADER_H, 200, GRAPH_CARD_Y - HEADER_H));
+  hl_fill_parchment(ctx, GRect(0, GRAPH_CARD_Y, GRAPH_CARD_X, GRAPH_CARD_H));
   hl_fill_parchment(ctx, GRect(GRAPH_CARD_X + GRAPH_CARD_W, GRAPH_CARD_Y, 200 - (GRAPH_CARD_X + GRAPH_CARD_W), GRAPH_CARD_H));
-  hl_fill_parchment(ctx, GRect(RAIL_W, GRAPH_CARD_Y + GRAPH_CARD_H, 200 - RAIL_W, 228 - (GRAPH_CARD_Y + GRAPH_CARD_H)));
+  hl_fill_parchment(ctx, GRect(0, GRAPH_CARD_Y + GRAPH_CARD_H, 200, 228 - (GRAPH_CARD_Y + GRAPH_CARD_H)));
 
   draw_header(ctx, st, ink, accent);
   draw_graph_card(ctx, st, ink, accent);

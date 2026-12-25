@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T02:07:06Z",
+    "updatedAtUtc":  "2026-12-25T02:10:20Z",
     "core":  {
                  "versionCode":  57,
                  "versionName":  "2.3.2",
@@ -10,7 +10,7 @@
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
                  "sha256":  "6fd06ad26ccd2a23f419abbee40d6085d21fddfd8b782ff9a514e0ba50c9ddc5",
                  "sizeBytes":  13889258,
-                 "notes":  "HealthLog v1.2.1 release (30% area fills \u0026 clean off-screen popup hiding)"
+                 "notes":  "HealthLog v1.2.2 larger full-width graph \u0026 slimmer header"
              },
     "companionApps":  [
 
@@ -65,15 +65,15 @@
                           "id":  "healthlog",
                           "name":  "HealthLog",
                           "watchappUuid":  "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
-                          "version":  "1.2.1",
+                          "version":  "1.2.2",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "healthlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
-                          "sha256":  "e88920bec12efa1b913f3610d91a9df6a9d84d76697ff5998c56fb66373b5888",
-                          "sizeBytes":  33021,
-                          "notes":  "HealthLog v1.2.1: 30% tinted area fill under graphs and hide popups cleanly when dots scroll off screen"
+                          "sha256":  "a96d1bf0298c7e86c6092e722ef01c446345174e49fee144c4ee7926877f0230",
+                          "sizeBytes":  32934,
+                          "notes":  "HealthLog v1.2.2: removed left bar, slimmer header, larger full-width graph card"
                       }
                   ]
 }
