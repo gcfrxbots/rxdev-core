@@ -21,10 +21,20 @@ data class FlashNodeCandidate(
     val isNewAfterTap: Boolean = false,
 )
 
+data class TraySelection(
+    val target: FlashNodeCandidate,
+    val trayItems: List<FlashNodeCandidate>,
+    val pickedIndex: Int,
+    val source: String,
+)
+
 /**
  * Pure Kotlin Flash state classifier and expanded-tray selector optimized for
  * Xiaomi HyperOS 4 Camera (`com.android.camera` / `com.miui.camera`) as well as
  * other stock Android cameras.
+ *
+ * Strictly exposes two target states: [FlashMode.OFF] and [FlashMode.ON].
+ * Never targets [FlashMode.AUTO] ("Automatic") or [FlashMode.TORCH] ("Flashlight"/"Fill light").
  */
 object ShutterbeamFlashParser {
     private val AUTO_WORD_REGEX = Regex("""\bauto\b""")
@@ -64,6 +74,10 @@ object ShutterbeamFlashParser {
         "leica",
         "vibrant",
         "authentic",
+        "cancel",
+        "back",
+        "dismiss",
+        "collapse",
     )
 
     private val FLASH_CONTAINER_HINTS = listOf(
@@ -113,11 +127,18 @@ object ShutterbeamFlashParser {
         val text = normalize(labels, viewId)
         if (text.isEmpty()) return FlashMode.UNKNOWN
         return when {
+            // Check TORCH / Flashlight FIRST so phrases like "Flashlight on" or "Always on"
+            // never misclassify as FlashMode.ON.
             text.contains("torch") ||
-                text.contains("fill light") ||
                 text.contains("flashlight") ||
+                text.contains("fill light") ||
                 text.contains("always on") ||
+                text.contains("stay on") ||
                 text.contains("continuous") ||
+                text.contains("constant") ||
+                text.contains("lamp") ||
+                text.contains("soft light") ||
+                text.contains("video light") ||
                 text.contains("screen light") -> FlashMode.TORCH
             text.contains("automatic") ||
                 text.contains("autoflash") ||
@@ -146,6 +167,9 @@ object ShutterbeamFlashParser {
         if (text.contains("flash") || text.contains("torch") || text.contains("fill light")) {
             return false
         }
+        if (text == "close" || text.startsWith("close ") || text.endsWith(" close")) {
+            return true
+        }
         return NON_FLASH_KEYWORDS.any { kw -> text.contains(kw) }
     }
 
@@ -168,7 +192,7 @@ object ShutterbeamFlashParser {
 
     private fun clusterByParentOrRow(
         items: List<FlashNodeCandidate>,
-        rowToleranceY: Int,
+        sameRowTolerancePx: Int,
     ): List<List<FlashNodeCandidate>> {
         if (items.isEmpty()) return emptyList()
         val visited = BooleanArray(items.size)
@@ -189,7 +213,7 @@ object ShutterbeamFlashParser {
                     if (visited[j]) continue
                     val other = items[j]
                     val sameParent = cur.parentKey.isNotEmpty() && cur.parentKey == other.parentKey
-                    val sameRow = abs(cur.centerY - other.centerY) <= rowToleranceY
+                    val sameRow = abs(cur.centerY - other.centerY) <= sameRowTolerancePx
                     if (sameParent || sameRow) {
                         visited[j] = true
                         queue.addLast(j)
@@ -201,22 +225,28 @@ object ShutterbeamFlashParser {
         return clusters
     }
 
+    /**
+     * Finds the expanded horizontal flash tray cluster near [originY], pulling in ALL
+     * clickable row/sibling items (including partially-labeled `"Flash"` or unlabeled icons)
+     * and deducing a single ambiguous `ON` or `OFF` item when the other modes are explicit.
+     */
     fun findExpandedTrayCluster(
         candidates: List<FlashNodeCandidate>,
         originY: Int,
-        rowTolerancePx: Int = 140,
+        rowTolerancePx: Int = 360,
+        sameRowTolerancePx: Int = 72,
     ): List<Pair<FlashNodeCandidate, FlashMode>> {
-        val labeled = candidates.mapNotNull { cand ->
-            if (!cand.isClickable) return@mapNotNull null
-            if (isNonFlashCameraControl(cand.labels, cand.viewId)) return@mapNotNull null
+        val eligible = candidates.filter { cand ->
+            cand.isClickable && !isNonFlashCameraControl(cand.labels, cand.viewId)
+        }
+        val labeled = eligible.mapNotNull { cand ->
             val mode = parseFlashMode(cand.labels, cand.viewId)
-            if (mode == FlashMode.UNKNOWN) return@mapNotNull null
-            cand to mode
+            if (mode == FlashMode.UNKNOWN) null else cand to mode
         }
         if (labeled.size < 2) return emptyList()
 
         val modeById = labeled.associate { it.first.id to it.second }
-        val clusters = clusterByParentOrRow(labeled.map { it.first }, rowToleranceY = 56)
+        val clusters = clusterByParentOrRow(labeled.map { it.first }, sameRowTolerancePx = sameRowTolerancePx)
 
         val validClusters = clusters.mapNotNull { group ->
             val pairs = group.mapNotNull { c -> modeById[c.id]?.let { c to it } }
@@ -230,65 +260,162 @@ object ShutterbeamFlashParser {
                 val txt = normalize(c.labels, c.viewId)
                 txt.contains("flash") || txt.contains("torch") || txt.contains("fill light")
             }
-            Triple(pairs.sortedBy { it.first.centerX }, distY, (if (hasFlashMention) 2 else 0) + (if (hasBothOnOff) 1 else 0))
+            val score = (if (hasFlashMention) 2 else 0) + (if (hasBothOnOff) 1 else 0)
+            Triple(group, distY, score)
         }
 
         if (validClusters.isEmpty()) return emptyList()
-        return validClusters
-            .sortedWith(compareByDescending<Triple<List<Pair<FlashNodeCandidate, FlashMode>>, Int, Int>> { it.third }.thenBy { it.second })
+        val bestLabeledGroup = validClusters
+            .sortedWith(compareByDescending<Triple<List<FlashNodeCandidate>, Int, Int>> { it.third }.thenBy { it.second })
             .first()
             .first
+
+        // Pull in ALL clickable siblings/same-row items belonging to the same tray (so partial-label
+        // items like "Flash" or unlabeled icons stay in their exact left-to-right slots).
+        val bestParents = bestLabeledGroup.map { it.parentKey }.filter { it.isNotEmpty() }.toSet()
+        val bestAvgY = bestLabeledGroup.sumOf { it.centerY } / bestLabeledGroup.size
+        val fullTray = eligible.filter { cand ->
+            (cand.parentKey.isNotEmpty() && cand.parentKey in bestParents) ||
+                abs(cand.centerY - bestAvgY) <= sameRowTolerancePx
+        }.sortedBy { it.centerX }
+
+        val mapped = fullTray.map { c -> c to (modeById[c.id] ?: FlashMode.UNKNOWN) }.toMutableList()
+        val modes = mapped.map { it.second }.toSet()
+        val unknownIndices = mapped.indices.filter { mapped[it].second == FlashMode.UNKNOWN }
+
+        // Partial-label deduction: e.g. [Flash off, Automatic, Flash, Flashlight]
+        if (unknownIndices.size == 1 && mapped.size in 3..4) {
+            val uIdx = unknownIndices[0]
+            if (FlashMode.OFF in modes && FlashMode.AUTO in modes && FlashMode.ON !in modes) {
+                mapped[uIdx] = mapped[uIdx].first to FlashMode.ON
+            } else if (FlashMode.AUTO in modes && FlashMode.ON in modes && FlashMode.OFF !in modes && uIdx == 0) {
+                mapped[uIdx] = mapped[uIdx].first to FlashMode.OFF
+            }
+        }
+        return mapped
     }
 
-    fun selectExpandedTrayTarget(
+    fun selectExpandedTray(
         candidates: List<FlashNodeCandidate>,
         desiredOn: Boolean,
+        originX: Int,
         originY: Int,
-        rowTolerancePx: Int = 140,
+        rowTolerancePx: Int = 360,
+        sameRowTolerancePx: Int = 72,
         isXiaomiHyperOs: Boolean = false,
-    ): FlashNodeCandidate? {
+        avoidCenterX: Int? = null,
+    ): TraySelection? {
         val wantMode = if (desiredOn) FlashMode.ON else FlashMode.OFF
 
-        // Tier A: Semantic labeled tray (strictly picks ON or OFF — never AUTO or TORCH)
-        val labeledCluster = findExpandedTrayCluster(candidates, originY, rowTolerancePx)
+        // Tier A: Semantic + partial-label deduced tray (strictly ON or OFF — never AUTO or TORCH)
+        val labeledCluster = findExpandedTrayCluster(
+            candidates = candidates,
+            originY = originY,
+            rowTolerancePx = rowTolerancePx,
+            sameRowTolerancePx = sameRowTolerancePx,
+        )
         if (labeledCluster.isNotEmpty()) {
-            return labeledCluster.firstOrNull { it.second == wantMode }?.first
-        }
-
-        // Tier B: Positional fallback for unlabeled HyperOS/expandable icon trays
-        val hasExpandHint = candidates.any { c ->
-            val p = c.parentKey.lowercase()
-            FLASH_CONTAINER_HINTS.any { hint -> p.contains(hint) }
-        }
-        if (!isXiaomiHyperOs && !hasExpandHint) {
+            val trayItems = labeledCluster.map { it.first }
+            val matchIdx = labeledCluster.indexOfFirst { (cand, mode) ->
+                mode == wantMode && (avoidCenterX == null || abs(cand.centerX - avoidCenterX) > 24)
+            }
+            if (matchIdx >= 0) {
+                return TraySelection(
+                    target = labeledCluster[matchIdx].first,
+                    trayItems = trayItems,
+                    pickedIndex = matchIdx,
+                    source = "semantic",
+                )
+            }
+            // If semantic tray matched known items with no matching wantMode and avoidCenterX is set,
+            // only fall back to the non-avoided OFF/ON candidate if one exists (never AUTO/TORCH).
             return null
         }
 
-        val fresh = candidates.filter { cand ->
+        // Tier B: Complete-row positional fallback (does NOT drop index 0 when Off reuses collapsed rect!)
+        val eligible = candidates.filter { cand ->
             cand.isClickable &&
-                cand.isNewAfterTap &&
                 abs(cand.centerY - originY) <= rowTolerancePx &&
                 !isNonFlashCameraControl(cand.labels, cand.viewId)
         }
-        if (fresh.size < 2) return null
+        if (eligible.size < 2) return null
 
-        val groups = clusterByParentOrRow(fresh, rowToleranceY = 36)
-            .filter { it.size in 2..4 }
+        val groups = clusterByParentOrRow(eligible, sameRowTolerancePx = sameRowTolerancePx)
+            .filter { group ->
+                if (group.size !in 2..4) return@filter false
+                val hasNew = group.any { it.isNewAfterTap }
+                val hasHint = group.any { c ->
+                    val p = c.parentKey.lowercase()
+                    FLASH_CONTAINER_HINTS.any { hint -> p.contains(hint) }
+                }
+                val coversOrigin = group.any { c ->
+                    abs(c.centerX - originX) <= sameRowTolerancePx * 2 &&
+                        abs(c.centerY - originY) <= sameRowTolerancePx * 2
+                }
+                (isXiaomiHyperOs && (hasNew || hasHint)) || (hasHint && hasNew) || (isXiaomiHyperOs && coversOrigin && hasNew)
+            }
         if (groups.isEmpty()) return null
 
         val chosen = groups
             .sortedWith(
-                compareByDescending<List<FlashNodeCandidate>> { it.size }
+                compareByDescending<List<FlashNodeCandidate>> { group -> if (group.any { it.isNewAfterTap }) 1 else 0 }
+                    .thenByDescending { group -> group.size }
                     .thenBy { group -> abs((group.sumOf { it.centerY } / group.size) - originY) },
             )
             .first()
             .sortedBy { it.centerX }
 
-        return when (chosen.size) {
-            // HyperOS 4 left-to-right order: [0]=Off, [1]=Auto, [2]=On, [3]=Torch
-            3, 4 -> if (desiredOn) chosen[2] else chosen[0]
-            2 -> if (desiredOn) chosen[1] else chosen[0]
-            else -> null
+        val targetIdx = if (avoidCenterX != null) {
+            if (!desiredOn) {
+                0
+            } else {
+                // Corrective retry after hitting Torch/Auto: pick the item immediately LEFT of avoidCenterX
+                val avoidedIdx = chosen.indexOfFirst { abs(it.centerX - avoidCenterX) <= 24 }
+                when {
+                    avoidedIdx >= 2 -> avoidedIdx - 1
+                    chosen.size >= 3 -> 2
+                    chosen.size == 2 -> 1
+                    else -> return null
+                }
+            }
+        } else {
+            when (chosen.size) {
+                // HyperOS 4 left-to-right order: [0]=Off, [1]=Auto, [2]=On, [3]=Torch
+                3, 4 -> if (desiredOn) 2 else 0
+                2 -> if (desiredOn) 1 else 0
+                else -> return null
+            }
         }
+
+        if (avoidCenterX != null && abs(chosen[targetIdx].centerX - avoidCenterX) <= 24) {
+            return null
+        }
+
+        return TraySelection(
+            target = chosen[targetIdx],
+            trayItems = chosen,
+            pickedIndex = targetIdx,
+            source = if (avoidCenterX != null) "positional-retry" else "positional",
+        )
     }
+
+    fun selectExpandedTrayTarget(
+        candidates: List<FlashNodeCandidate>,
+        desiredOn: Boolean,
+        originX: Int = 0,
+        originY: Int,
+        rowTolerancePx: Int = 360,
+        sameRowTolerancePx: Int = 72,
+        isXiaomiHyperOs: Boolean = false,
+        avoidCenterX: Int? = null,
+    ): FlashNodeCandidate? = selectExpandedTray(
+        candidates = candidates,
+        desiredOn = desiredOn,
+        originX = originX,
+        originY = originY,
+        rowTolerancePx = rowTolerancePx,
+        sameRowTolerancePx = sameRowTolerancePx,
+        isXiaomiHyperOs = isXiaomiHyperOs,
+        avoidCenterX = avoidCenterX,
+    )?.target
 }

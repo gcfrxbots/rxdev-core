@@ -87,11 +87,11 @@ class ShutterbeamPreferences(context: Context) {
 
     private fun loadOptionalCoord(key: String): Float {
         val raw = prefs.getFloat(key, -1f)
-        return if (raw < 0f) -1f else raw.coerceIn(0.05f, 0.95f)
+        return if (raw < 0f) -1f else raw.coerceIn(0.02f, 0.98f)
     }
 
     private fun clampOptionalCoord(value: Float): Float =
-        if (value < 0f) -1f else value.coerceIn(0.05f, 0.95f)
+        if (value < 0f) -1f else value.coerceIn(0.02f, 0.98f)
 
     companion object {
         const val DEFAULT_BLE_BYTES_PER_SEC = 8192

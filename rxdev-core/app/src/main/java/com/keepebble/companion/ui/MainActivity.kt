@@ -546,6 +546,7 @@ private fun RxDevCoreApp(
                 },
                 onLaunchWatch = { scope.launch { shutterbeamModule.launchWatchapp() } },
                 onTestShutter = { shutterbeamModule.triggerShutterFromPhone() },
+                onTestFlash = { shutterbeamModule.triggerToggleFlashFromPhone() },
                 onOpenAccessibilitySettings = {
                     runCatching {
                         context.startActivity(
@@ -566,6 +567,7 @@ private fun RxDevCoreApp(
                         shutterbeamModule.testLaunchCamera()
                         a11y.showCalibrationOverlay(
                             bannerText = "Tap the stock camera's Shutter button to save coordinates",
+                            showShutterReticle = true,
                         ) { isLandscape, xFrac, yFrac ->
                             shutterbeamModule.updateSettings {
                                 if (isLandscape) {
@@ -583,6 +585,7 @@ private fun RxDevCoreApp(
                         shutterbeamModule.testLaunchCamera()
                         a11y.showCalibrationOverlay(
                             bannerText = "Tap the camera's Flip (front/back) button to save coordinates",
+                            showShutterReticle = false,
                         ) { isLandscape, xFrac, yFrac ->
                             shutterbeamModule.updateSettings {
                                 if (isLandscape) {
@@ -600,6 +603,7 @@ private fun RxDevCoreApp(
                         shutterbeamModule.testLaunchCamera()
                         a11y.showCalibrationOverlay(
                             bannerText = "Tap the camera's Flash button to save coordinates",
+                            showShutterReticle = false,
                         ) { isLandscape, xFrac, yFrac ->
                             shutterbeamModule.updateSettings {
                                 if (isLandscape) {
@@ -1727,6 +1731,7 @@ private fun ShutterbeamScreen(
     onToggleEnabled: (Boolean) -> Unit,
     onLaunchWatch: () -> Unit,
     onTestShutter: () -> Unit,
+    onTestFlash: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onCameraPackageChange: (String) -> Unit,
     onTestLaunchCamera: () -> Unit,
@@ -1822,6 +1827,15 @@ private fun ShutterbeamScreen(
                             ) {
                                 Text("Test Shutter")
                             }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onTestFlash,
+                            enabled = settings.enabled && a11yConnected,
+                            border = BorderStroke(1.dp, RxBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Test Flash (Off / On)")
                         }
                     }
                 }

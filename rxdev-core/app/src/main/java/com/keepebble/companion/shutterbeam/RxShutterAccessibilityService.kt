@@ -14,6 +14,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -440,10 +441,15 @@ class RxShutterAccessibilityService : AccessibilityService() {
         UNAVAILABLE,
     }
 
+    data class FlashToggleResult(
+        val outcome: FlashToggleOutcome,
+        val debugDetail: String,
+    )
+
     suspend fun triggerToggleFlash(
         settings: ShutterbeamSettings,
         lastKnownFlashOn: Boolean,
-    ): FlashToggleOutcome {
+    ): FlashToggleResult {
         val activePkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
             ?: activeForegroundPackage
         val isHyperOs = ShutterbeamFlashParser.isXiaomiCamera(
@@ -451,6 +457,10 @@ class RxShutterAccessibilityService : AccessibilityService() {
             manufacturer = Build.MANUFACTURER.orEmpty(),
             brand = Build.BRAND.orEmpty(),
         )
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val rowTolerancePx = (135f * density).toInt().coerceIn(180, 520)
+        val sameRowTolerancePx = (28f * density).toInt().coerceIn(48, 120)
+
         val initialRoot = runCatching { rootInActiveWindow }.getOrNull()
         val preTapBounds = if (initialRoot != null) collectClickableBoundsKeys(initialRoot) else emptySet()
 
@@ -473,7 +483,11 @@ class RxShutterAccessibilityService : AccessibilityService() {
                         originX = rect.centerX(),
                         originY = rect.centerY(),
                         preTapBounds = preTapBounds,
+                        rowTolerancePx = rowTolerancePx,
+                        sameRowTolerancePx = sameRowTolerancePx,
                         isHyperOs = isHyperOs,
+                        avoidCenterX = null,
+                        allowCorrection = true,
                     )
                 }
             }
@@ -489,18 +503,25 @@ class RxShutterAccessibilityService : AccessibilityService() {
                     if (drawerRoot != null) {
                         val (cands, nodeMap) = collectClickableFlashCandidates(drawerRoot, drawerBounds)
                         val desiredOn = !lastKnownFlashOn
-                        val trayTarget = ShutterbeamFlashParser.selectExpandedTrayTarget(
+                        val traySel = ShutterbeamFlashParser.selectExpandedTray(
                             candidates = cands,
                             desiredOn = desiredOn,
+                            originX = resources.displayMetrics.widthPixels / 2,
                             originY = (screenH * 0.14f).toInt(),
+                            rowTolerancePx = rowTolerancePx,
+                            sameRowTolerancePx = sameRowTolerancePx,
                             isXiaomiHyperOs = isHyperOs,
                         )
-                        if (trayTarget != null) {
-                            val node = nodeMap[trayTarget.id]
+                        if (traySel != null) {
+                            val node = nodeMap[traySel.target.id]
                             if (node != null && clickOrTapNode(node)) {
-                                delay(200L)
+                                delay(220L)
                                 performGlobalAction(GLOBAL_ACTION_BACK)
-                                return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                                val detail = "drawer tray[${traySel.trayItems.size}] -> #${traySel.pickedIndex} (${traySel.source})"
+                                return FlashToggleResult(
+                                    outcome = if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF,
+                                    debugDetail = detail,
+                                )
                             }
                         }
                         val drawerFlash = findFlashButtonNode(drawerRoot)
@@ -514,16 +535,20 @@ class RxShutterAccessibilityService : AccessibilityService() {
                             val targetOn = ShutterbeamFlashParser.desiredFlashOn(beforeMode, lastKnownFlashOn)
                             val preSubBounds = collectClickableBoundsKeys(drawerRoot)
                             if (clickOrTapNode(drawerFlash)) {
-                                val outcome = finishFlashToggleAfterTap(
+                                val res = finishFlashToggleAfterTap(
                                     beforeMode = beforeMode,
                                     desiredOn = targetOn,
                                     originX = rect.centerX(),
                                     originY = rect.centerY(),
                                     preTapBounds = preSubBounds,
+                                    rowTolerancePx = rowTolerancePx,
+                                    sameRowTolerancePx = sameRowTolerancePx,
                                     isHyperOs = isHyperOs,
+                                    avoidCenterX = null,
+                                    allowCorrection = true,
                                 )
                                 performGlobalAction(GLOBAL_ACTION_BACK)
-                                return outcome
+                                return res
                             }
                         }
                     }
@@ -551,11 +576,15 @@ class RxShutterAccessibilityService : AccessibilityService() {
                     originX = tapX.toInt(),
                     originY = tapY.toInt(),
                     preTapBounds = preCalBounds,
+                    rowTolerancePx = rowTolerancePx,
+                    sameRowTolerancePx = sameRowTolerancePx,
                     isHyperOs = isHyperOs,
+                    avoidCenterX = null,
+                    allowCorrection = true,
                 )
             }
         }
-        return FlashToggleOutcome.UNAVAILABLE
+        return FlashToggleResult(FlashToggleOutcome.UNAVAILABLE, "no flash button matched")
     }
 
     private suspend fun finishFlashToggleAfterTap(
@@ -564,8 +593,12 @@ class RxShutterAccessibilityService : AccessibilityService() {
         originX: Int,
         originY: Int,
         preTapBounds: Set<String>,
+        rowTolerancePx: Int,
+        sameRowTolerancePx: Int,
         isHyperOs: Boolean,
-    ): FlashToggleOutcome {
+        avoidCenterX: Int?,
+        allowCorrection: Boolean,
+    ): FlashToggleResult {
         val wantMode = if (desiredOn) FlashMode.ON else FlashMode.OFF
         var sawExpandedTray = false
 
@@ -574,21 +607,30 @@ class RxShutterAccessibilityService : AccessibilityService() {
             delay(180L)
             val root = runCatching { rootInActiveWindow }.getOrNull() ?: continue
             val (candidates, nodeMap) = collectClickableFlashCandidates(root, preTapBounds)
-            val labeledCluster = ShutterbeamFlashParser.findExpandedTrayCluster(candidates, originY)
+            val labeledCluster = ShutterbeamFlashParser.findExpandedTrayCluster(
+                candidates = candidates,
+                originY = originY,
+                rowTolerancePx = rowTolerancePx,
+                sameRowTolerancePx = sameRowTolerancePx,
+            )
             if (labeledCluster.isNotEmpty()) {
                 sawExpandedTray = true
             }
 
-            val target = ShutterbeamFlashParser.selectExpandedTrayTarget(
+            val selection = ShutterbeamFlashParser.selectExpandedTray(
                 candidates = candidates,
                 desiredOn = desiredOn,
+                originX = originX,
                 originY = originY,
+                rowTolerancePx = rowTolerancePx,
+                sameRowTolerancePx = sameRowTolerancePx,
                 isXiaomiHyperOs = isHyperOs,
+                avoidCenterX = avoidCenterX,
             )
-            if (target != null) {
-                val targetNode = nodeMap[target.id]
+            if (selection != null) {
+                val targetNode = nodeMap[selection.target.id]
                 if (targetNode != null && clickOrTapNode(targetNode)) {
-                    delay(220L)
+                    delay(260L)
                     val verifyRoot = runCatching { rootInActiveWindow }.getOrNull()
                     val verifiedBtn = verifyRoot?.let { findFlashButtonNode(it, originX, originY) }
                     val verifiedMode = verifiedBtn?.let {
@@ -597,20 +639,70 @@ class RxShutterAccessibilityService : AccessibilityService() {
                             viewId = it.viewIdResourceName.orEmpty(),
                         )
                     } ?: FlashMode.UNKNOWN
-                    Log.d(TAG, "Flash tray picked id=${target.id} labels=${target.labels} verified=$verifiedMode desiredOn=$desiredOn")
-                    return when (verifiedMode) {
+                    val detail = "tray[${selection.trayItems.size}] -> #${selection.pickedIndex} (${selection.source}), verified=$verifiedMode"
+                    Log.d(TAG, "Flash tray picked $detail labels=${selection.target.labels} desiredOn=$desiredOn")
+
+                    // POST-TAP TORCH/AUTO SAFETY GUARD: never leave Flashlight/Torch or Auto active!
+                    if (verifiedMode == FlashMode.TORCH || verifiedMode == FlashMode.AUTO) {
+                        if (allowCorrection && verifiedBtn != null) {
+                            Log.w(TAG, "Flash landed on $verifiedMode; running corrective recovery")
+                            val reopenBounds = verifyRoot?.let { collectClickableBoundsKeys(it) } ?: preTapBounds
+                            if (clickOrTapNode(verifiedBtn)) {
+                                delay(220L)
+                                val retryRes = finishFlashToggleAfterTap(
+                                    beforeMode = verifiedMode,
+                                    desiredOn = desiredOn,
+                                    originX = originX,
+                                    originY = originY,
+                                    preTapBounds = reopenBounds,
+                                    rowTolerancePx = rowTolerancePx,
+                                    sameRowTolerancePx = sameRowTolerancePx,
+                                    isHyperOs = isHyperOs,
+                                    avoidCenterX = selection.target.centerX,
+                                    allowCorrection = false,
+                                )
+                                return retryRes.copy(debugDetail = "retry($verifiedMode) -> ${retryRes.debugDetail}")
+                            }
+                        } else if (verifiedMode == FlashMode.TORCH && verifiedBtn != null) {
+                            // Final safeguard: reopen and explicitly tap leftmost Off (index 0)
+                            val reopenBounds = verifyRoot?.let { collectClickableBoundsKeys(it) } ?: preTapBounds
+                            if (clickOrTapNode(verifiedBtn)) {
+                                delay(220L)
+                                val offRoot = runCatching { rootInActiveWindow }.getOrNull()
+                                if (offRoot != null) {
+                                    val (offCands, offMap) = collectClickableFlashCandidates(offRoot, reopenBounds)
+                                    val offSel = ShutterbeamFlashParser.selectExpandedTray(
+                                        candidates = offCands,
+                                        desiredOn = false,
+                                        originX = originX,
+                                        originY = originY,
+                                        rowTolerancePx = rowTolerancePx,
+                                        sameRowTolerancePx = sameRowTolerancePx,
+                                        isXiaomiHyperOs = isHyperOs,
+                                    )
+                                    val offNode = offSel?.let { offMap[it.target.id] }
+                                    if (offNode != null && clickOrTapNode(offNode)) {
+                                        return FlashToggleResult(FlashToggleOutcome.TURNED_OFF, "torch-kill -> #0 off")
+                                    }
+                                }
+                            }
+                            return FlashToggleResult(FlashToggleOutcome.UNAVAILABLE, "stuck on torch")
+                        }
+                    }
+
+                    val outcome = when (verifiedMode) {
                         FlashMode.ON -> FlashToggleOutcome.TURNED_ON
                         FlashMode.OFF -> FlashToggleOutcome.TURNED_OFF
                         else -> if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
                     }
+                    return FlashToggleResult(outcome, detail)
                 }
             }
 
             if (sawExpandedTray) {
-                // Tray is open (avoid falling through to cycling loop!)
                 if (attempt == 2) {
                     performGlobalAction(GLOBAL_ACTION_BACK)
-                    return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                    return FlashToggleResult(FlashToggleOutcome.UNAVAILABLE, "tray open but no On/Off match")
                 }
                 continue
             }
@@ -624,7 +716,8 @@ class RxShutterAccessibilityService : AccessibilityService() {
                         viewId = directBtn.viewIdResourceName.orEmpty(),
                     )
                     if (curMode == wantMode && curMode != beforeMode) {
-                        return if (curMode == FlashMode.ON) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                        val out = if (curMode == FlashMode.ON) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                        return FlashToggleResult(out, "direct flip -> $curMode")
                     }
                 }
             }
@@ -632,10 +725,11 @@ class RxShutterAccessibilityService : AccessibilityService() {
 
         if (sawExpandedTray) {
             performGlobalAction(GLOBAL_ACTION_BACK)
-            return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+            return FlashToggleResult(FlashToggleOutcome.UNAVAILABLE, "tray open timeout")
         }
 
-        // Phase 2: Single-button cycling fallback (ONLY when no expanded tray appeared)
+        // Phase 2: Single-button cycling fallback (ONLY when no expanded tray appeared).
+        // Loops past BOTH AUTO and TORCH to land strictly on ON or OFF.
         val initialCycleRoot = runCatching { rootInActiveWindow }.getOrNull()
         val initialCycleBtn = initialCycleRoot?.let { findFlashButtonNode(it, originX, originY) }
         if (initialCycleBtn != null) {
@@ -645,7 +739,7 @@ class RxShutterAccessibilityService : AccessibilityService() {
                 viewId = activeBtn.viewIdResourceName.orEmpty(),
             )
             var extraTaps = 0
-            while ((mode == FlashMode.AUTO || mode == FlashMode.TORCH) && extraTaps < 3) {
+            while (mode != wantMode && mode != FlashMode.UNKNOWN && extraTaps < 4) {
                 extraTaps++
                 if (!clickOrTapNode(activeBtn)) break
                 delay(200L)
@@ -655,16 +749,20 @@ class RxShutterAccessibilityService : AccessibilityService() {
                     labels = collectNodeLabels(activeBtn),
                     viewId = activeBtn.viewIdResourceName.orEmpty(),
                 )
-                if (mode == wantMode) break
             }
-            return when (mode) {
+            val outcome = when (mode) {
                 FlashMode.ON -> FlashToggleOutcome.TURNED_ON
                 FlashMode.OFF -> FlashToggleOutcome.TURNED_OFF
-                else -> if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+                FlashMode.AUTO, FlashMode.TORCH -> FlashToggleOutcome.UNAVAILABLE
+                FlashMode.UNKNOWN -> if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
             }
+            return FlashToggleResult(outcome, "cycle($extraTaps) -> $mode")
         }
 
-        return if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF
+        return FlashToggleResult(
+            outcome = if (desiredOn) FlashToggleOutcome.TURNED_ON else FlashToggleOutcome.TURNED_OFF,
+            debugDetail = "blind tap",
+        )
     }
 
     private fun collectNodeLabels(node: AccessibilityNodeInfo, maxDepth: Int = 3): List<String> {
@@ -941,14 +1039,16 @@ class RxShutterAccessibilityService : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility")
     fun showCalibrationOverlay(
         bannerText: String = "Tap the stock camera's Shutter button to save coordinates",
+        showShutterReticle: Boolean = true,
         onPicked: (isLandscape: Boolean, xFrac: Float, yFrac: Float) -> Unit,
     ) {
         mainHandler.post {
             removeCalibrationOverlay()
             val wm = getSystemService(WindowManager::class.java) ?: return@post
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
 
             val overlay = FrameLayout(this).apply {
-                setBackgroundColor(Color.argb(150, 26, 26, 26))
+                setBackgroundColor(Color.argb(120, 20, 20, 20))
             }
 
             val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -956,47 +1056,58 @@ class RxShutterAccessibilityService : AccessibilityService() {
                 style = Paint.Style.STROKE
                 strokeWidth = 5f
             }
-            val gridView = object : View(this) {
-                override fun onDraw(canvas: Canvas) {
-                    super.onDraw(canvas)
-                    val cx = width / 2f
-                    val cy = height * 0.85f
-                    canvas.drawCircle(cx, cy, 42f, guidePaint)
-                    canvas.drawLine(cx - 60f, cy, cx + 60f, cy, guidePaint)
-                    canvas.drawLine(cx, cy - 60f, cx, cy + 60f, guidePaint)
+            if (showShutterReticle) {
+                val gridView = object : View(this) {
+                    override fun onDraw(canvas: Canvas) {
+                        super.onDraw(canvas)
+                        val cx = width / 2f
+                        val cy = height * 0.85f
+                        canvas.drawCircle(cx, cy, 42f, guidePaint)
+                        canvas.drawLine(cx - 60f, cy, cx + 60f, cy, guidePaint)
+                        canvas.drawLine(cx, cy - 60f, cx, cy + 60f, guidePaint)
+                    }
                 }
+                overlay.addView(
+                    gridView,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    ),
+                )
             }
-            overlay.addView(
-                gridView,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
 
+            val pillBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(Color.parseColor("#D9A52929"))
+                setStroke((2f * density).toInt().coerceAtLeast(2), Color.WHITE)
+            }
             val banner = TextView(this).apply {
                 text = bannerText
                 setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#A52929"))
+                background = pillBg
                 textSize = 15f
                 gravity = Gravity.CENTER
-                setPadding(32, 36, 32, 36)
+                val padH = (18f * density).toInt()
+                val padV = (14f * density).toInt()
+                setPadding(padH, padV, padH, padV)
             }
-            overlay.addView(
-                banner,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP,
-                ),
-            )
+            val bannerLp = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ).apply {
+                val marginH = (24f * density).toInt()
+                setMargins(marginH, 0, marginH, 0)
+            }
+            overlay.addView(banner, bannerLp)
 
             overlay.setOnTouchListener { v, event ->
                 if (event.action == MotionEvent.ACTION_UP) {
                     val w = v.width.toFloat().coerceAtLeast(1f)
                     val h = v.height.toFloat().coerceAtLeast(1f)
-                    val xFrac = (event.rawX / w).coerceIn(0.05f, 0.95f)
-                    val yFrac = (event.rawY / h).coerceIn(0.05f, 0.95f)
+                    val xFrac = (event.rawX / w).coerceIn(0.02f, 0.98f)
+                    val yFrac = (event.rawY / h).coerceIn(0.02f, 0.98f)
                     val isLandscape = w > h
                     removeCalibrationOverlay()
                     onPicked(isLandscape, xFrac, yFrac)

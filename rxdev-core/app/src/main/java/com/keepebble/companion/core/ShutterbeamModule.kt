@@ -198,6 +198,10 @@ class ShutterbeamModule(
         handleShutterRequest(timerSec = 0, targetWatch = activeWatch)
     }
 
+    fun triggerToggleFlashFromPhone(): Job = scope.launch {
+        handleToggleFlashRequest(targetWatch = activeWatch)
+    }
+
     suspend fun launchWatchapp(): Boolean {
         if (emulatorBridgeClient?.isEnabled == true) {
             return emulatorBridgeClient.connectedWatchName.value != null
@@ -641,7 +645,7 @@ class ShutterbeamModule(
 
     private suspend fun handleToggleFlashRequest(targetWatch: WatchIdentifier?) {
         pendingShutterAbortId++
-        shutterPauseUntilMs = System.currentTimeMillis() + 2400L
+        shutterPauseUntilMs = System.currentTimeMillis() + 3200L
 
         val settings = prefs.load()
         val a11y = RxShutterAccessibilityService.instance
@@ -656,27 +660,27 @@ class ShutterbeamModule(
             return
         }
 
-        val outcome = a11y.triggerToggleFlash(settings, lastKnownFlashOn)
+        val res = a11y.triggerToggleFlash(settings, lastKnownFlashOn)
         shutterPauseUntilMs = System.currentTimeMillis() + 250L
         encoder.reset()
 
-        val (wireState, note) = when (outcome) {
+        val (wireState, note) = when (res.outcome) {
             RxShutterAccessibilityService.FlashToggleOutcome.TURNED_ON -> {
                 lastKnownFlashOn = true
-                ShutterbeamProtocol.FLASH_STATE_ON to "Flash turned ON"
+                ShutterbeamProtocol.FLASH_STATE_ON to "Flash ON · ${res.debugDetail}"
             }
             RxShutterAccessibilityService.FlashToggleOutcome.TURNED_OFF -> {
                 lastKnownFlashOn = false
-                ShutterbeamProtocol.FLASH_STATE_OFF to "Flash turned OFF"
+                ShutterbeamProtocol.FLASH_STATE_OFF to "Flash OFF · ${res.debugDetail}"
             }
             RxShutterAccessibilityService.FlashToggleOutcome.UNAVAILABLE -> {
-                ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE to "Flash btn not found"
+                ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE to "Flash btn not found · ${res.debugDetail}"
             }
         }
         _uiState.update { it.copy(lastStatusNote = note) }
         sendFlashState(
             stateCode = wireState,
-            message = if (wireState == ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE) note else null,
+            message = if (wireState == ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE) "Flash btn not found" else null,
             targetWatch = targetWatch,
         )
     }

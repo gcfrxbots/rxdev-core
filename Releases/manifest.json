@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T16:54:27Z",
+    "updatedAtUtc":  "2026-12-25T17:38:39Z",
     "core":  {
-                 "versionCode":  60,
-                 "versionName":  "2.3.5",
+                 "versionCode":  61,
+                 "versionName":  "2.3.6",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "5b672a07c719650e37d119f5103921b20a124dddbed4daa9954bc5bdaabe6266",
+                 "sha256":  "40ed1df8a219b8aeff687a7121efa77cd012e37cdb1b23a097826a4786b53e22",
                  "sizeBytes":  13922026,
-                 "notes":  "Shutterbeam HyperOS 4 flash toggle fix: reliably selects Flash On/Off from expanded flash tray instead of Automatic"
+                 "notes":  "Shutterbeam HyperOS 4 flash fix: fixed index-0 Off drop causing Flashlight/Torch, DPI-scaled tray detection, Torch/Auto guard, centered calibration banner, Test Flash button"
              },
     "companionApps":  [
 
