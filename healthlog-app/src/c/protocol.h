@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <time.h>
 
 // AppMessage dictionary keys (uint32_t) - must match HealthLogProtocol.kt
 #define HL_KEY_MSG_TYPE               1
@@ -34,8 +35,10 @@
 // Default settings (v2 enables background VitalGauge profiler by default)
 #define HL_CONFIG_VERSION             2
 #define HL_CACHE_VERSION              1
+#define HL_WEEK_VERSION               1
 #define HL_DEFAULT_ACCENT_COLOR8      0xE0  // Crimson (#AA0000)
 #define HL_DEFAULT_WINDOW_HRS         6
+#define HL_WINDOW_7D_HRS              168   // Sentinel for 7d Weekly View inside graphs
 #define HL_DEFAULT_SENSITIVITY        HL_SENS_BALANCED
 #define HL_DEFAULT_RESTING_HR         65
 #define HL_DEFAULT_BASELINE_RMSSD     45
@@ -46,6 +49,7 @@
 #define HL_SLOT_SECS                  900   // 15 minutes per slot
 #define HL_SLOT_COUNT                 96    // 24 hours = 96 * 15 min
 #define HL_CACHE_HALF                 48    // 48 * 4 B = 192 B (<= 256 B persist limit)
+#define HL_WEEK_DAYS                  7
 
 // Bucket flags (shared between cache, worker, and foreground store)
 #define HL_FLAG_HAS_HR                (1 << 0)
@@ -54,12 +58,19 @@
 #define HL_FLAG_HRV_VERIFIED          (1 << 3)
 #define HL_FLAG_ACT_DAMPENED          (1 << 4)
 
+// Daily archive record flags
+#define HL_DAY_HAS_STRESS             (1 << 0)
+#define HL_DAY_HAS_HR                 (1 << 1)
+#define HL_DAY_HAS_ACT                (1 << 2)
+#define HL_DAY_FROM_OS                (1 << 3)
+
 // Persist keys (each chunk strictly <= 200 bytes; Pebble max is 256)
 #define HL_PERSIST_CONFIG             100
 #define HL_PERSIST_BASELINE           101
 #define HL_PERSIST_HRV_META           102
 #define HL_PERSIST_LIVE_META          103
 #define HL_PERSIST_CACHE_META         104
+#define HL_PERSIST_WEEK               105   // 128 B (7-day rolling archive)
 #define HL_PERSIST_HRV_CHUNK_BASE     110  // 110..113 (4 chunks)
 #define HL_PERSIST_LIVE_CHUNK_BASE    120  // 120..121 (2 chunks)
 #define HL_PERSIST_CACHE_0            130  // slots 0..47 (192 B)
@@ -117,6 +128,28 @@ typedef struct __attribute__((packed)) {
 } HlCacheMeta;
 
 typedef struct __attribute__((packed)) {
+  uint32_t day_ymd;      // e.g. 20261224
+  uint8_t wday;          // 0=Sun..6=Sat
+  uint8_t avg_stress;
+  uint8_t max_stress;
+  uint8_t avg_hr;
+  uint8_t resting_hr;
+  uint8_t avg_activity;
+  uint8_t avg_rmssd;
+  uint8_t pct_calm;
+  uint8_t pct_high;
+  uint8_t flags;
+  uint16_t steps_x10;    // steps / 10 (max 655,350)
+  uint16_t active_min;
+} HlDayRecord;           // 18 bytes
+
+typedef struct __attribute__((packed)) {
+  uint8_t version;
+  uint8_t reserved;
+  HlDayRecord days[HL_WEEK_DAYS]; // days[0] = 6 days ago .. days[6] = today
+} HlWeekArchive;                  // 128 bytes (<= 256 B persist limit)
+
+typedef struct __attribute__((packed)) {
   uint8_t version;
   uint8_t write_idx;  // 0..HL_HRV_MAX_ENTRIES-1
   uint8_t count;      // 0..HL_HRV_MAX_ENTRIES
@@ -169,10 +202,32 @@ static inline int32_t hl_clamp32(int32_t v, int32_t lo, int32_t hi) {
 }
 
 static inline uint8_t hl_clamp_window_hrs(uint8_t hrs) {
+  if (hrs >= 100) return HL_WINDOW_7D_HRS;
   if (hrs <= 3) return 3;
   if (hrs <= 6) return 6;
   if (hrs <= 12) return 12;
   return 24;
+}
+
+static inline uint32_t hl_ymd_from_tm(const struct tm *t) {
+  if (!t) return 0;
+  return (uint32_t)(t->tm_year + 1900) * 10000U +
+         (uint32_t)(t->tm_mon + 1) * 100U +
+         (uint32_t)t->tm_mday;
+}
+
+// Pure integer Gregorian YYYYMMDD -> days since Unix epoch (no libc TZ quirks)
+static inline int32_t hl_ymd_to_daynum(uint32_t ymd) {
+  int32_t y = (int32_t)(ymd / 10000U);
+  int32_t m = (int32_t)((ymd / 100U) % 100U);
+  int32_t d = (int32_t)(ymd % 100U);
+  if (y < 1970 || m < 1 || m > 12 || d < 1 || d > 31) return -1;
+  y -= (m <= 2) ? 1 : 0;
+  int32_t era = (y >= 0 ? y : y - 399) / 400;
+  int32_t yoe = y - era * 400;
+  int32_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  int32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
 }
 
 static inline uint8_t hl_clamp_cooldown_min(uint8_t mins) {

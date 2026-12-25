@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T02:10:20Z",
+    "updatedAtUtc":  "2026-12-25T03:14:44Z",
     "core":  {
-                 "versionCode":  57,
-                 "versionName":  "2.3.2",
+                 "versionCode":  58,
+                 "versionName":  "2.3.3",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "6fd06ad26ccd2a23f419abbee40d6085d21fddfd8b782ff9a514e0ba50c9ddc5",
+                 "sha256":  "b38d8d275046d948c12836672f8f1a0fe152ee84b2c94a3dea227e070765a3a4",
                  "sizeBytes":  13889258,
-                 "notes":  "HealthLog v1.2.2 larger full-width graph \u0026 slimmer header"
+                 "notes":  "HealthLog v1.3.0: Daily/Weekly summaries, 7d Weekly View \u0026 weekly baseline deltas"
              },
     "companionApps":  [
 
@@ -65,15 +65,15 @@
                           "id":  "healthlog",
                           "name":  "HealthLog",
                           "watchappUuid":  "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
-                          "version":  "1.2.2",
+                          "version":  "1.3.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "healthlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
-                          "sha256":  "a96d1bf0298c7e86c6092e722ef01c446345174e49fee144c4ee7926877f0230",
-                          "sizeBytes":  32934,
-                          "notes":  "HealthLog v1.2.2: removed left bar, slimmer header, larger full-width graph card"
+                          "sha256":  "78683f2d3dc1e2ccb545cf383fb788bf67cc12e6bcdf44ce17cc86b888aa1afc",
+                          "sizeBytes":  44398,
+                          "notes":  "HealthLog v1.3.0: Daily Summary, Weekly Summary, 7d Weekly View on all graphs, and 7-day weekly baseline + percentage delta factors"
                       }
                   ]
 }

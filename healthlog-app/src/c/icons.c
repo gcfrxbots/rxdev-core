@@ -288,3 +288,80 @@ void hl_draw_empty_doodle(GContext *ctx, int16_t cx, int16_t cy, GColor accent) 
   graphics_fill_circle(ctx, GPoint(cx - 27, cy), 3);
   graphics_fill_circle(ctx, GPoint(cx + 27, cy), 3);
 }
+
+void hl_draw_page_icon(GContext *ctx, HlPageType page, int16_t cx, int16_t cy,
+                       int16_t r, GColor stroke, GColor fill, GColor accent,
+                       uint8_t micro_pct, uint8_t stress_val) {
+  if (page <= HL_PAGE_ACTIVITY) {
+    hl_draw_graph_icon(ctx, (HlGraphType)page, cx, cy, r, stroke, fill, accent,
+                       micro_pct, stress_val);
+    return;
+  }
+
+  // Playful Geometric Anticipation dot seed
+  if (r < 6) {
+    graphics_context_set_fill_color(ctx, stroke);
+    graphics_fill_circle(ctx, GPoint(cx, cy), (uint16_t)((r < 2) ? 2 : r));
+    if (r >= 4) {
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_circle(ctx, GPoint(cx, cy), (uint16_t)(r - 2));
+    }
+    return;
+  }
+
+  graphics_context_set_antialiased(ctx, true);
+
+  if (page == HL_PAGE_DAILY) {
+    // Chunky minimalist sun/day medallion + staggered ray micro-pops
+    int16_t core = (int16_t)((r * 62) / 100);
+    if (core < 4) core = 4;
+    if (micro_pct > 25) {
+      int16_t r0 = (int16_t)(core + 2);
+      int16_t r1 = (int16_t)(core + ((micro_pct > 65) ? 5 : 3));
+      graphics_context_set_stroke_color(ctx, fill);
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_line(ctx, GPoint(cx, cy - r0), GPoint(cx, cy - r1));
+      graphics_draw_line(ctx, GPoint(cx, cy + r0), GPoint(cx, cy + r1));
+      graphics_draw_line(ctx, GPoint(cx - r0, cy), GPoint(cx - r1, cy));
+      graphics_draw_line(ctx, GPoint(cx + r0, cy), GPoint(cx + r1, cy));
+      if (micro_pct > 60) {
+        int16_t d0 = (int16_t)((r0 * 72) / 100);
+        int16_t d1 = (int16_t)((r1 * 72) / 100);
+        graphics_draw_line(ctx, GPoint(cx - d0, cy - d0), GPoint(cx - d1, cy - d1));
+        graphics_draw_line(ctx, GPoint(cx + d0, cy - d0), GPoint(cx + d1, cy - d1));
+        graphics_draw_line(ctx, GPoint(cx - d0, cy + d0), GPoint(cx - d1, cy + d1));
+        graphics_draw_line(ctx, GPoint(cx + d0, cy + d0), GPoint(cx + d1, cy + d1));
+      }
+    }
+    graphics_context_set_fill_color(ctx, stroke);
+    graphics_fill_circle(ctx, GPoint(cx, cy), (uint16_t)(core + 2));
+    graphics_context_set_fill_color(ctx, fill);
+    graphics_fill_circle(ctx, GPoint(cx, cy), (uint16_t)core);
+    graphics_context_set_fill_color(ctx, accent);
+    graphics_fill_circle(ctx, GPoint(cx, cy), (uint16_t)((core > 4) ? 3 : 2));
+  } else {
+    // HL_PAGE_WEEKLY: Chunky 3-bar chart doodle + sparkle micro-pop
+    int16_t bw = (int16_t)((r * 46) / 100);
+    if (bw < 4) bw = 4;
+    int16_t gap = 2;
+    int16_t total_w = (int16_t)(bw * 3 + gap * 2);
+    int16_t x0 = (int16_t)(cx - total_w / 2);
+    int16_t bot = (int16_t)(cy + (r * 78) / 100);
+    int16_t hs[3] = {
+      (int16_t)((r * 72) / 100),
+      (int16_t)((r * 145) / 100),
+      (int16_t)((r * 108) / 100),
+    };
+    for (int i = 0; i < 3; i++) {
+      GRect bar = GRect(x0 + i * (bw + gap), bot - hs[i], bw, hs[i]);
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_rect(ctx, bar, 2, GCornersTop);
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_round_rect(ctx, bar, 2);
+    }
+    if (micro_pct > 35) {
+      hl_draw_sparkle(ctx, (int16_t)(cx + r - 1), (int16_t)(cy - r + 3), (micro_pct > 75) ? 2 : 1, fill);
+    }
+  }
+}

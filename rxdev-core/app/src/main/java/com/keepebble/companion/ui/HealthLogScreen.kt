@@ -327,7 +327,7 @@ fun HealthLogScreen(
                                 FilterChip(
                                     selected = sel,
                                     onClick = { onWindowHoursChange(hrs) },
-                                    label = { Text("${hrs}h") },
+                                    label = { Text(HealthLogProtocol.windowLabel(hrs)) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = chosenAccent,
                                         selectedLabelColor = chosenAccentFg,

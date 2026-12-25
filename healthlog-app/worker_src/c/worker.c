@@ -141,6 +141,76 @@ static void cache_write_slot(uint32_t now_ts, uint8_t hr_bpm, uint8_t act_val,
   persist_write_data(HL_PERSIST_CACHE_META, &meta, sizeof(meta));
 }
 
+// Maintains today's entry in the 128-byte 7-day rolling archive (stack local — low worker RAM!).
+static void week_update_today(uint32_t now_ts, uint8_t avg_hr, uint8_t rest_hr,
+                              uint8_t act_val, uint8_t stress_val, uint8_t rmssd_ms) {
+  time_t ts = (time_t)now_ts;
+  struct tm *lt = localtime(&ts);
+  if (!lt) return;
+  uint32_t today_ymd = hl_ymd_from_tm(lt);
+  uint8_t today_wday = (uint8_t)lt->tm_wday;
+  int32_t today_dn = hl_ymd_to_daynum(today_ymd);
+  if (today_dn < 0) return;
+
+  HlWeekArchive wk;
+  memset(&wk, 0, sizeof(wk));
+  bool ok = persist_exists(HL_PERSIST_WEEK) &&
+            persist_read_data(HL_PERSIST_WEEK, &wk, sizeof(wk)) == (int)sizeof(wk) &&
+            wk.version == HL_WEEK_VERSION;
+  if (!ok) {
+    wk.version = HL_WEEK_VERSION;
+    wk.reserved = 0;
+    wk.days[HL_WEEK_DAYS - 1].day_ymd = today_ymd;
+    wk.days[HL_WEEK_DAYS - 1].wday = today_wday;
+  } else if (wk.days[HL_WEEK_DAYS - 1].day_ymd != today_ymd) {
+    int32_t prev_dn = hl_ymd_to_daynum(wk.days[HL_WEEK_DAYS - 1].day_ymd);
+    int32_t gap = (prev_dn >= 0) ? (today_dn - prev_dn) : HL_WEEK_DAYS;
+    if (gap <= 0 || gap >= HL_WEEK_DAYS) {
+      memset(wk.days, 0, sizeof(wk.days));
+    } else {
+      for (int i = 0; i < HL_WEEK_DAYS - gap; i++) {
+        wk.days[i] = wk.days[i + gap];
+      }
+      for (int i = HL_WEEK_DAYS - gap; i < HL_WEEK_DAYS; i++) {
+        memset(&wk.days[i], 0, sizeof(HlDayRecord));
+      }
+    }
+    wk.days[HL_WEEK_DAYS - 1].day_ymd = today_ymd;
+    wk.days[HL_WEEK_DAYS - 1].wday = today_wday;
+  }
+
+  HlDayRecord *td = &wk.days[HL_WEEK_DAYS - 1];
+  td->wday = today_wday;
+  if (stress_val > 0) {
+    if (td->flags & HL_DAY_HAS_STRESS) td->avg_stress = (uint8_t)((td->avg_stress * 3 + stress_val) / 4);
+    else td->avg_stress = stress_val;
+    if (stress_val > td->max_stress) td->max_stress = stress_val;
+    td->flags |= HL_DAY_HAS_STRESS;
+  }
+  if (avg_hr >= 40 && avg_hr <= 220) {
+    if (td->flags & HL_DAY_HAS_HR) td->avg_hr = (uint8_t)((td->avg_hr * 3 + avg_hr) / 4);
+    else td->avg_hr = avg_hr;
+    td->flags |= HL_DAY_HAS_HR;
+  }
+  if (rest_hr >= 40 && rest_hr <= 120) {
+    td->resting_hr = rest_hr;
+  }
+  if (act_val > 0 || !(td->flags & HL_DAY_HAS_ACT)) {
+    if (td->flags & HL_DAY_HAS_ACT) td->avg_activity = (uint8_t)((td->avg_activity * 3 + act_val) / 4);
+    else td->avg_activity = act_val;
+    td->flags |= HL_DAY_HAS_ACT;
+  }
+  if (rmssd_ms >= 10 && rmssd_ms <= 150) {
+    td->avg_rmssd = (td->avg_rmssd > 0) ? (uint8_t)((td->avg_rmssd * 3 + rmssd_ms) / 4) : rmssd_ms;
+  }
+  int32_t steps = health_service_sum_today(HealthMetricStepCount);
+  if (steps >= 0) td->steps_x10 = (uint16_t)hl_clamp32(steps / 10, 0, 65535);
+  int32_t act_sec = health_service_sum_today(HealthMetricActiveSeconds);
+  if (act_sec >= 0) td->active_min = (uint16_t)hl_clamp32(act_sec / 60, 0, 1440);
+
+  persist_write_data(HL_PERSIST_WEEK, &wk, sizeof(wk));
+}
+
 static void append_hrv_entry(const HrvLogEntry *entry) {
   HrvLogMeta meta = { .version = HL_CONFIG_VERSION, .write_idx = 0, .count = 0, .reserved = 0 };
   if (persist_exists(HL_PERSIST_HRV_META)) {
@@ -204,6 +274,7 @@ static void stop_scan_and_save(void) {
   };
   append_hrv_entry(&entry);
   cache_write_slot((uint32_t)now, hr_use, 0, stress, HL_FLAG_HAS_STRESS | HL_FLAG_HRV_VERIFIED, true);
+  week_update_today((uint32_t)now, hr_use, rest_hr, 0, stress, (uint8_t)rmssd);
 
   bl.last_scan_ts = (uint32_t)now;
   bl.last_verified_stress = stress;
@@ -330,6 +401,7 @@ static void worker_tick_cb(struct tm *tick_time, TimeUnits units_changed) {
 
   // Persist current 15-min profile slot so opening the watchapp is instant
   cache_write_slot((uint32_t)now, avg_hr, act_val, est_stress, add_flags, false);
+  week_update_today((uint32_t)now, avg_hr, rest_hr, act_val, est_stress, 0);
 
   // VitalGauge hybrid 60s HRV variance scan trigger (stationary only!)
   if (avg_hr < 40 || avg_steps > 4 || avg_vmc >= 350) return;

@@ -21,6 +21,9 @@ class HealthLogProtocolTest {
         assertEquals(6, HealthLogProtocol.clampWindowHours(5))
         assertEquals(12, HealthLogProtocol.clampWindowHours(9))
         assertEquals(24, HealthLogProtocol.clampWindowHours(48))
+        assertEquals(HealthLogProtocol.WINDOW_7D_HRS, HealthLogProtocol.clampWindowHours(168))
+        assertEquals("7d", HealthLogProtocol.windowLabel(168))
+        assertEquals("6h", HealthLogProtocol.windowLabel(6))
 
         assertEquals(0, HealthLogProtocol.clampRestingHrOverride(0))
         assertEquals(45, HealthLogProtocol.clampRestingHrOverride(30))

@@ -38,7 +38,8 @@ object HealthLogProtocol {
     const val SENSITIVITY_BALANCED = 1
     const val SENSITIVITY_SENSITIVE = 2
 
-    val VALID_WINDOWS_HRS: List<Int> = listOf(3, 6, 12, 24)
+    const val WINDOW_7D_HRS = 168
+    val VALID_WINDOWS_HRS: List<Int> = listOf(3, 6, 12, 24, WINDOW_7D_HRS)
     val VALID_COOLDOWNS_MIN: List<Int> = listOf(15, 30, 60)
 
     const val DEFAULT_WINDOW_HRS = 6
@@ -53,11 +54,14 @@ object HealthLogProtocol {
     const val RMSSD_MAX = 100
 
     fun clampWindowHours(hours: Int): Int = when {
+        hours >= 100 -> WINDOW_7D_HRS
         hours <= 3 -> 3
         hours <= 6 -> 6
         hours <= 12 -> 12
         else -> 24
     }
+
+    fun windowLabel(hours: Int): String = if (hours >= 100) "7d" else "${hours}h"
 
     fun clampSensitivity(level: Int): Int =
         if (level in SENSITIVITY_CALM..SENSITIVITY_SENSITIVE) level else SENSITIVITY_BALANCED
