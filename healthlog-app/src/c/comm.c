@@ -72,7 +72,7 @@ static void on_inbox_received(DictionaryIterator *iter, void *context) {
   if (t) cfg->hrv_scan_cooldown_min = hl_clamp_cooldown_min(t->value->uint8);
 
   hl_config_save(cfg);
-  hl_store_refresh();
+  hl_store_recompute_stress_from_ram();
 
   if (cfg->bg_worker_enabled != prev_worker) {
     reconcile_worker(cfg->bg_worker_enabled != 0);

@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-24T22:18:01Z",
+    "updatedAtUtc":  "2026-12-25T00:59:09Z",
     "core":  {
-                 "versionCode":  55,
-                 "versionName":  "2.3.0",
+                 "versionCode":  56,
+                 "versionName":  "2.3.1",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "abd9b6a2d0f6c4152f4aa1993c6b9bf678a9758f60c2f34a9f17236c84b39815",
+                 "sha256":  "eb2fc279f70825cba6661af8f1deb6dd0f01e9832b6160072a1ff166ec7538ae",
                  "sizeBytes":  13889258,
-                 "notes":  "Add HealthLog module, settings \u0026 updater support"
+                 "notes":  "HealthLog v1.1.0 instant-load \u0026 default VitalGauge background profiler"
              },
     "companionApps":  [
 
@@ -65,15 +65,15 @@
                           "id":  "healthlog",
                           "name":  "HealthLog",
                           "watchappUuid":  "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
-                          "version":  "1.0.0",
+                          "version":  "1.1.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "healthlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
-                          "sha256":  "57e82eb8e9765fdc8bfab27b2d267a82ae36d97fbfbd716ca309f49d2df97e71",
-                          "sizeBytes":  26665,
-                          "notes":  "Initial HealthLog v1.0.0: VitalGauge-style HRV stress, heart rate \u0026 activity graphs with outlier timestamps and touch scrubbing"
+                          "sha256":  "87bccb1210c2ab7ad378848f54513df1a5effa3c56946d833b2bcc320c803302",
+                          "sizeBytes":  30422,
+                          "notes":  "HealthLog v1.1.0: instant startup via 96-slot background cache, smoother fewer-point curves, default VitalGauge background HRV worker"
                       }
                   ]
 }

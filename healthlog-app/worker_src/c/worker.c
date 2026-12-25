@@ -21,7 +21,10 @@ static void read_config(HealthLogConfig *cfg) {
     return;
   }
   cfg->version = HL_CONFIG_VERSION;
+  cfg->accent_color8 = HL_DEFAULT_ACCENT_COLOR8;
+  cfg->default_window_hrs = HL_DEFAULT_WINDOW_HRS;
   cfg->sensitivity = HL_DEFAULT_SENSITIVITY;
+  cfg->bg_worker_enabled = HL_DEFAULT_BG_WORKER_ENABLED;
   cfg->hrv_scan_cooldown_min = HL_DEFAULT_COOLDOWN_MIN;
 }
 
@@ -30,13 +33,112 @@ static void read_baseline(HealthLogBaseline *bl) {
   if (persist_exists(HL_PERSIST_BASELINE) &&
       persist_read_data(HL_PERSIST_BASELINE, bl, sizeof(*bl)) == (int)sizeof(*bl) &&
       bl->version == HL_CONFIG_VERSION) {
-    if (bl->resting_hr_bpm < 40) bl->resting_hr_bpm = HL_DEFAULT_RESTING_HR;
-    if (bl->baseline_rmssd_ms < 15) bl->baseline_rmssd_ms = HL_DEFAULT_BASELINE_RMSSD;
+    if (bl->resting_hr_bpm < 40 || bl->resting_hr_bpm > 120) bl->resting_hr_bpm = HL_DEFAULT_RESTING_HR;
+    if (bl->baseline_rmssd_ms < 15 || bl->baseline_rmssd_ms > 150) bl->baseline_rmssd_ms = HL_DEFAULT_BASELINE_RMSSD;
     return;
   }
   bl->version = HL_CONFIG_VERSION;
   bl->resting_hr_bpm = HL_DEFAULT_RESTING_HR;
   bl->baseline_rmssd_ms = HL_DEFAULT_BASELINE_RMSSD;
+}
+
+static void clear_cache_half(uint32_t pkey) {
+  HlCacheSlot half[HL_CACHE_HALF];
+  memset(half, 0, sizeof(half));
+  persist_write_data(pkey, half, sizeof(half));
+}
+
+// Updates 1 slot in the 96-slot circular 15-min profile cache using only 192 B stack RAM.
+static void cache_write_slot(uint32_t now_ts, uint8_t hr_bpm, uint8_t act_val,
+                             uint8_t stress_val, uint8_t add_flags, bool is_hrv_verified) {
+  uint32_t cur_epoch = now_ts / HL_SLOT_SECS;
+  HlCacheMeta meta;
+  memset(&meta, 0, sizeof(meta));
+  bool have_meta = persist_exists(HL_PERSIST_CACHE_META) &&
+                   persist_read_data(HL_PERSIST_CACHE_META, &meta, sizeof(meta)) == (int)sizeof(meta) &&
+                   meta.version == HL_CACHE_VERSION;
+
+  if (!have_meta || cur_epoch < meta.end_epoch || (cur_epoch - meta.end_epoch) >= HL_SLOT_COUNT) {
+    clear_cache_half(HL_PERSIST_CACHE_0);
+    clear_cache_half(HL_PERSIST_CACHE_1);
+    meta.version = HL_CACHE_VERSION;
+    meta.reserved = 0;
+    meta.populated_cnt = 0;
+    meta.end_epoch = cur_epoch;
+    meta.last_backfill_ts = 0;
+  } else if (cur_epoch > meta.end_epoch) {
+    uint32_t gap = cur_epoch - meta.end_epoch;
+    HlCacheSlot half0[HL_CACHE_HALF];
+    HlCacheSlot half1[HL_CACHE_HALF];
+    bool dirty0 = false, dirty1 = false;
+    bool loaded0 = false, loaded1 = false;
+
+    for (uint32_t g = 1; g <= gap; g++) {
+      uint32_t slot = (meta.end_epoch + g) % HL_SLOT_COUNT;
+      if (slot < HL_CACHE_HALF) {
+        if (!loaded0) {
+          memset(half0, 0, sizeof(half0));
+          if (persist_exists(HL_PERSIST_CACHE_0)) persist_read_data(HL_PERSIST_CACHE_0, half0, sizeof(half0));
+          loaded0 = true;
+        }
+        memset(&half0[slot], 0, sizeof(HlCacheSlot));
+        dirty0 = true;
+      } else {
+        if (!loaded1) {
+          memset(half1, 0, sizeof(half1));
+          if (persist_exists(HL_PERSIST_CACHE_1)) persist_read_data(HL_PERSIST_CACHE_1, half1, sizeof(half1));
+          loaded1 = true;
+        }
+        memset(&half1[slot - HL_CACHE_HALF], 0, sizeof(HlCacheSlot));
+        dirty1 = true;
+      }
+    }
+    if (dirty0) persist_write_data(HL_PERSIST_CACHE_0, half0, sizeof(half0));
+    if (dirty1) persist_write_data(HL_PERSIST_CACHE_1, half1, sizeof(half1));
+    meta.end_epoch = cur_epoch;
+  }
+
+  uint32_t slot_idx = cur_epoch % HL_SLOT_COUNT;
+  uint32_t pkey = (slot_idx < HL_CACHE_HALF) ? HL_PERSIST_CACHE_0 : HL_PERSIST_CACHE_1;
+  uint32_t local_idx = (slot_idx < HL_CACHE_HALF) ? slot_idx : (slot_idx - HL_CACHE_HALF);
+
+  HlCacheSlot half[HL_CACHE_HALF];
+  memset(half, 0, sizeof(half));
+  if (persist_exists(pkey)) {
+    persist_read_data(pkey, half, sizeof(half));
+  }
+  HlCacheSlot *s = &half[local_idx];
+  bool was_empty = (s->flags == 0);
+
+  if (act_val > 0 || (add_flags & HL_FLAG_HAS_ACT)) {
+    if (s->flags & HL_FLAG_HAS_ACT) s->activity = (uint8_t)((s->activity + act_val) / 2);
+    else s->activity = act_val;
+    s->flags |= HL_FLAG_HAS_ACT;
+  }
+  if (hr_bpm >= 40 && hr_bpm <= 220) {
+    if (s->flags & HL_FLAG_HAS_HR) s->hr = (uint8_t)((s->hr + hr_bpm) / 2);
+    else s->hr = hr_bpm;
+    s->flags |= HL_FLAG_HAS_HR;
+  }
+  if (stress_val > 0) {
+    if (is_hrv_verified) {
+      s->stress = stress_val;
+      s->flags |= (HL_FLAG_HAS_STRESS | HL_FLAG_HRV_VERIFIED);
+    } else if (!(s->flags & HL_FLAG_HRV_VERIFIED)) {
+      if (s->flags & HL_FLAG_HAS_STRESS) s->stress = (uint8_t)((s->stress + stress_val) / 2);
+      else s->stress = stress_val;
+      s->flags |= HL_FLAG_HAS_STRESS;
+    }
+  }
+  if (add_flags & HL_FLAG_ACT_DAMPENED) {
+    s->flags |= HL_FLAG_ACT_DAMPENED;
+  }
+  if (was_empty && s->flags != 0 && meta.populated_cnt < HL_SLOT_COUNT) {
+    meta.populated_cnt++;
+  }
+
+  persist_write_data(pkey, half, sizeof(half));
+  persist_write_data(HL_PERSIST_CACHE_META, &meta, sizeof(meta));
 }
 
 static void append_hrv_entry(const HrvLogEntry *entry) {
@@ -101,6 +203,7 @@ static void stop_scan_and_save(void) {
                        (s_scan_is_baseline ? HL_ENTRY_FLAG_BASELINE_CAL : 0)),
   };
   append_hrv_entry(&entry);
+  cache_write_slot((uint32_t)now, hr_use, 0, stress, HL_FLAG_HAS_STRESS | HL_FLAG_HRV_VERIFIED, true);
 
   bl.last_scan_ts = (uint32_t)now;
   bl.last_verified_stress = stress;
@@ -168,35 +271,74 @@ static void worker_tick_cb(struct tm *tick_time, TimeUnits units_changed) {
   HealthLogBaseline bl;
   read_baseline(&bl);
   time_t now = time(NULL);
+
+  // Single lightweight 5-minute history read (keeps worker fast & battery-friendly)
+  HealthMinuteData buf[5];
+  time_t t0 = now - 300;
+  time_t t1 = now;
+  uint32_t got = health_service_get_minute_history(buf, 5, &t0, &t1);
+  if (got == 0) return;
+
+  uint32_t steps_sum = 0, vmc_sum = 0, hr_sum = 0, hr_cnt = 0;
+  uint32_t valid_mins = 0, diff_sum = 0, diff_cnt = 0;
+  uint8_t prev_hr = 0;
+  for (uint32_t i = 0; i < got; i++) {
+    if (buf[i].is_invalid) continue;
+    valid_mins++;
+    steps_sum += buf[i].steps;
+    vmc_sum += buf[i].vmc;
+    uint8_t bpm = buf[i].heart_rate_bpm;
+    if (bpm >= 40 && bpm <= 220) {
+      hr_sum += bpm;
+      hr_cnt++;
+      if (prev_hr > 0) {
+        diff_sum += (uint32_t)abs((int)bpm - (int)prev_hr);
+        diff_cnt++;
+      }
+      prev_hr = bpm;
+    }
+  }
+  if (valid_mins == 0) return;
+
+  uint8_t avg_steps = (uint8_t)(steps_sum / valid_mins);
+  uint16_t avg_vmc = (uint16_t)(vmc_sum / valid_mins);
+  uint8_t act_val = hl_compute_activity_score(steps_sum, vmc_sum, (uint16_t)valid_mins);
+
+  uint8_t avg_hr = (hr_cnt > 0) ? (uint8_t)(hr_sum / hr_cnt) : 0;
+  uint8_t avg_delta = (diff_cnt > 0) ? (uint8_t)(diff_sum / diff_cnt) : 0;
+  uint8_t rest_hr = (cfg.resting_hr_override >= 45 && cfg.resting_hr_override <= 95)
+                        ? cfg.resting_hr_override : bl.resting_hr_bpm;
+
+  uint8_t est_stress = 0;
+  uint8_t add_flags = HL_FLAG_HAS_ACT;
+  if (avg_hr >= 40) {
+    bool dampened = false;
+    est_stress = hl_compute_hr_stress_est(avg_hr, act_val, avg_delta,
+                                          rest_hr, cfg.sensitivity, &dampened);
+    add_flags |= HL_FLAG_HAS_HR | HL_FLAG_HAS_STRESS;
+    if (dampened) add_flags |= HL_FLAG_ACT_DAMPENED;
+
+    // Gentle resting HR baseline adaptation during calm stationary minutes
+    if (cfg.resting_hr_override == 0 && avg_steps <= 2 && avg_vmc < 250 &&
+        avg_hr >= 42 && avg_hr <= 105 && avg_hr < (uint8_t)(bl.resting_hr_bpm + 4)) {
+      bl.resting_hr_bpm = (uint8_t)((bl.resting_hr_bpm * 7 + avg_hr) / 8);
+      if (bl.cal_samples < 60000) bl.cal_samples++;
+      persist_write_data(HL_PERSIST_BASELINE, &bl, sizeof(bl));
+      rest_hr = bl.resting_hr_bpm;
+    }
+  }
+
+  // Persist current 15-min profile slot so opening the watchapp is instant
+  cache_write_slot((uint32_t)now, avg_hr, act_val, est_stress, add_flags, false);
+
+  // VitalGauge hybrid 60s HRV variance scan trigger (stationary only!)
+  if (avg_hr < 40 || avg_steps > 4 || avg_vmc >= 350) return;
+
   uint32_t cooldown_sec = (uint32_t)hl_clamp_cooldown_min(cfg.hrv_scan_cooldown_min) * 60;
   if (bl.last_scan_ts > 0 && (uint32_t)(now - (time_t)bl.last_scan_ts) < cooldown_sec) {
     return;
   }
 
-  HealthMinuteData buf[3];
-  time_t t0 = now - 180;
-  time_t t1 = now;
-  uint32_t got = health_service_get_minute_history(buf, 3, &t0, &t1);
-  if (got == 0) return;
-
-  uint32_t steps_sum = 0, vmc_sum = 0, hr_sum = 0, hr_cnt = 0;
-  for (uint32_t i = 0; i < got; i++) {
-    if (buf[i].is_invalid) continue;
-    steps_sum += buf[i].steps;
-    vmc_sum += buf[i].vmc;
-    if (buf[i].heart_rate_bpm >= 40 && buf[i].heart_rate_bpm <= 200) {
-      hr_sum += buf[i].heart_rate_bpm;
-      hr_cnt++;
-    }
-  }
-  if (hr_cnt == 0) return;
-  uint8_t avg_steps = (uint8_t)(steps_sum / got);
-  uint16_t avg_vmc = (uint16_t)(vmc_sum / got);
-  if (avg_steps > 4 || avg_vmc >= 350) return; // Not stationary
-
-  uint8_t avg_hr = (uint8_t)(hr_sum / hr_cnt);
-  uint8_t rest_hr = (cfg.resting_hr_override >= 45 && cfg.resting_hr_override <= 95)
-                        ? cfg.resting_hr_override : bl.resting_hr_bpm;
   int16_t anomaly_delta = (cfg.sensitivity == HL_SENS_CALM) ? 16 :
                           (cfg.sensitivity == HL_SENS_SENSITIVE) ? 9 : 12;
 

@@ -7,43 +7,12 @@ static HealthLogConfig s_config;
 static HealthLogBaseline s_baseline;
 static HlDataStore s_store;
 
-static uint8_t compute_hr_stress_est(uint8_t hr_bpm, uint8_t activity, uint8_t avg_delta,
-                                     uint8_t resting_hr, uint8_t sensitivity, bool *out_dampened) {
-  if (resting_hr < 40) resting_hr = HL_DEFAULT_RESTING_HR;
-  int32_t expected_hr = (int32_t)resting_hr + ((int32_t)activity * 45) / 100;
-  int32_t excess_hr = (int32_t)hr_bpm - expected_hr;
-  int32_t base = 18 + (excess_hr * 24) / 10;
-
-  // Stationary beat-to-beat instability heuristic (proxy for reduced vagal tone)
-  if (activity < 30 && avg_delta > 0) {
-    if (avg_delta >= 7) base += 8;
-    else if (avg_delta >= 4) base += 4;
-    else if (avg_delta <= 1 && excess_hr <= 2) base -= 4;
-  }
-
-  bool dampened = false;
-  if (activity >= 55) {
-    base = (base * 45 + 22 * 55) / 100;
-    dampened = true;
-  }
-  if (out_dampened) *out_dampened = dampened;
-
-  int32_t scale = (sensitivity == HL_SENS_CALM) ? 85 :
-                  (sensitivity == HL_SENS_SENSITIVE) ? 118 : 100;
-  base = (base * scale) / 100;
-  return (uint8_t)hl_clamp32(base, 1, 100);
-}
-
-static uint8_t compute_activity_score(uint32_t total_steps, uint32_t total_vmc, uint16_t minutes) {
-  if (minutes == 0) return 0;
-  uint32_t avg_steps = total_steps / minutes;
-  uint32_t avg_vmc = total_vmc / minutes;
-  int32_t score = (int32_t)((avg_steps * 55) / 60 + (avg_vmc * 45) / 1800);
-  if (score == 0 && (total_steps > 0 || total_vmc > 60)) {
-    score = 2;
-  }
-  return (uint8_t)hl_clamp32(score, 0, 100);
-}
+// Incremental backfill state (walks newest-first: hour 0 = current hour .. 23)
+static uint8_t s_backfill_hour = 0;
+static bool s_backfill_active = false;
+static bool s_cache_dirty = false;
+static uint8_t s_rest_hist[100];
+static uint16_t s_rest_total = 0;
 
 void hl_config_load(HealthLogConfig *cfg) {
   memset(cfg, 0, sizeof(*cfg));
@@ -62,7 +31,7 @@ void hl_config_load(HealthLogConfig *cfg) {
   cfg->sensitivity = HL_DEFAULT_SENSITIVITY;
   cfg->resting_hr_override = 0;
   cfg->baseline_rmssd_override = 0;
-  cfg->bg_worker_enabled = 0;
+  cfg->bg_worker_enabled = HL_DEFAULT_BG_WORKER_ENABLED;
   cfg->hrv_scan_cooldown_min = HL_DEFAULT_COOLDOWN_MIN;
 }
 
@@ -91,13 +60,6 @@ void hl_baseline_save(const HealthLogBaseline *bl) {
   persist_write_data(HL_PERSIST_BASELINE, bl, sizeof(*bl));
 }
 
-void hl_store_init(void) {
-  hl_config_load(&s_config);
-  hl_baseline_load(&s_baseline);
-  memset(&s_store, 0, sizeof(s_store));
-  hl_store_refresh();
-}
-
 HlDataStore *hl_store_get(void) {
   return &s_store;
 }
@@ -108,6 +70,67 @@ HealthLogConfig *hl_config_get(void) {
 
 HealthLogBaseline *hl_baseline_get(void) {
   return &s_baseline;
+}
+
+static int16_t ts_to_bucket(time_t ts, time_t end_time) {
+  time_t start_time = end_time - (time_t)HL_BUCKET_COUNT * HL_BUCKET_SECS;
+  if (ts < start_time || ts >= end_time) return -1;
+  int32_t b = (int32_t)((ts - start_time) / HL_BUCKET_SECS);
+  if (b < 0 || b >= HL_BUCKET_COUNT) return -1;
+  return (int16_t)b;
+}
+
+static void refresh_effective_baselines(void) {
+  s_store.effective_resting_hr = (s_config.resting_hr_override >= 45 && s_config.resting_hr_override <= 95)
+                                     ? s_config.resting_hr_override
+                                     : s_baseline.resting_hr_bpm;
+  s_store.effective_baseline_rmssd = (s_config.baseline_rmssd_override >= 20 && s_config.baseline_rmssd_override <= 100)
+                                         ? s_config.baseline_rmssd_override
+                                         : s_baseline.baseline_rmssd_ms;
+}
+
+static void recompute_summary_flags(void) {
+  s_store.has_any_stress = false;
+  s_store.has_any_hr = false;
+  s_store.has_any_activity = false;
+
+  int16_t last_hr = -1, last_stress = -1, last_act = -1;
+  bool last_verified = false;
+  for (int16_t i = 0; i < HL_BUCKET_COUNT; i++) {
+    uint8_t f = s_store.flags[i];
+    if (f & HL_FLAG_HAS_HR) {
+      s_store.has_any_hr = true;
+      last_hr = i;
+    }
+    if (f & HL_FLAG_HAS_STRESS) {
+      s_store.has_any_stress = true;
+      last_stress = i;
+      last_verified = (f & HL_FLAG_HRV_VERIFIED) != 0;
+    }
+    if (f & HL_FLAG_HAS_ACT) {
+      s_store.has_any_activity = true;
+      last_act = i;
+    }
+  }
+
+  HealthValue cur_hr = health_service_peek_current_value(HealthMetricHeartRateBPM);
+  if (cur_hr < 40 || cur_hr > 220) {
+    cur_hr = health_service_peek_current_value(HealthMetricHeartRateRawBPM);
+  }
+  if (cur_hr >= 40 && cur_hr <= 220) {
+    s_store.live_hr = (uint8_t)cur_hr;
+  } else if (last_hr >= 0) {
+    s_store.live_hr = s_store.hr[last_hr];
+  }
+
+  if (last_act >= 0) {
+    s_store.live_activity = s_store.activity[last_act];
+  }
+  if (!s_store.live_stress_verified && last_stress >= 0) {
+    s_store.live_stress = s_store.stress[last_stress];
+    s_store.live_stress_verified = last_verified;
+  }
+  s_store.today_steps = (uint32_t)health_service_sum_today(HealthMetricStepCount);
 }
 
 static void append_live_ring(const LiveSampleEntry *entry) {
@@ -162,18 +185,77 @@ static void append_hrv_ring(const HrvLogEntry *entry) {
   persist_write_data(HL_PERSIST_HRV_META, &meta, sizeof(meta));
 }
 
-static int16_t ts_to_bucket(time_t ts, time_t end_time) {
-  time_t start_time = end_time - (time_t)HL_BUCKET_COUNT * HL_BUCKET_SECS;
-  if (ts < start_time || ts >= end_time) return -1;
-  int32_t b = (int32_t)((ts - start_time) / HL_BUCKET_SECS);
-  if (b < 0 || b >= HL_BUCKET_COUNT) return -1;
-  return (int16_t)b;
+static void load_circular_cache(uint32_t now_epoch) {
+  HlCacheMeta meta;
+  memset(&meta, 0, sizeof(meta));
+  if (!persist_exists(HL_PERSIST_CACHE_META) ||
+      persist_read_data(HL_PERSIST_CACHE_META, &meta, sizeof(meta)) != (int)sizeof(meta) ||
+      meta.version != HL_CACHE_VERSION) {
+    return;
+  }
+  if (now_epoch < meta.end_epoch || (now_epoch - meta.end_epoch) >= HL_BUCKET_COUNT) {
+    return;
+  }
+
+  HlCacheSlot half0[HL_CACHE_HALF];
+  HlCacheSlot half1[HL_CACHE_HALF];
+  memset(half0, 0, sizeof(half0));
+  memset(half1, 0, sizeof(half1));
+  if (persist_exists(HL_PERSIST_CACHE_0)) persist_read_data(HL_PERSIST_CACHE_0, half0, sizeof(half0));
+  if (persist_exists(HL_PERSIST_CACHE_1)) persist_read_data(HL_PERSIST_CACHE_1, half1, sizeof(half1));
+
+  uint32_t oldest_epoch = now_epoch - (HL_BUCKET_COUNT - 1);
+  for (uint16_t b = 0; b < HL_BUCKET_COUNT; b++) {
+    uint32_t ep = oldest_epoch + b;
+    if (ep > meta.end_epoch) break;
+    uint32_t slot = ep % HL_BUCKET_COUNT;
+    const HlCacheSlot *s = (slot < HL_CACHE_HALF) ? &half0[slot] : &half1[slot - HL_CACHE_HALF];
+    if (s->flags == 0) continue;
+    s_store.stress[b] = s->stress;
+    s_store.hr[b] = s->hr;
+    s_store.activity[b] = s->activity;
+    s_store.flags[b] = s->flags;
+  }
+}
+
+void hl_store_save_cache(void) {
+  uint32_t cur_epoch = (uint32_t)((s_store.end_time - HL_BUCKET_SECS) / HL_BUCKET_SECS);
+  uint32_t oldest_epoch = cur_epoch - (HL_BUCKET_COUNT - 1);
+
+  HlCacheSlot half0[HL_CACHE_HALF];
+  HlCacheSlot half1[HL_CACHE_HALF];
+  memset(half0, 0, sizeof(half0));
+  memset(half1, 0, sizeof(half1));
+  uint16_t pop_cnt = 0;
+
+  for (uint16_t b = 0; b < HL_BUCKET_COUNT; b++) {
+    uint8_t f = s_store.flags[b];
+    if (f == 0) continue;
+    pop_cnt++;
+    uint32_t slot = (oldest_epoch + b) % HL_BUCKET_COUNT;
+    HlCacheSlot *dst = (slot < HL_CACHE_HALF) ? &half0[slot] : &half1[slot - HL_CACHE_HALF];
+    dst->stress = s_store.stress[b];
+    dst->hr = s_store.hr[b];
+    dst->activity = s_store.activity[b];
+    dst->flags = f;
+  }
+
+  HlCacheMeta meta = {
+    .version = HL_CACHE_VERSION,
+    .reserved = 0,
+    .populated_cnt = pop_cnt,
+    .end_epoch = cur_epoch,
+    .last_backfill_ts = (uint32_t)time(NULL),
+  };
+  persist_write_data(HL_PERSIST_CACHE_0, half0, sizeof(half0));
+  persist_write_data(HL_PERSIST_CACHE_1, half1, sizeof(half1));
+  persist_write_data(HL_PERSIST_CACHE_META, &meta, sizeof(meta));
+  s_cache_dirty = false;
 }
 
 static void overlay_persisted_rings(void) {
   time_t end_time = s_store.end_time;
 
-  // 1) Live readings (fills gaps before PebbleOS flushes minute history)
   LiveRingMeta lmeta;
   if (persist_exists(HL_PERSIST_LIVE_META) &&
       persist_read_data(HL_PERSIST_LIVE_META, &lmeta, sizeof(lmeta)) == (int)sizeof(lmeta) &&
@@ -206,7 +288,6 @@ static void overlay_persisted_rings(void) {
     }
   }
 
-  // 2) Verified VitalGauge HRV scans ALWAYS supersede HR-only estimates
   HrvLogMeta hmeta;
   if (persist_exists(HL_PERSIST_HRV_META) &&
       persist_read_data(HL_PERSIST_HRV_META, &hmeta, sizeof(hmeta)) == (int)sizeof(hmeta) &&
@@ -244,201 +325,197 @@ static void overlay_persisted_rings(void) {
   }
 }
 
-static void recompute_summary_flags(void) {
-  s_store.has_any_stress = false;
-  s_store.has_any_hr = false;
-  s_store.has_any_activity = false;
-
-  int16_t last_hr = -1, last_stress = -1, last_act = -1;
-  bool last_verified = false;
-  for (int16_t i = 0; i < HL_BUCKET_COUNT; i++) {
-    uint8_t f = s_store.flags[i];
-    if (f & HL_FLAG_HAS_HR) {
-      s_store.has_any_hr = true;
-      last_hr = i;
-    }
-    if (f & HL_FLAG_HAS_STRESS) {
-      s_store.has_any_stress = true;
-      last_stress = i;
-      last_verified = (f & HL_FLAG_HRV_VERIFIED) != 0;
-    }
-    if (f & HL_FLAG_HAS_ACT) {
-      s_store.has_any_activity = true;
-      last_act = i;
-    }
-  }
-
-  HealthValue cur_hr = health_service_peek_current_value(HealthMetricHeartRateBPM);
-  if (cur_hr < 40 || cur_hr > 220) {
-    cur_hr = health_service_peek_current_value(HealthMetricHeartRateRawBPM);
-  }
-  if (cur_hr >= 40 && cur_hr <= 220) {
-    s_store.live_hr = (uint8_t)cur_hr;
-  } else if (last_hr >= 0) {
-    s_store.live_hr = s_store.hr[last_hr];
-  }
-
-  if (last_act >= 0) {
-    s_store.live_activity = s_store.activity[last_act];
-  }
-  if (!s_store.live_stress_verified && last_stress >= 0) {
-    s_store.live_stress = s_store.stress[last_stress];
-    s_store.live_stress_verified = last_verified;
-  }
-  s_store.today_steps = (uint32_t)health_service_sum_today(HealthMetricStepCount);
-}
-
-void hl_store_refresh(void) {
-  // Reload baseline in case background worker updated it
+void hl_store_reload_from_cache(void) {
   hl_baseline_load(&s_baseline);
-
   time_t now = time(NULL);
-  time_t end_aligned = ((now / HL_BUCKET_SECS) + 1) * HL_BUCKET_SECS;
-  time_t start_time = end_aligned - (time_t)HL_BUCKET_COUNT * HL_BUCKET_SECS;
+  uint32_t cur_epoch = (uint32_t)(now / HL_BUCKET_SECS);
+  time_t end_aligned = (time_t)(cur_epoch + 1) * HL_BUCKET_SECS;
 
+  uint32_t prev_rev = s_store.revision;
   memset(&s_store, 0, sizeof(s_store));
   s_store.end_time = end_aligned;
-  s_store.effective_resting_hr = (s_config.resting_hr_override >= 45 && s_config.resting_hr_override <= 95)
-                                     ? s_config.resting_hr_override
-                                     : s_baseline.resting_hr_bpm;
-  s_store.effective_baseline_rmssd = (s_config.baseline_rmssd_override >= 20 && s_config.baseline_rmssd_override <= 100)
-                                         ? s_config.baseline_rmssd_override
-                                         : s_baseline.baseline_rmssd_ms;
+  s_store.revision = prev_rev + 1;
+  refresh_effective_baselines();
 
-  // Compact accumulators for 288 5-min buckets (stack/static safe)
-  static uint16_t s_hr_sum[HL_BUCKET_COUNT];
-  static uint8_t s_hr_cnt[HL_BUCKET_COUNT];
-  static uint8_t s_hr_prev[HL_BUCKET_COUNT];
-  static uint16_t s_hr_diff_sum[HL_BUCKET_COUNT];
-  static uint8_t s_hr_diff_cnt[HL_BUCKET_COUNT];
-  static uint16_t s_steps_sum[HL_BUCKET_COUNT];
-  static uint32_t s_vmc_sum[HL_BUCKET_COUNT];
-  static uint8_t s_act_cnt[HL_BUCKET_COUNT];
-
-  memset(s_hr_sum, 0, sizeof(s_hr_sum));
-  memset(s_hr_cnt, 0, sizeof(s_hr_cnt));
-  memset(s_hr_prev, 0, sizeof(s_hr_prev));
-  memset(s_hr_diff_sum, 0, sizeof(s_hr_diff_sum));
-  memset(s_hr_diff_cnt, 0, sizeof(s_hr_diff_cnt));
-  memset(s_steps_sum, 0, sizeof(s_steps_sum));
-  memset(s_vmc_sum, 0, sizeof(s_vmc_sum));
-  memset(s_act_cnt, 0, sizeof(s_act_cnt));
-
-  // BPM histogram for resting HR auto-calibration (40..139 bpm)
-  uint8_t rest_hist[100];
-  memset(rest_hist, 0, sizeof(rest_hist));
-  uint16_t rest_total = 0;
-
-  // Pull 24h of native Pebble Health minute history in 60-minute chunks
-  HealthMinuteData chunk[60];
-  time_t cursor = start_time;
-  while (cursor < now) {
-    time_t t0 = cursor;
-    time_t t1 = cursor + 3600;
-    if (t1 > now) t1 = now;
-    uint32_t got = health_service_get_minute_history(chunk, 60, &t0, &t1);
-    if (got == 0) {
-      cursor += 3600;
-      continue;
-    }
-    for (uint32_t i = 0; i < got; i++) {
-      if (chunk[i].is_invalid) continue;
-      time_t rec_ts = t0 + (time_t)i * 60;
-      int16_t b = ts_to_bucket(rec_ts, end_aligned);
-      if (b < 0) continue;
-
-      s_steps_sum[b] += chunk[i].steps;
-      s_vmc_sum[b] += chunk[i].vmc;
-      if (s_act_cnt[b] < 255) s_act_cnt[b]++;
-
-      uint8_t bpm = chunk[i].heart_rate_bpm;
-      if (bpm >= 40 && bpm <= 220) {
-        s_hr_sum[b] += bpm;
-        if (s_hr_cnt[b] < 255) s_hr_cnt[b]++;
-        if (s_hr_prev[b] > 0) {
-          uint8_t diff = (uint8_t)abs((int)bpm - (int)s_hr_prev[b]);
-          s_hr_diff_sum[b] += diff;
-          if (s_hr_diff_cnt[b] < 255) s_hr_diff_cnt[b]++;
-        }
-        s_hr_prev[b] = bpm;
-
-        // Stationary HR candidate for resting HR calibration
-        if (chunk[i].steps <= 4 && chunk[i].vmc < 400 && bpm >= 40 && bpm < 140) {
-          if (rest_hist[bpm - 40] < 255) rest_hist[bpm - 40]++;
-          rest_total++;
-        }
-      }
-    }
-    time_t next_cursor = t0 + (time_t)got * 60;
-    if (next_cursor <= cursor) next_cursor = cursor + 3600;
-    cursor = next_cursor;
-  }
-
-  // Update auto resting HR baseline (15th percentile of stationary HR)
-  if (s_config.resting_hr_override == 0 && rest_total >= 20) {
-    uint16_t target = (rest_total * 15) / 100;
-    if (target == 0) target = 1;
-    uint16_t seen = 0;
-    uint8_t p15 = s_baseline.resting_hr_bpm;
-    for (uint8_t k = 0; k < 100; k++) {
-      seen += rest_hist[k];
-      if (seen >= target) {
-        p15 = (uint8_t)(40 + k);
-        break;
-      }
-    }
-    if (s_baseline.cal_samples == 0) {
-      s_baseline.resting_hr_bpm = p15;
-    } else {
-      s_baseline.resting_hr_bpm = (uint8_t)((s_baseline.resting_hr_bpm * 3 + p15) / 4);
-    }
-    if (s_baseline.cal_samples < 60000) s_baseline.cal_samples++;
-    s_store.effective_resting_hr = s_baseline.resting_hr_bpm;
-    hl_baseline_save(&s_baseline);
-  }
-
-  // Aggregate buckets into Stress, HR, and Activity series
-  for (uint16_t b = 0; b < HL_BUCKET_COUNT; b++) {
-    uint8_t act_val = 0;
-    if (s_act_cnt[b] > 0) {
-      act_val = compute_activity_score(s_steps_sum[b], s_vmc_sum[b], s_act_cnt[b]);
-      s_store.activity[b] = act_val;
-      s_store.flags[b] |= HL_FLAG_HAS_ACT;
-    }
-    if (s_hr_cnt[b] > 0) {
-      uint8_t bpm = (uint8_t)(s_hr_sum[b] / s_hr_cnt[b]);
-      s_store.hr[b] = bpm;
-      s_store.flags[b] |= HL_FLAG_HAS_HR;
-
-      uint8_t avg_delta = (s_hr_diff_cnt[b] > 0)
-                              ? (uint8_t)(s_hr_diff_sum[b] / s_hr_diff_cnt[b])
-                              : 0;
-      bool dampened = false;
-      uint8_t est_stress = compute_hr_stress_est(bpm, act_val, avg_delta,
-                                                 s_store.effective_resting_hr,
-                                                 s_config.sensitivity, &dampened);
-      s_store.stress[b] = est_stress;
-      s_store.flags[b] |= HL_FLAG_HAS_STRESS;
-      if (dampened) s_store.flags[b] |= HL_FLAG_ACT_DAMPENED;
-    }
-  }
-
-  // Overlay persisted live readings & verified VitalGauge HRV scans
+  load_circular_cache(cur_epoch);
   overlay_persisted_rings();
   recompute_summary_flags();
+}
+
+void hl_store_init(void) {
+  hl_config_load(&s_config);
+  memset(&s_store, 0, sizeof(s_store));
+  hl_store_reload_from_cache();
+
+  // Schedule non-blocking incremental backfill AFTER first frame paints
+  s_backfill_hour = 0;
+  s_backfill_active = true;
+  s_cache_dirty = false;
+  memset(s_rest_hist, 0, sizeof(s_rest_hist));
+  s_rest_total = 0;
+}
+
+static bool hour_needs_backfill(uint8_t hours_ago) {
+  if (hours_ago == 0) return true; // always freshen current hour once on launch
+  int16_t end_b = (int16_t)(HL_BUCKET_COUNT - 1 - (int16_t)hours_ago * 4);
+  if (end_b < 0) return false;
+  int16_t start_b = (int16_t)(end_b - 3);
+  if (start_b < 0) start_b = 0;
+  for (int16_t b = start_b; b <= end_b; b++) {
+    uint8_t f = s_store.flags[b];
+    if (!(f & HL_FLAG_HAS_ACT) && !(f & HL_FLAG_HAS_HR)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool hl_store_backfill_step(void) {
+  if (!s_backfill_active) return false;
+
+  // Skip already-cached hours in O(1) without touching minute history
+  while (s_backfill_hour < 24 && !hour_needs_backfill(s_backfill_hour)) {
+    s_backfill_hour++;
+  }
+
+  if (s_backfill_hour >= 24) {
+    s_backfill_active = false;
+    if (s_config.resting_hr_override == 0 && s_rest_total >= 20) {
+      uint16_t target = (s_rest_total * 15) / 100;
+      if (target == 0) target = 1;
+      uint16_t seen = 0;
+      uint8_t p15 = s_baseline.resting_hr_bpm;
+      for (uint8_t k = 0; k < 100; k++) {
+        seen += s_rest_hist[k];
+        if (seen >= target) { p15 = (uint8_t)(40 + k); break; }
+      }
+      if (s_baseline.cal_samples == 0) s_baseline.resting_hr_bpm = p15;
+      else s_baseline.resting_hr_bpm = (uint8_t)((s_baseline.resting_hr_bpm * 3 + p15) / 4);
+      if (s_baseline.cal_samples < 60000) s_baseline.cal_samples++;
+      hl_baseline_save(&s_baseline);
+      refresh_effective_baselines();
+      hl_store_recompute_stress_from_ram();
+    }
+    if (s_cache_dirty) hl_store_save_cache();
+    return false;
+  }
+
+  uint8_t h = s_backfill_hour++;
+  time_t now = time(NULL);
+  time_t t1 = s_store.end_time - (time_t)h * 3600;
+  if (t1 > now) t1 = now;
+  time_t t0 = t1 - 3600;
+
+  HealthMinuteData chunk[60];
+  uint32_t got = health_service_get_minute_history(chunk, 60, &t0, &t1);
+  if (got == 0) return true;
+
+  // Aggregate into only the touched 15-min slots (at most 5 slots per 1h slice)
+  int16_t base_b = ts_to_bucket(t0, s_store.end_time);
+  if (base_b < 0) base_b = 0;
+
+  uint16_t hr_sum[6] = {0}, hr_diff_sum[6] = {0}, steps_sum[6] = {0};
+  uint32_t vmc_sum[6] = {0};
+  uint8_t hr_cnt[6] = {0}, hr_prev[6] = {0}, hr_diff_cnt[6] = {0}, act_cnt[6] = {0};
+
+  for (uint32_t i = 0; i < got; i++) {
+    if (chunk[i].is_invalid) continue;
+    time_t rec_ts = t0 + (time_t)i * 60;
+    int16_t b = ts_to_bucket(rec_ts, s_store.end_time);
+    if (b < 0) continue;
+    int16_t local = (int16_t)(b - base_b);
+    if (local < 0 || local >= 6) continue;
+
+    steps_sum[local] += chunk[i].steps;
+    vmc_sum[local] += chunk[i].vmc;
+    if (act_cnt[local] < 255) act_cnt[local]++;
+
+    uint8_t bpm = chunk[i].heart_rate_bpm;
+    if (bpm >= 40 && bpm <= 220) {
+      hr_sum[local] += bpm;
+      if (hr_cnt[local] < 255) hr_cnt[local]++;
+      if (hr_prev[local] > 0) {
+        hr_diff_sum[local] += (uint16_t)abs((int)bpm - (int)hr_prev[local]);
+        if (hr_diff_cnt[local] < 255) hr_diff_cnt[local]++;
+      }
+      hr_prev[local] = bpm;
+
+      if (chunk[i].steps <= 4 && chunk[i].vmc < 400 && bpm >= 40 && bpm < 140) {
+        if (s_rest_hist[bpm - 40] < 255) s_rest_hist[bpm - 40]++;
+        if (s_rest_total < 65000) s_rest_total++;
+      }
+    }
+  }
+
+  bool changed = false;
+  for (int16_t l = 0; l < 6; l++) {
+    int16_t b = (int16_t)(base_b + l);
+    if (b < 0 || b >= HL_BUCKET_COUNT) continue;
+    if (act_cnt[l] > 0) {
+      uint8_t act_val = hl_compute_activity_score(steps_sum[l], vmc_sum[l], act_cnt[l]);
+      s_store.activity[b] = act_val;
+      s_store.flags[b] |= HL_FLAG_HAS_ACT;
+      changed = true;
+    }
+    if (hr_cnt[l] > 0) {
+      uint8_t bpm = (uint8_t)(hr_sum[l] / hr_cnt[l]);
+      s_store.hr[b] = bpm;
+      s_store.flags[b] |= HL_FLAG_HAS_HR;
+      if (!(s_store.flags[b] & HL_FLAG_HRV_VERIFIED)) {
+        uint8_t avg_delta = (hr_diff_cnt[l] > 0) ? (uint8_t)(hr_diff_sum[l] / hr_diff_cnt[l]) : 0;
+        bool dampened = false;
+        s_store.stress[b] = hl_compute_hr_stress_est(bpm, s_store.activity[b], avg_delta,
+                                                     s_store.effective_resting_hr,
+                                                     s_config.sensitivity, &dampened);
+        s_store.flags[b] |= HL_FLAG_HAS_STRESS;
+        if (dampened) s_store.flags[b] |= HL_FLAG_ACT_DAMPENED;
+      }
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    s_cache_dirty = true;
+    recompute_summary_flags();
+    s_store.revision++;
+  }
+  return true;
+}
+
+void hl_store_recompute_stress_from_ram(void) {
+  refresh_effective_baselines();
+  for (uint16_t b = 0; b < HL_BUCKET_COUNT; b++) {
+    uint8_t f = s_store.flags[b];
+    if ((f & HL_FLAG_HAS_HR) && !(f & HL_FLAG_HRV_VERIFIED)) {
+      bool dampened = false;
+      s_store.stress[b] = hl_compute_hr_stress_est(s_store.hr[b], s_store.activity[b], 0,
+                                                   s_store.effective_resting_hr,
+                                                   s_config.sensitivity, &dampened);
+      s_store.flags[b] |= HL_FLAG_HAS_STRESS;
+      if (dampened) s_store.flags[b] |= HL_FLAG_ACT_DAMPENED;
+      else s_store.flags[b] &= (uint8_t)~HL_FLAG_ACT_DAMPENED;
+    }
+  }
+  recompute_summary_flags();
+  s_store.revision++;
+  s_cache_dirty = true;
+}
+
+void hl_store_update_steps_only(void) {
+  s_store.today_steps = (uint32_t)health_service_sum_today(HealthMetricStepCount);
 }
 
 void hl_store_record_live_sample(uint8_t hr_bpm, uint8_t steps_delta, uint16_t vmc_hint) {
   time_t now = time(NULL);
   if (now >= s_store.end_time) {
-    hl_store_refresh();
+    hl_store_reload_from_cache();
   }
   int16_t b = ts_to_bucket(now, s_store.end_time);
   if (b < 0) return;
 
   uint8_t act_val = s_store.activity[b];
   if (steps_delta > 0 || vmc_hint > 0) {
-    uint8_t inc = compute_activity_score(steps_delta, vmc_hint, 1);
+    uint8_t inc = hl_compute_activity_score(steps_delta, vmc_hint, 1);
     act_val = (uint8_t)hl_clamp32((int32_t)act_val + inc / 2, inc, 100);
     s_store.activity[b] = act_val;
     s_store.flags[b] |= HL_FLAG_HAS_ACT;
@@ -455,9 +532,9 @@ void hl_store_record_live_sample(uint8_t hr_bpm, uint8_t steps_delta, uint16_t v
 
     if (!(s_store.flags[b] & HL_FLAG_HRV_VERIFIED)) {
       bool dampened = false;
-      stress_val = compute_hr_stress_est(hr_bpm, act_val, 0,
-                                         s_store.effective_resting_hr,
-                                         s_config.sensitivity, &dampened);
+      stress_val = hl_compute_hr_stress_est(hr_bpm, act_val, 0,
+                                            s_store.effective_resting_hr,
+                                            s_config.sensitivity, &dampened);
       s_store.stress[b] = stress_val;
       s_store.flags[b] |= HL_FLAG_HAS_STRESS;
       if (dampened) s_store.flags[b] |= HL_FLAG_ACT_DAMPENED;
@@ -468,13 +545,15 @@ void hl_store_record_live_sample(uint8_t hr_bpm, uint8_t steps_delta, uint16_t v
   }
 
   s_store.today_steps = (uint32_t)health_service_sum_today(HealthMetricStepCount);
+  s_store.revision++;
+  s_cache_dirty = true;
 
   LiveSampleEntry e = {
     .timestamp = (uint32_t)now,
     .hr_bpm = (hr_bpm >= 40 && hr_bpm <= 220) ? hr_bpm : 0,
     .activity = act_val,
     .stress = stress_val,
-    .flags = (s_store.flags[b] & (HL_FLAG_HAS_ACT | HL_FLAG_HAS_HR | HL_FLAG_HAS_STRESS)),
+    .flags = (uint8_t)(s_store.flags[b] & (HL_FLAG_HAS_ACT | HL_FLAG_HAS_HR | HL_FLAG_HAS_STRESS)),
   };
   append_live_ring(&e);
 }
@@ -500,10 +579,7 @@ void hl_store_record_hrv_scan(uint8_t stress, uint8_t hr_bpm, uint8_t rmssd_ms,
     if (s_baseline.cal_samples < 60000) s_baseline.cal_samples++;
   }
   hl_baseline_save(&s_baseline);
-
-  if (s_config.baseline_rmssd_override == 0) {
-    s_store.effective_baseline_rmssd = s_baseline.baseline_rmssd_ms;
-  }
+  refresh_effective_baselines();
 
   int16_t b = ts_to_bucket(now, s_store.end_time);
   if (b >= 0) {
@@ -519,6 +595,8 @@ void hl_store_record_hrv_scan(uint8_t stress, uint8_t hr_bpm, uint8_t rmssd_ms,
     s_store.live_rmssd_ms = rmssd_ms;
     s_store.live_stress_verified = true;
     s_store.has_any_stress = true;
+    s_store.revision++;
+    hl_store_save_cache();
   }
 }
 
@@ -582,16 +660,13 @@ uint8_t hl_find_outliers(const HlDataStore *st, HlGraphType graph,
     return out_n;
   }
 
-  // Primary High & Primary Low
-  if (out_n < max_pts) {
-    out_pts[out_n++] = (HlOutlierPoint){
-      .bucket_idx = (uint16_t)max_idx,
-      .value = max_val,
-      .timestamp = series_start + (time_t)max_idx * HL_BUCKET_SECS,
-      .is_high = true,
-      .is_primary = true,
-    };
-  }
+  out_pts[out_n++] = (HlOutlierPoint){
+    .bucket_idx = (uint16_t)max_idx,
+    .value = max_val,
+    .timestamp = series_start + (time_t)max_idx * HL_BUCKET_SECS,
+    .is_high = true,
+    .is_primary = true,
+  };
   if (out_n < max_pts && min_idx != max_idx) {
     out_pts[out_n++] = (HlOutlierPoint){
       .bucket_idx = (uint16_t)min_idx,
@@ -602,10 +677,9 @@ uint8_t hl_find_outliers(const HlDataStore *st, HlGraphType graph,
     };
   }
 
-  // Secondary prominent local spike & trough separated by >= 22% of visible window
   uint16_t win_len = (uint16_t)(end_idx - start_idx + 1);
-  uint16_t min_sep = (uint16_t)((win_len * 22) / 100);
-  if (min_sep < 3) min_sep = 3;
+  uint16_t min_sep = (uint16_t)((win_len * 24) / 100);
+  if (min_sep < 2) min_sep = 2;
 
   int32_t mean = (int32_t)(sum / valid_cnt);
   int32_t spread = (int32_t)(max_val - min_val);

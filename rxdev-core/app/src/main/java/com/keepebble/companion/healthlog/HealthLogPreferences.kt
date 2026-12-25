@@ -16,7 +16,7 @@ data class HealthLogSettings(
     val sensitivity: Int = HealthLogProtocol.DEFAULT_SENSITIVITY,
     val restingHrOverride: Int = 0,       // 0 = Auto-calibrate from watch
     val baselineRmssdOverride: Int = 0,   // 0 = Auto-calibrate (7-day) from watch
-    val bgWorkerEnabled: Boolean = false, // Opt-in (PebbleOS allows 1 worker system-wide)
+    val bgWorkerEnabled: Boolean = true, // Enabled by default for VitalGauge background profiling
     val hrvScanCooldownMin: Int = HealthLogProtocol.DEFAULT_COOLDOWN_MIN,
 )
 

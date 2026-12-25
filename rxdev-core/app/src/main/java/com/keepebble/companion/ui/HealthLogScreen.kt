@@ -486,7 +486,7 @@ fun HealthLogScreen(
                         }
 
                         Text(
-                            text = "Tip: PebbleOS only allows one background worker at a time. Leave off if another health app uses the worker slot; foreground HealthLog still works standalone using OS minute history + manual HRV scans (hold SELECT).",
+                            text = "Enabled by default so VitalGauge-style background profiling runs continuously and HealthLog opens instantaneously. PebbleOS allows one background worker at a time — toggle off only if another watchapp needs the worker slot.",
                             style = MaterialTheme.typography.bodySmall,
                             color = RxTextSecondary,
                         )

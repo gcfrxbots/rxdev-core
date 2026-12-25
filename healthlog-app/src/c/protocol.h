@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 // AppMessage dictionary keys (uint32_t) - must match HealthLogProtocol.kt
 #define HL_KEY_MSG_TYPE               1
@@ -30,22 +31,39 @@
 #define HL_SENS_BALANCED              1
 #define HL_SENS_SENSITIVE             2
 
-// Default settings
-#define HL_CONFIG_VERSION             1
+// Default settings (v2 enables background VitalGauge profiler by default)
+#define HL_CONFIG_VERSION             2
+#define HL_CACHE_VERSION              1
 #define HL_DEFAULT_ACCENT_COLOR8      0xE0  // Crimson (#AA0000)
 #define HL_DEFAULT_WINDOW_HRS         6
 #define HL_DEFAULT_SENSITIVITY        HL_SENS_BALANCED
 #define HL_DEFAULT_RESTING_HR         65
 #define HL_DEFAULT_BASELINE_RMSSD     45
+#define HL_DEFAULT_BG_WORKER_ENABLED  1
 #define HL_DEFAULT_COOLDOWN_MIN       30
+
+// Shared 24h 15-minute circular profile cache (96 * 4 B = 384 B total across 2 persist keys)
+#define HL_SLOT_SECS                  900   // 15 minutes per slot
+#define HL_SLOT_COUNT                 96    // 24 hours = 96 * 15 min
+#define HL_CACHE_HALF                 48    // 48 * 4 B = 192 B (<= 256 B persist limit)
+
+// Bucket flags (shared between cache, worker, and foreground store)
+#define HL_FLAG_HAS_HR                (1 << 0)
+#define HL_FLAG_HAS_ACT               (1 << 1)
+#define HL_FLAG_HAS_STRESS            (1 << 2)
+#define HL_FLAG_HRV_VERIFIED          (1 << 3)
+#define HL_FLAG_ACT_DAMPENED          (1 << 4)
 
 // Persist keys (each chunk strictly <= 200 bytes; Pebble max is 256)
 #define HL_PERSIST_CONFIG             100
 #define HL_PERSIST_BASELINE           101
 #define HL_PERSIST_HRV_META           102
-#define HL_PERSIST_HRV_CHUNK_BASE     110  // 110..113 (4 chunks)
 #define HL_PERSIST_LIVE_META          103
+#define HL_PERSIST_CACHE_META         104
+#define HL_PERSIST_HRV_CHUNK_BASE     110  // 110..113 (4 chunks)
 #define HL_PERSIST_LIVE_CHUNK_BASE    120  // 120..121 (2 chunks)
+#define HL_PERSIST_CACHE_0            130  // slots 0..47 (192 B)
+#define HL_PERSIST_CACHE_1            131  // slots 48..95 (192 B)
 
 #define HL_HRV_CHUNKS                 4
 #define HL_HRV_PER_CHUNK              24
@@ -82,6 +100,21 @@ typedef struct __attribute__((packed)) {
   uint32_t last_scan_ts;
   uint16_t cal_samples;
 } HealthLogBaseline;
+
+typedef struct __attribute__((packed)) {
+  uint8_t stress;
+  uint8_t hr;
+  uint8_t activity;
+  uint8_t flags;
+} HlCacheSlot;  // 4 bytes * 48 = 192 bytes per persist chunk
+
+typedef struct __attribute__((packed)) {
+  uint8_t version;
+  uint8_t reserved;
+  uint16_t populated_cnt;
+  uint32_t end_epoch;        // now / HL_SLOT_SECS
+  uint32_t last_backfill_ts;
+} HlCacheMeta;
 
 typedef struct __attribute__((packed)) {
   uint8_t version;
@@ -146,6 +179,46 @@ static inline uint8_t hl_clamp_cooldown_min(uint8_t mins) {
   if (mins <= 15) return 15;
   if (mins <= 30) return 30;
   return 60;
+}
+
+static inline uint8_t hl_compute_activity_score(uint32_t total_steps, uint32_t total_vmc,
+                                                uint16_t minutes) {
+  if (minutes == 0) return 0;
+  uint32_t avg_steps = total_steps / minutes;
+  uint32_t avg_vmc = total_vmc / minutes;
+  int32_t score = (int32_t)((avg_steps * 55) / 60 + (avg_vmc * 45) / 1800);
+  if (score == 0 && (total_steps > 0 || total_vmc > 60)) {
+    score = 2;
+  }
+  return (uint8_t)hl_clamp32(score, 0, 100);
+}
+
+static inline uint8_t hl_compute_hr_stress_est(uint8_t hr_bpm, uint8_t activity,
+                                               uint8_t avg_delta, uint8_t resting_hr,
+                                               uint8_t sensitivity, bool *out_dampened) {
+  if (resting_hr < 40) resting_hr = HL_DEFAULT_RESTING_HR;
+  int32_t expected_hr = (int32_t)resting_hr + ((int32_t)activity * 45) / 100;
+  int32_t excess_hr = (int32_t)hr_bpm - expected_hr;
+  int32_t base = 18 + (excess_hr * 24) / 10;
+
+  // Stationary beat-to-beat instability heuristic (proxy for reduced vagal tone)
+  if (activity < 30 && avg_delta > 0) {
+    if (avg_delta >= 7) base += 8;
+    else if (avg_delta >= 4) base += 4;
+    else if (avg_delta <= 1 && excess_hr <= 2) base -= 4;
+  }
+
+  bool dampened = false;
+  if (activity >= 55) {
+    base = (base * 45 + 22 * 55) / 100;
+    dampened = true;
+  }
+  if (out_dampened) *out_dampened = dampened;
+
+  int32_t scale = (sensitivity == HL_SENS_CALM) ? 85 :
+                  (sensitivity == HL_SENS_SENSITIVE) ? 118 : 100;
+  base = (base * scale) / 100;
+  return (uint8_t)hl_clamp32(base, 1, 100);
 }
 
 // VitalGauge-style HRV + stationary HR composite stress score (1..100).

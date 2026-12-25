@@ -1,5 +1,42 @@
 #include "icons.h"
 
+// Reusable static GPath geometry buffers (zero malloc/free per animation frame!)
+static GPoint s_diamond_pts[4];
+static GPath *s_diamond_path = NULL;
+static int16_t s_diamond_r = -1;
+
+static GPoint s_heart_o_pts[3];
+static GPoint s_heart_i_pts[3];
+static GPath *s_heart_o_path = NULL;
+static GPath *s_heart_i_path = NULL;
+static int16_t s_heart_r = -1;
+
+static GPoint s_bolt_pts[7];
+static GPath *s_bolt_path = NULL;
+static int16_t s_bolt_r = -1;
+
+static const GPathInfo s_diamond_info = { .num_points = 4, .points = s_diamond_pts };
+static const GPathInfo s_heart_o_info = { .num_points = 3, .points = s_heart_o_pts };
+static const GPathInfo s_heart_i_info = { .num_points = 3, .points = s_heart_i_pts };
+static const GPathInfo s_bolt_info    = { .num_points = 7, .points = s_bolt_pts };
+
+void hl_icons_init(void) {
+  if (!s_diamond_path) s_diamond_path = gpath_create(&s_diamond_info);
+  if (!s_heart_o_path) s_heart_o_path = gpath_create(&s_heart_o_info);
+  if (!s_heart_i_path) s_heart_i_path = gpath_create(&s_heart_i_info);
+  if (!s_bolt_path)    s_bolt_path    = gpath_create(&s_bolt_info);
+}
+
+void hl_icons_deinit(void) {
+  if (s_diamond_path) { gpath_destroy(s_diamond_path); s_diamond_path = NULL; }
+  if (s_heart_o_path) { gpath_destroy(s_heart_o_path); s_heart_o_path = NULL; }
+  if (s_heart_i_path) { gpath_destroy(s_heart_i_path); s_heart_i_path = NULL; }
+  if (s_bolt_path)    { gpath_destroy(s_bolt_path);    s_bolt_path = NULL; }
+  s_diamond_r = -1;
+  s_heart_r = -1;
+  s_bolt_r = -1;
+}
+
 // Fast 2x2 ordered parchment dither matching Launchpad/Clairvoyance (#F7E5CA warmth).
 // Always pairs graphics_capture_frame_buffer with graphics_release_frame_buffer.
 void hl_fill_parchment(GContext *ctx, GRect r) {
@@ -64,44 +101,53 @@ void hl_draw_sparkle(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColor co
   graphics_draw_line(ctx, GPoint(x, y - arm), GPoint(x, y + arm));
 }
 
-static void draw_chunky_heart(GContext *ctx, int16_t cx, int16_t cy, int16_t r,
-                              GColor stroke, GColor fill) {
+static void ensure_heart_paths(int16_t r) {
+  if (s_heart_r == r) return;
+  s_heart_r = r;
   int16_t lobe = (r * 46) / 100;
   if (lobe < 3) lobe = 3;
-  int16_t lx = cx - (r * 38) / 100;
-  int16_t rx = cx + (r * 38) / 100;
-  int16_t ly = cy - (r * 22) / 100;
-  int16_t tip_y = cy + (r * 86) / 100;
-  int16_t join_y = cy + (r * 12) / 100;
-  int16_t ox = (int16_t)(rx - cx + lobe);
-  int16_t ix = (int16_t)(rx - cx + lobe - 2);
+  int16_t rx_off = (r * 38) / 100;
+  int16_t tip_y = (r * 86) / 100;
+  int16_t join_y = (r * 12) / 100;
+  int16_t ox = (int16_t)(rx_off + lobe);
+  int16_t ix = (int16_t)(rx_off + lobe - 2);
 
-  GPoint tri_outer[3] = {
-    { (int16_t)(cx - ox + 1), join_y },
-    { (int16_t)(cx + ox - 1), join_y },
-    { cx, (int16_t)(tip_y + 2) },
-  };
-  GPathInfo oinfo = { .num_points = 3, .points = tri_outer };
-  GPath *op = gpath_create(&oinfo);
+  s_heart_o_pts[0] = GPoint((int16_t)(-ox + 1), join_y);
+  s_heart_o_pts[1] = GPoint((int16_t)(ox - 1), join_y);
+  s_heart_o_pts[2] = GPoint(0, (int16_t)(tip_y + 2));
+
+  s_heart_i_pts[0] = GPoint((int16_t)(-ix + 1), (int16_t)(join_y - 1));
+  s_heart_i_pts[1] = GPoint((int16_t)(ix - 1), (int16_t)(join_y - 1));
+  s_heart_i_pts[2] = GPoint(0, (int16_t)(tip_y - 1));
+}
+
+static void draw_chunky_heart(GContext *ctx, int16_t cx, int16_t cy, int16_t r,
+                              GColor stroke, GColor fill) {
+  hl_icons_init();
+  ensure_heart_paths(r);
+  int16_t lobe = (r * 46) / 100;
+  if (lobe < 3) lobe = 3;
+  int16_t lx = (int16_t)(cx - (r * 38) / 100);
+  int16_t rx = (int16_t)(cx + (r * 38) / 100);
+  int16_t ly = (int16_t)(cy - (r * 22) / 100);
 
   // Outer obsidian silhouette
   graphics_context_set_fill_color(ctx, stroke);
   graphics_fill_circle(ctx, GPoint(lx, ly), (uint16_t)(lobe + 2));
   graphics_fill_circle(ctx, GPoint(rx, ly), (uint16_t)(lobe + 2));
-  if (op) { gpath_draw_filled(ctx, op); gpath_destroy(op); }
+  if (s_heart_o_path) {
+    gpath_move_to(s_heart_o_path, GPoint(cx, cy));
+    gpath_draw_filled(ctx, s_heart_o_path);
+  }
 
   // Crisp inner fill
-  GPoint tri_inner[3] = {
-    { (int16_t)(cx - ix + 1), (int16_t)(join_y - 1) },
-    { (int16_t)(cx + ix - 1), (int16_t)(join_y - 1) },
-    { cx, (int16_t)(tip_y - 1) },
-  };
-  GPathInfo iinfo = { .num_points = 3, .points = tri_inner };
-  GPath *ip = gpath_create(&iinfo);
   graphics_context_set_fill_color(ctx, fill);
   graphics_fill_circle(ctx, GPoint(lx, ly), (uint16_t)lobe);
   graphics_fill_circle(ctx, GPoint(rx, ly), (uint16_t)lobe);
-  if (ip) { gpath_draw_filled(ctx, ip); gpath_destroy(ip); }
+  if (s_heart_i_path) {
+    gpath_move_to(s_heart_i_path, GPoint(cx, cy));
+    gpath_draw_filled(ctx, s_heart_i_path);
+  }
 }
 
 void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy,
@@ -118,28 +164,27 @@ void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy
     return;
   }
 
+  hl_icons_init();
   graphics_context_set_antialiased(ctx, true);
 
   if (graph == HL_GRAPH_STRESS) {
-    // Cute chunky faceted zen/stress crystal badge with inner pulse wave
-    GPoint pts[4] = {
-      { cx, (int16_t)(cy - r) },
-      { (int16_t)(cx + (r * 86) / 100), cy },
-      { cx, (int16_t)(cy + r) },
-      { (int16_t)(cx - (r * 86) / 100), cy },
-    };
-    GPathInfo info = { .num_points = 4, .points = pts };
-    GPath *p = gpath_create(&info);
-    if (p) {
+    if (s_diamond_r != r) {
+      s_diamond_r = r;
+      int16_t hw = (int16_t)((r * 86) / 100);
+      s_diamond_pts[0] = GPoint(0, (int16_t)-r);
+      s_diamond_pts[1] = GPoint(hw, 0);
+      s_diamond_pts[2] = GPoint(0, r);
+      s_diamond_pts[3] = GPoint((int16_t)-hw, 0);
+    }
+    if (s_diamond_path) {
+      gpath_move_to(s_diamond_path, GPoint(cx, cy));
       graphics_context_set_fill_color(ctx, fill);
-      gpath_draw_filled(ctx, p);
+      gpath_draw_filled(ctx, s_diamond_path);
       graphics_context_set_stroke_color(ctx, stroke);
       graphics_context_set_stroke_width(ctx, 2);
-      gpath_draw_outline(ctx, p);
-      gpath_destroy(p);
+      gpath_draw_outline(ctx, s_diamond_path);
     }
 
-    // Inner mood wave (smooth calm arc vs jagged tense wave)
     graphics_context_set_stroke_color(ctx, accent);
     graphics_context_set_stroke_width(ctx, 2);
     int16_t w = (r * 52) / 100;
@@ -154,7 +199,6 @@ void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy
       graphics_draw_line(ctx, GPoint(cx + w / 2, cy - 5), GPoint(cx + w, cy + 1));
     }
 
-    // Staggered micro-pop sparkles
     if (micro_pct > 25) {
       int16_t arm = (micro_pct > 70) ? 3 : 2;
       hl_draw_sparkle(ctx, (int16_t)(cx + r - 1), (int16_t)(cy - r + 2), arm, fill);
@@ -164,7 +208,6 @@ void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy
       }
     }
   } else if (graph == HL_GRAPH_HR) {
-    // Chunky beating heart + crisp ECG blip inside
     draw_chunky_heart(ctx, cx, cy, r, stroke, fill);
 
     graphics_context_set_stroke_color(ctx, accent);
@@ -183,27 +226,24 @@ void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy
       graphics_fill_circle(ctx, GPoint(cx - r, cy - r / 2), (uint16_t)dot);
     }
   } else {
-    // HL_GRAPH_ACTIVITY: Chunky energetic lightning bolt + motion dashes
-    GPoint bolt[7] = {
-      { (int16_t)(cx + (r * 22) / 100), (int16_t)(cy - r) },
-      { (int16_t)(cx - (r * 64) / 100), (int16_t)(cy + (r * 12) / 100) },
-      { (int16_t)(cx - (r * 4) / 100),  (int16_t)(cy + (r * 12) / 100) },
-      { (int16_t)(cx - (r * 24) / 100), (int16_t)(cy + r) },
-      { (int16_t)(cx + (r * 66) / 100), (int16_t)(cy - (r * 16) / 100) },
-      { (int16_t)(cx + (r * 6) / 100),  (int16_t)(cy - (r * 16) / 100) },
-      { (int16_t)(cx + (r * 22) / 100), (int16_t)(cy - r) },
-    };
-    GPathInfo binfo = { .num_points = 7, .points = bolt };
-    GPath *bp = gpath_create(&binfo);
-    if (bp) {
+    if (s_bolt_r != r) {
+      s_bolt_r = r;
+      s_bolt_pts[0] = GPoint((int16_t)((r * 22) / 100), (int16_t)-r);
+      s_bolt_pts[1] = GPoint((int16_t)(-(r * 64) / 100), (int16_t)((r * 12) / 100));
+      s_bolt_pts[2] = GPoint((int16_t)(-(r * 4) / 100),  (int16_t)((r * 12) / 100));
+      s_bolt_pts[3] = GPoint((int16_t)(-(r * 24) / 100), r);
+      s_bolt_pts[4] = GPoint((int16_t)((r * 66) / 100),  (int16_t)(-(r * 16) / 100));
+      s_bolt_pts[5] = GPoint((int16_t)((r * 6) / 100),   (int16_t)(-(r * 16) / 100));
+      s_bolt_pts[6] = s_bolt_pts[0];
+    }
+    if (s_bolt_path) {
+      gpath_move_to(s_bolt_path, GPoint(cx, cy));
       graphics_context_set_fill_color(ctx, fill);
-      gpath_draw_filled(ctx, bp);
+      gpath_draw_filled(ctx, s_bolt_path);
       graphics_context_set_stroke_color(ctx, stroke);
       graphics_context_set_stroke_width(ctx, 2);
-      gpath_draw_outline(ctx, bp);
-      gpath_destroy(bp);
+      gpath_draw_outline(ctx, s_bolt_path);
     }
-    // Staggered speed dashes
     if (micro_pct > 25) {
       int16_t dash = (micro_pct > 65) ? 5 : 3;
       graphics_context_set_stroke_color(ctx, fill);
@@ -217,7 +257,6 @@ void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy
 void hl_draw_scan_heart(GContext *ctx, int16_t cx, int16_t cy, int16_t r,
                         uint8_t beat_pct, GColor accent) {
   GColor ink = GColorFromRGB(0x0C, 0x09, 0x10);
-  // Crisp expanding geometric pulse ring
   if (beat_pct > 15 && beat_pct < 92) {
     int16_t rr = (int16_t)(r + ((int16_t)(beat_pct - 15) * 18) / 77);
     graphics_context_set_stroke_color(ctx, accent);
@@ -231,14 +270,12 @@ void hl_draw_scan_heart(GContext *ctx, int16_t cx, int16_t cy, int16_t r,
     hr = (int16_t)(r + 4 - ((beat_pct - 25) * 4) / 25);
   }
   draw_chunky_heart(ctx, cx, cy, hr, ink, accent);
-  // Cute white specular dot
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_circle(ctx, GPoint(cx - hr / 3, cy - hr / 3), 2);
 }
 
 void hl_draw_empty_doodle(GContext *ctx, int16_t cx, int16_t cy, GColor accent) {
   GColor ink = GColorFromRGB(0x0C, 0x09, 0x10);
-  // Rounded minimalist pulse line floating between two chunky dots
   graphics_context_set_stroke_color(ctx, ink);
   graphics_context_set_stroke_width(ctx, 2);
   graphics_draw_line(ctx, GPoint(cx - 26, cy), GPoint(cx - 12, cy));

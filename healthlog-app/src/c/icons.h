@@ -3,6 +3,9 @@
 #include <pebble.h>
 #include "stress_engine.h"
 
+void hl_icons_init(void);
+void hl_icons_deinit(void);
+
 void hl_fill_parchment(GContext *ctx, GRect r);
 void hl_draw_sparkle(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColor col);
 void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy,
