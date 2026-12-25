@@ -12,7 +12,6 @@
 #define BACKLIGHT_IDLE_MS  5000
 #define ANIM_TICK_MS       30
 #define ROT_ANIM_TICKS     22   // ~660 ms crisp ease-out rotation transition
-#define FLASH_ANIM_TICKS   66   // ~1980 ms (~2 s) Flash ON/OFF confirmation animation
 
 static Window *s_window = NULL;
 static Layer *s_view_layer = NULL;
@@ -32,27 +31,6 @@ static uint8_t s_rot_anim_tick = 0;
 static bool s_rot_to_landscape = false;
 static int8_t s_rot_spin_dir = 1;
 
-// 2-second Flash ON/OFF animation state
-static bool s_flash_anim_active = false;
-static bool s_flash_anim_on = false;
-static uint8_t s_flash_anim_tick = 0;
-
-// Reusable static GPath for the vector lightning bolt (zero per-frame allocations)
-static const GPoint s_bolt_base[6] = {
-  {   3, -24 },
-  { -13,   2 },
-  {  -2,   2 },
-  {  -5,  24 },
-  {  13,  -4 },
-  {   2,  -4 },
-};
-static GPoint s_bolt_pts[6];
-static GPathInfo s_bolt_info = {
-  .num_points = 6,
-  .points = s_bolt_pts,
-};
-static GPath *s_bolt_path = NULL;
-
 static AppTimer *s_flash_timer = NULL;
 static AppTimer *s_banner_timer = NULL;
 static AppTimer *s_countdown_timer = NULL;
@@ -70,12 +48,6 @@ static const uint32_t s_tick_vibe_seg[] = { 25 };
 static const VibePattern s_tick_vibe = {
   .durations = s_tick_vibe_seg,
   .num_segments = ARRAY_LENGTH(s_tick_vibe_seg),
-};
-
-static const uint32_t s_flash_on_vibe_seg[] = { 28, 30, 38 };
-static const VibePattern s_flash_on_vibe = {
-  .durations = s_flash_on_vibe_seg,
-  .num_segments = ARRAY_LENGTH(s_flash_on_vibe_seg),
 };
 
 static int16_t clamp16(int16_t v, int16_t lo, int16_t hi) {
@@ -103,7 +75,7 @@ static int16_t overshoot_scale_pct(int16_t t) {
 }
 
 static void stop_anim_timer_if_idle(void) {
-  if (!s_rot_anim_active && !s_flash_anim_active && s_anim_timer) {
+  if (!s_rot_anim_active && s_anim_timer) {
     app_timer_cancel(s_anim_timer);
     s_anim_timer = NULL;
   }
@@ -123,15 +95,6 @@ static void anim_timer_cb(void *ctx) {
     }
   }
 
-  if (s_flash_anim_active) {
-    s_flash_anim_tick++;
-    if (s_flash_anim_tick >= FLASH_ANIM_TICKS) {
-      s_flash_anim_active = false;
-    } else {
-      any = true;
-    }
-  }
-
   if (s_view_layer) {
     layer_mark_dirty(s_view_layer);
   }
@@ -141,17 +104,9 @@ static void anim_timer_cb(void *ctx) {
 }
 
 static void ensure_anim_timer(void) {
-  if (!s_anim_timer && (s_rot_anim_active || s_flash_anim_active)) {
+  if (!s_anim_timer && s_rot_anim_active) {
     s_anim_timer = app_timer_register(ANIM_TICK_MS, anim_timer_cb, NULL);
   }
-}
-
-static void clear_banner(void) {
-  if (s_banner_timer) {
-    app_timer_cancel(s_banner_timer);
-    s_banner_timer = NULL;
-  }
-  s_banner_text[0] = '\0';
 }
 
 static void trigger_orientation_anim(uint8_t next_orient, bool vibe) {
@@ -172,16 +127,6 @@ static void trigger_orientation_anim(uint8_t next_orient, bool vibe) {
   if (vibe && !s_camera_closed) {
     vibes_enqueue_custom_pattern(s_tick_vibe);
   }
-  ensure_anim_timer();
-  if (s_view_layer) layer_mark_dirty(s_view_layer);
-}
-
-static void trigger_flash_anim(bool flash_on) {
-  clear_banner();
-  s_flash_anim_on = flash_on;
-  s_flash_anim_tick = 0;
-  s_flash_anim_active = true;
-  vibes_enqueue_custom_pattern(flash_on ? s_flash_on_vibe : s_tick_vibe);
   ensure_anim_timer();
   if (s_view_layer) layer_mark_dirty(s_view_layer);
 }
@@ -348,14 +293,14 @@ static void draw_button_guide(GContext *ctx, GRect bounds) {
                      GRect(28, back_box.origin.y + 5, 36, 18),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 
-  // UP button guide (top-right): "Flip / Flash" + circular flip arrows
-  GRect up_box = GRect(bounds.size.w - 114, 24, 110, 28);
+  // UP button guide (top-right): "Flip" + circular flip arrows
+  GRect up_box = GRect(bounds.size.w - 82, 24, 78, 28);
   draw_guide_pill(ctx, up_box);
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, "Flip / Flash", label_font,
-                     GRect(up_box.origin.x + 8, up_box.origin.y + 5, 72, 18),
+  graphics_draw_text(ctx, "Flip", label_font,
+                     GRect(up_box.origin.x + 8, up_box.origin.y + 5, 34, 18),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-  int16_t fx = up_box.origin.x + 92;
+  int16_t fx = up_box.origin.x + 58;
   int16_t fy = up_box.origin.y + 14;
   graphics_context_set_stroke_color(ctx, GColorWhite);
   graphics_context_set_stroke_width(ctx, 2);
@@ -530,157 +475,6 @@ static void draw_rotation_overlay(GContext *ctx, GRect bounds) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
-static void draw_diamond_pop(GContext *ctx, int16_t x, int16_t y, int16_t r, GColor color) {
-  graphics_context_set_stroke_color(ctx, color);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, GPoint(x, y - r), GPoint(x, y + r));
-  graphics_draw_line(ctx, GPoint(x - r, y), GPoint(x + r, y));
-}
-
-static void draw_flash_overlay(GContext *ctx, GRect bounds) {
-  GColor parchment = GColorFromRGB(0xF7, 0xE5, 0xCA);
-  GColor obsidian = GColorFromRGB(0x0C, 0x09, 0x10);
-  GColor crimson_dark = GColorFromRGB(0x71, 0x32, 0x32);
-  GColor crimson = GColorFromRGB(0xAA, 0x00, 0x00);
-
-  uint8_t tk = s_flash_anim_tick;
-  int16_t card_w = 132;
-  int16_t card_h = 116;
-  int16_t cx = bounds.size.w / 2;
-  int16_t cy = bounds.size.h / 2;
-
-  // Beat 1 (0..5) expand wipe, Beat 4 (59..66) collapse wipe
-  int16_t wipe_pct = 100;
-  if (tk < 6) {
-    wipe_pct = ease_out_pct((int16_t)((tk * 100) / 5));
-  } else if (tk >= 59) {
-    int16_t rem = (int16_t)(FLASH_ANIM_TICKS - tk);
-    wipe_pct = clamp16((int16_t)((rem * 100) / 7), 0, 100);
-  }
-  int16_t cur_h = clamp16((int16_t)((card_h * wipe_pct) / 100), 10, card_h);
-
-  GRect card = GRect((int16_t)(cx - card_w / 2), (int16_t)(cy - cur_h / 2), card_w, cur_h);
-  graphics_context_set_fill_color(ctx, parchment);
-  graphics_fill_rect(ctx, card, 10, GCornersAll);
-  graphics_context_set_stroke_color(ctx, obsidian);
-  graphics_context_set_stroke_width(ctx, 3);
-  graphics_draw_round_rect(ctx, card, 10);
-
-  if (cur_h < 42) return;
-
-  GRect inner = GRect(card.origin.x + 4, card.origin.y + 4, card.size.w - 8, card.size.h - 8);
-  graphics_context_set_stroke_color(ctx, crimson_dark);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_round_rect(ctx, inner, 7);
-
-  if (cur_h < 80) return;
-
-  int16_t icy = (int16_t)(cy - 11);
-
-  // Beat 1: centered anticipation dot seed
-  if (tk < 6) {
-    graphics_context_set_fill_color(ctx, s_flash_anim_on ? crimson : obsidian);
-    graphics_fill_circle(ctx, GPoint(cx, icy), 5);
-  } else {
-    // Beat 2 (6..13): springy overshoot scale 112% -> 100% on the lightning bolt icon only
-    int16_t scale_pct = 100;
-    if (tk < 14) {
-      scale_pct = overshoot_scale_pct((int16_t)(((tk - 5) * 100) / 8));
-    } else if (s_flash_anim_on && tk >= 32 && tk <= 38) {
-      // Gentle playful twinkle pulse mid-hold
-      scale_pct = (tk == 35 || tk == 36) ? 108 : 103;
-    }
-
-    if (s_bolt_path) {
-      for (int i = 0; i < 6; i++) {
-        s_bolt_pts[i].x = (int16_t)((s_bolt_base[i].x * scale_pct) / 100);
-        s_bolt_pts[i].y = (int16_t)((s_bolt_base[i].y * scale_pct) / 100);
-      }
-      gpath_move_to(s_bolt_path, GPoint(cx, icy));
-      graphics_context_set_antialiased(ctx, true);
-      graphics_context_set_fill_color(ctx, s_flash_anim_on ? crimson : GColorLightGray);
-      gpath_draw_filled(ctx, s_bolt_path);
-      graphics_context_set_stroke_color(ctx, obsidian);
-      graphics_context_set_stroke_width(ctx, 2);
-      gpath_draw_outline(ctx, s_bolt_path);
-    }
-
-    if (s_flash_anim_on) {
-      // Crisp white inner sheen along the upper bolt arm
-      graphics_context_set_stroke_color(ctx, GColorWhite);
-      graphics_context_set_stroke_width(ctx, 2);
-      graphics_draw_line(ctx, GPoint(cx, icy - 14), GPoint(cx - 6, icy - 2));
-
-      // Beat 3: 6 staggered radial spark rays & 2 diamond micro-pops (zero yellow!)
-      if (tk >= 12 && tk < 59) {
-        static const int8_t rx0[6] = { -19, -21, -18, 19, 21, 18 };
-        static const int8_t ry0[6] = { -13,   0,  12, -13,  0, 12 };
-        static const int8_t rx1[6] = { -28, -32, -27, 28, 32, 27 };
-        static const int8_t ry1[6] = { -19,   0,  18, -19,  0, 18 };
-        bool twinkle = (tk >= 33 && tk <= 39);
-        int16_t extra = twinkle ? 3 : 0;
-        graphics_context_set_stroke_width(ctx, 2);
-        for (int r = 0; r < 6; r++) {
-          if (tk < (uint8_t)(12 + r)) continue;
-          graphics_context_set_stroke_color(ctx, (r % 2 == 0) ? crimson : crimson_dark);
-          int16_t sx0 = (int16_t)(cx + rx0[r]);
-          int16_t sy0 = (int16_t)(icy + ry0[r]);
-          int16_t sx1 = (int16_t)(cx + rx1[r] + (rx1[r] > 0 ? extra : -extra));
-          int16_t sy1 = (int16_t)(icy + ry1[r] + (ry1[r] > 0 ? extra / 2 : (ry1[r] < 0 ? -extra / 2 : 0)));
-          graphics_draw_line(ctx, GPoint(sx0, sy0), GPoint(sx1, sy1));
-        }
-        if (tk >= 16) {
-          int16_t dr = twinkle ? 5 : 4;
-          draw_diamond_pop(ctx, (int16_t)(cx - 38), (int16_t)(icy - 20), dr, crimson);
-          draw_diamond_pop(ctx, (int16_t)(cx + 38), (int16_t)(icy + 18), dr, obsidian);
-        }
-      }
-    } else {
-      // OFF: bold diagonal Crimson slash with Parchment halo drawing across ticks 13..22
-      if (tk >= 13 && tk < 59) {
-        int16_t sp = clamp16((int16_t)(((tk - 13) * 100) / 8), 0, 100);
-        int16_t se = ease_out_pct(sp);
-        int16_t x0 = (int16_t)(cx - 21);
-        int16_t y0 = (int16_t)(icy - 21);
-        int16_t x1 = (int16_t)(x0 + (42 * se) / 100);
-        int16_t y1 = (int16_t)(y0 + (42 * se) / 100);
-        graphics_context_set_stroke_color(ctx, parchment);
-        graphics_context_set_stroke_width(ctx, 8);
-        graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x1, y1));
-        graphics_context_set_stroke_color(ctx, crimson);
-        graphics_context_set_stroke_width(ctx, 4);
-        graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x1, y1));
-        if (tk >= 21) {
-          graphics_context_set_fill_color(ctx, crimson_dark);
-          graphics_fill_circle(ctx, GPoint(x0 - 4, y0 - 4), 2);
-          graphics_fill_circle(ctx, GPoint(cx + 25, icy + 25), 2);
-        }
-      }
-    }
-  }
-
-  // Locked crisp status text
-  graphics_context_set_text_color(ctx, s_flash_anim_on ? crimson : obsidian);
-  graphics_draw_text(ctx, s_flash_anim_on ? "FLASH ON" : "FLASH OFF",
-                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(card.origin.x + 8, cy + 20, card_w - 16, 22),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-
-  // Thin shrinking timer bar across bottom of the card showing the 2s duration
-  if (tk >= 6 && tk < 59) {
-    int16_t bar_max = (int16_t)(card_w - 28);
-    int16_t rem_w = (int16_t)((bar_max * (59 - tk)) / (59 - 6));
-    int16_t bar_x = (int16_t)(cx - bar_max / 2);
-    int16_t bar_y = (int16_t)(cy + 46);
-    graphics_context_set_fill_color(ctx, GColorLightGray);
-    graphics_fill_rect(ctx, GRect(bar_x, bar_y, bar_max, 4), 2, GCornersAll);
-    if (rem_w > 0) {
-      graphics_context_set_fill_color(ctx, s_flash_anim_on ? crimson : GColorDarkGray);
-      graphics_fill_rect(ctx, GRect(bar_x, bar_y, rem_w, 4), 2, GCornersAll);
-    }
-  }
-}
-
 static void view_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
 
@@ -731,7 +525,7 @@ static void view_update_proc(Layer *layer, GContext *ctx) {
   }
 
   // Status overlay banner at bottom (leaves room for bottom-right ? hint)
-  if (s_banner_text[0] != '\0' && !s_camera_closed && !s_flash_anim_active) {
+  if (s_banner_text[0] != '\0' && !s_camera_closed) {
     GRect pill = GRect(12, bounds.size.h - 32, bounds.size.w - 40, 24);
     graphics_context_set_fill_color(ctx, GColorBlack);
     graphics_fill_rect(ctx, pill, 6, GCornersAll);
@@ -747,11 +541,6 @@ static void view_update_proc(Layer *layer, GContext *ctx) {
   // Rotation animation overlay
   if (s_rot_anim_active && !s_camera_closed) {
     draw_rotation_overlay(ctx, bounds);
-  }
-
-  // 2-second Flash ON/OFF confirmation overlay
-  if (s_flash_anim_active && !s_camera_closed) {
-    draw_flash_overlay(ctx, bounds);
   }
 
   // Crisp shutter flash frame border
@@ -772,10 +561,6 @@ static void select_click_cb(ClickRecognizerRef recognizer, void *context) {
     show_banner("Opening camera...");
     if (s_view_layer) layer_mark_dirty(s_view_layer);
     return;
-  }
-  if (s_flash_anim_active) {
-    s_flash_anim_active = false;
-    stop_anim_timer_if_idle();
   }
   if (s_countdown_timer) {
     app_timer_cancel(s_countdown_timer);
@@ -811,16 +596,6 @@ static void up_click_cb(ClickRecognizerRef recognizer, void *context) {
   vibes_enqueue_custom_pattern(s_tick_vibe);
   comm_send_switch_camera();
   show_banner("Flipping camera...");
-}
-
-static void up_long_click_cb(ClickRecognizerRef recognizer, void *context) {
-  (void)recognizer;
-  (void)context;
-  if (s_camera_closed) return;
-  hide_guide();
-  vibes_enqueue_custom_pattern(s_tick_vibe);
-  comm_send_toggle_flash();
-  show_banner("Toggling flash...");
 }
 
 static void down_click_cb(ClickRecognizerRef recognizer, void *context) {
@@ -863,7 +638,6 @@ static void click_config_provider(void *context) {
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click_cb);
   window_long_click_subscribe(BUTTON_ID_SELECT, 500, select_long_click_cb, NULL);
   window_single_click_subscribe(BUTTON_ID_UP, up_click_cb);
-  window_long_click_subscribe(BUTTON_ID_UP, 500, up_long_click_cb, NULL);
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click_cb);
   window_single_click_subscribe(BUTTON_ID_BACK, back_click_cb);
 }
@@ -884,22 +658,12 @@ static void on_orientation_received(uint8_t orientation) {
   trigger_orientation_anim(orientation, true);
 }
 
-static void on_flash_state_received(uint8_t flash_state, const char *text) {
-  clear_banner();
-  if (flash_state == FLASH_STATE_UNAVAILABLE) {
-    show_banner((text && text[0] != '\0') ? text : "Flash btn not found");
-    return;
-  }
-  trigger_flash_anim(flash_state == FLASH_STATE_ON);
-}
-
 static void on_status_received(uint8_t status, const char *text, bool is_shutter_ack) {
   if (status == STATUS_CAMERA_CLOSED) {
     s_camera_closed = true;
     set_backlight_hold(false);
     s_countdown_sec = 0;
     s_rot_anim_active = false;
-    s_flash_anim_active = false;
     stop_anim_timer_if_idle();
     if (s_countdown_timer) {
       app_timer_cancel(s_countdown_timer);
@@ -952,7 +716,6 @@ static void window_unload(Window *window) {
     s_anim_timer = NULL;
   }
   s_rot_anim_active = false;
-  s_flash_anim_active = false;
   set_backlight_hold(false);
   if (s_view_layer) {
     layer_destroy(s_view_layer);
@@ -968,10 +731,8 @@ static void init(void) {
     }
   }
   decoder_init();
-  s_bolt_path = gpath_create(&s_bolt_info);
   comm_init();
-  comm_set_callbacks(on_frame_received, on_status_received,
-                     on_orientation_received, on_flash_state_received);
+  comm_set_callbacks(on_frame_received, on_status_received, on_orientation_received);
 
   s_window = window_create();
   window_set_click_config_provider(s_window, click_config_provider);
@@ -990,10 +751,6 @@ static void deinit(void) {
   if (s_window) {
     window_destroy(s_window);
     s_window = NULL;
-  }
-  if (s_bolt_path) {
-    gpath_destroy(s_bolt_path);
-    s_bolt_path = NULL;
   }
   decoder_deinit();
 }

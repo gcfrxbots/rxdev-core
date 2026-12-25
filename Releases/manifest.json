@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T17:38:39Z",
+    "updatedAtUtc":  "2026-12-25T18:51:15Z",
     "core":  {
-                 "versionCode":  61,
-                 "versionName":  "2.3.6",
+                 "versionCode":  62,
+                 "versionName":  "2.3.7",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "40ed1df8a219b8aeff687a7121efa77cd012e37cdb1b23a097826a4786b53e22",
-                 "sizeBytes":  13922026,
-                 "notes":  "Shutterbeam HyperOS 4 flash fix: fixed index-0 Off drop causing Flashlight/Torch, DPI-scaled tray detection, Torch/Auto guard, centered calibration banner, Test Flash button"
+                 "sha256":  "468289840280b5dc39d5df2e2ff7ca4ed7095406a427731ba20dee4d5984c3a6",
+                 "sizeBytes":  13905642,
+                 "notes":  "Shutterbeam v1.4.1: removed flash toggle; kept landscape auto-rotation, rotation animation, and larger circle-less ? icon"
              },
     "companionApps":  [
 
@@ -37,15 +37,15 @@
                           "id":  "shutterbeam",
                           "name":  "Shutterbeam",
                           "watchappUuid":  "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
-                          "version":  "1.4.0",
+                          "version":  "1.4.1",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "shutterbeam.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
-                          "sha256":  "24c86520719ddb45643626b0541774e12a3d12f5d2e69fef1e0ed59489a42278",
-                          "sizeBytes":  19093,
-                          "notes":  "Shutterbeam watchapp release"
+                          "sha256":  "c1fdd65bf99d18a07f064fca7f820d67085faa3a9ac37eaeb970cbd43b5ab79e",
+                          "sizeBytes":  16708,
+                          "notes":  "Shutterbeam v1.4.1: removed flash toggle; kept landscape auto-rotation with animation and larger circle-less ? icon"
                       },
                       {
                           "id":  "launchpad",

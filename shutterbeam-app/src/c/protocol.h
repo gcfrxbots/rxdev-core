@@ -20,14 +20,12 @@
 #define MSG_W2P_FRAME_ACK     4
 #define MSG_W2P_STOP          5
 #define MSG_W2P_SWITCH_CAMERA 6
-#define MSG_W2P_TOGGLE_FLASH  7
 
 // Phone -> Watch opcodes
 #define MSG_P2W_TILE_CHUNK  10
 #define MSG_P2W_STATUS      11
 #define MSG_P2W_SHUTTER_ACK 12
 #define MSG_P2W_ORIENTATION 13
-#define MSG_P2W_FLASH_STATE 14
 
 // Frame flags bitmask
 #define FLAG_HI_RES         0x01
@@ -42,11 +40,6 @@
 #define ORIENT_PORTRAIT        0
 #define ORIENT_LANDSCAPE_LEFT  1
 #define ORIENT_LANDSCAPE_RIGHT 2
-
-// Flash state codes (KEY_STATUS payload for MSG_P2W_FLASH_STATE)
-#define FLASH_STATE_OFF         0
-#define FLASH_STATE_ON          1
-#define FLASH_STATE_UNAVAILABLE 2
 
 // Status codes
 #define STATUS_STREAMING      0

@@ -75,8 +75,6 @@ class ShutterbeamModule(
     @Volatile
     private var currentOrientation: PhoneOrientation = PhoneOrientation.PORTRAIT
     @Volatile
-    private var lastKnownFlashOn: Boolean = false
-    @Volatile
     private var pendingShutterAbortId: Long = 0L
     @Volatile
     private var shutterPauseUntilMs: Long = 0L
@@ -168,10 +166,6 @@ class ShutterbeamModule(
                 handleSwitchCameraRequest(watch ?: activeWatch)
             }
 
-            ShutterbeamProtocol.MSG_W2P_TOGGLE_FLASH -> {
-                handleToggleFlashRequest(watch ?: activeWatch)
-            }
-
             ShutterbeamProtocol.MSG_W2P_STOP -> {
                 stopStreamingLoop()
             }
@@ -196,10 +190,6 @@ class ShutterbeamModule(
 
     fun triggerShutterFromPhone(): Job = scope.launch {
         handleShutterRequest(timerSec = 0, targetWatch = activeWatch)
-    }
-
-    fun triggerToggleFlashFromPhone(): Job = scope.launch {
-        handleToggleFlashRequest(targetWatch = activeWatch)
     }
 
     suspend fun launchWatchapp(): Boolean {
@@ -643,48 +633,6 @@ class ShutterbeamModule(
         )
     }
 
-    private suspend fun handleToggleFlashRequest(targetWatch: WatchIdentifier?) {
-        pendingShutterAbortId++
-        shutterPauseUntilMs = System.currentTimeMillis() + 3200L
-
-        val settings = prefs.load()
-        val a11y = RxShutterAccessibilityService.instance
-        if (a11y == null) {
-            shutterPauseUntilMs = System.currentTimeMillis() + 200L
-            _uiState.update { it.copy(lastStatusNote = "Enable Accessibility to toggle flash") }
-            sendFlashState(
-                stateCode = ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE,
-                message = "Enable Accessibility",
-                targetWatch = targetWatch,
-            )
-            return
-        }
-
-        val res = a11y.triggerToggleFlash(settings, lastKnownFlashOn)
-        shutterPauseUntilMs = System.currentTimeMillis() + 250L
-        encoder.reset()
-
-        val (wireState, note) = when (res.outcome) {
-            RxShutterAccessibilityService.FlashToggleOutcome.TURNED_ON -> {
-                lastKnownFlashOn = true
-                ShutterbeamProtocol.FLASH_STATE_ON to "Flash ON · ${res.debugDetail}"
-            }
-            RxShutterAccessibilityService.FlashToggleOutcome.TURNED_OFF -> {
-                lastKnownFlashOn = false
-                ShutterbeamProtocol.FLASH_STATE_OFF to "Flash OFF · ${res.debugDetail}"
-            }
-            RxShutterAccessibilityService.FlashToggleOutcome.UNAVAILABLE -> {
-                ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE to "Flash btn not found · ${res.debugDetail}"
-            }
-        }
-        _uiState.update { it.copy(lastStatusNote = note) }
-        sendFlashState(
-            stateCode = wireState,
-            message = if (wireState == ShutterbeamProtocol.FLASH_STATE_UNAVAILABLE) "Flash btn not found" else null,
-            targetWatch = targetWatch,
-        )
-    }
-
     private suspend fun sendOrientation(
         orientation: PhoneOrientation,
         targetWatch: WatchIdentifier?,
@@ -695,25 +643,6 @@ class ShutterbeamModule(
             ),
             ShutterbeamProtocol.KEY_STATUS to PebbleDictionaryItem.UInt8(orientation.wireCode),
         )
-        sendMutex.withLock {
-            withSender { sender ->
-                sendDict(sender, dict, targetWatch)
-            }
-        }
-    }
-
-    private suspend fun sendFlashState(
-        stateCode: UByte,
-        message: String?,
-        targetWatch: WatchIdentifier?,
-    ) {
-        val dict: PebbleDictionary = buildMap {
-            put(ShutterbeamProtocol.KEY_MSG_TYPE, PebbleDictionaryItem.UInt8(ShutterbeamProtocol.MSG_P2W_FLASH_STATE))
-            put(ShutterbeamProtocol.KEY_STATUS, PebbleDictionaryItem.UInt8(stateCode))
-            if (!message.isNullOrBlank()) {
-                put(ShutterbeamProtocol.KEY_TEXT, PebbleDictionaryItem.Text(message.take(40)))
-            }
-        }
         sendMutex.withLock {
             withSender { sender ->
                 sendDict(sender, dict, targetWatch)

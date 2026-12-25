@@ -16,7 +16,6 @@ typedef struct {
 static ShutterUpdateCb s_frame_cb = NULL;
 static ShutterStatusCb s_status_cb = NULL;
 static ShutterOrientationCb s_orient_cb = NULL;
-static ShutterFlashCb s_flash_cb = NULL;
 static OutboxItem s_queue[OUTBOX_CAP];
 static uint8_t s_q_count = 0;
 static bool s_in_flight = false;
@@ -169,14 +168,6 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       }
       break;
     }
-    case MSG_P2W_FLASH_STATE: {
-      uint8_t flash_state = (uint8_t)tuple_to_u32(dict_find(iter, KEY_STATUS));
-      Tuple *text_t = dict_find(iter, KEY_TEXT);
-      if (s_flash_cb) {
-        s_flash_cb(flash_state, text_t ? text_t->value->cstring : "");
-      }
-      break;
-    }
     default:
       break;
   }
@@ -231,17 +222,14 @@ void comm_deinit(void) {
   s_frame_cb = NULL;
   s_status_cb = NULL;
   s_orient_cb = NULL;
-  s_flash_cb = NULL;
 }
 
 void comm_set_callbacks(ShutterUpdateCb frame_cb,
                         ShutterStatusCb status_cb,
-                        ShutterOrientationCb orient_cb,
-                        ShutterFlashCb flash_cb) {
+                        ShutterOrientationCb orient_cb) {
   s_frame_cb = frame_cb;
   s_status_cb = status_cb;
   s_orient_cb = orient_cb;
-  s_flash_cb = flash_cb;
 }
 
 void comm_send_start(uint8_t preset) {
@@ -266,11 +254,6 @@ void comm_send_frame_ack(uint16_t frame_id) {
 
 void comm_send_switch_camera(void) {
   OutboxItem item = { .msg_type = MSG_W2P_SWITCH_CAMERA, .arg8 = 0, .frame_id = 0, .retries_left = 2 };
-  enqueue_msg(&item, true);
-}
-
-void comm_send_toggle_flash(void) {
-  OutboxItem item = { .msg_type = MSG_W2P_TOGGLE_FLASH, .arg8 = 0, .frame_id = 0, .retries_left = 3 };
   enqueue_msg(&item, true);
 }
 
