@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-27T21:28:10Z",
+    "updatedAtUtc":  "2026-12-27T23:33:46Z",
     "core":  {
-                 "versionCode":  63,
-                 "versionName":  "2.4.0",
+                 "versionCode":  64,
+                 "versionName":  "2.4.1",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "c4b565cde5ead6825bd9d8c9323ef6520f7a7b7c28f06cc1ec3bc715300efe6f",
-                 "sizeBytes":  13184558,
-                 "notes":  "RxDev Core v2.4.0: Signed with permanent RxDev release keystore, public/dev mode, modern Keystore encryption"
+                 "sha256":  "1245b0f56bc3967ec6538cbbf0ec4dc44dbfe06dbab3d30a662459b0b953082e",
+                 "sizeBytes":  13200942,
+                 "notes":  "Fix Google Keep Sign-In when email is not pre-filled; capture email \u0026 poll oauth_token cookie in WebView; show signing-in/error feedback on Dashboard hub"
              },
     "companionApps":  [
 
@@ -33,7 +33,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/keepebble.pbw",
                           "sha256":  "ec06a61308163c63408db8ef86b1b17351fec7bcab9a76bda28fcd6e2d6a8891",
                           "sizeBytes":  243545,
-                          "notes":  "Keepebble v1.2.0: 6-platform support, updated companion URL \u0026 prompts"
+                          "notes":  "Keepebble watchapp release"
                       },
                       {
                           "id":  "shutterbeam",
@@ -48,7 +48,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
                           "sha256":  "abe770060c2932d2f54be610589fbb72cfcd4ad7649386ea8934fb3d2136c768",
                           "sizeBytes":  34013,
-                          "notes":  "Shutterbeam v1.5.0: PT2 \u0026 Round 2 support + companion prompt"
+                          "notes":  "Shutterbeam watchapp release"
                       },
                       {
                           "id":  "launchpad",
@@ -67,7 +67,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
                           "sha256":  "c00f1395c08e055dc29c88a028f1f82c2962b5cc3e2fd73be4ab773592ba09ff",
                           "sizeBytes":  196864,
-                          "notes":  "Launchpad v1.8.0: 6-platform support + companion prompt"
+                          "notes":  "Launchpad 3-button quick launcher watchapp"
                       },
                       {
                           "id":  "healthlog",
@@ -86,7 +86,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
                           "sha256":  "4b21dc37cf9c9c13b6975694f2e1deec6651a5f7fcbf095f2199d9e444764d65",
                           "sizeBytes":  255689,
-                          "notes":  "HealthLog v1.4.0: 6-platform support"
+                          "notes":  "HealthLog VitalGauge-style stress, heart rate \u0026 activity tracker"
                       }
                   ]
 }

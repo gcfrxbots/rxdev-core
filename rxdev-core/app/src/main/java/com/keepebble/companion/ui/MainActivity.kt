@@ -355,6 +355,12 @@ private fun RxDevCoreApp(
     }
 
     var emailInput by remember { mutableStateOf(uiState.email.orEmpty()) }
+    LaunchedEffect(uiState.email) {
+        val resolved = uiState.email.orEmpty().trim()
+        if (resolved.isNotEmpty() && emailInput.isBlank()) {
+            emailInput = resolved
+        }
+    }
     var masterTokenInput by remember { mutableStateOf("") }
     var showAdvancedToken by remember { mutableStateOf(false) }
     var newItemText by remember { mutableStateOf("") }
@@ -365,14 +371,22 @@ private fun RxDevCoreApp(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            val token = result.data?.getStringExtra(GoogleSignInActivity.EXTRA_OAUTH_TOKEN)
+            val token = result.data?.getStringExtra(GoogleSignInActivity.EXTRA_OAUTH_TOKEN)?.trim()
             val returnedEmail = result.data?.getStringExtra(GoogleSignInActivity.EXTRA_EMAIL)
-                ?.ifBlank { emailInput }
-                .orEmpty()
-            if (!token.isNullOrBlank() && returnedEmail.isNotBlank()) {
+                ?.trim()
+                ?.ifBlank { emailInput.trim() }
+                ?: emailInput.trim()
+            if (!token.isNullOrBlank()) {
+                if (returnedEmail.isNotBlank()) {
+                    emailInput = returnedEmail
+                }
                 scope.launch {
                     repository.signInWithOAuthCookie(returnedEmail, token)
                 }
+            } else {
+                repository.reportSignInError(
+                    "Google sign-in finished without an OAuth token. Please try again.",
+                )
             }
         }
     }
@@ -442,6 +456,8 @@ private fun RxDevCoreApp(
                 updateState = updateState,
                 keepSignedIn = uiState.signedIn,
                 keepEmail = uiState.email,
+                keepSyncing = uiState.syncing,
+                keepLastError = uiState.lastError,
                 questLogState = questLogState,
                 onGoogleSignIn = {
                     val intent = Intent(context, GoogleSignInActivity::class.java).apply {
@@ -1050,6 +1066,8 @@ private fun DashboardScreen(
     updateState: UpdateUiState,
     keepSignedIn: Boolean,
     keepEmail: String?,
+    keepSyncing: Boolean,
+    keepLastError: String?,
     questLogState: QuestLogUiState,
     onGoogleSignIn: () -> Unit,
     onGrantCalendar: () -> Unit,
@@ -1258,9 +1276,18 @@ private fun DashboardScreen(
                                     color = RxTextPrimary,
                                 )
                                 Text(
-                                    text = "$connectedCount/4 connected (Keep · Calendar · Tasks/Gmail · Gemini)",
+                                    text = when {
+                                        keepSyncing -> "Signing in to Google Keep..."
+                                        !keepLastError.isNullOrBlank() && !googleHubExpanded -> "Keep sign-in error — tap to view"
+                                        else -> "$connectedCount/4 connected (Keep · Calendar · Tasks/Gmail · Gemini)"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (connectedCount == 4) Color(0xFF66BB6A) else RxTextSecondary,
+                                    color = when {
+                                        keepSyncing -> RxAmber
+                                        !keepLastError.isNullOrBlank() && !googleHubExpanded -> RxErrorRed
+                                        connectedCount == 4 -> Color(0xFF66BB6A)
+                                        else -> RxTextSecondary
+                                    },
                                 )
                             }
                             Icon(
@@ -1281,14 +1308,39 @@ private fun DashboardScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Google Keep Account", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
                                     Text(
-                                        text = if (keepSignedIn) "Signed in: ${keepEmail ?: "Connected"}" else "Not signed in",
+                                        text = when {
+                                            keepSyncing -> "Signing in & syncing..."
+                                            keepSignedIn -> "Signed in: ${keepEmail ?: "Connected"}"
+                                            else -> "Not signed in"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (keepSignedIn) Color(0xFF66BB6A) else RxTextSecondary,
+                                        color = when {
+                                            keepSyncing -> RxAmber
+                                            keepSignedIn -> Color(0xFF66BB6A)
+                                            else -> RxTextSecondary
+                                        },
                                     )
                                 }
-                                OutlinedButton(onClick = onGoogleSignIn) {
-                                    Text(if (keepSignedIn) "Switch" else "Sign In")
+                                OutlinedButton(
+                                    onClick = onGoogleSignIn,
+                                    enabled = !keepSyncing,
+                                ) {
+                                    Text(
+                                        when {
+                                            keepSyncing -> "Signing in..."
+                                            keepSignedIn -> "Switch"
+                                            else -> "Sign In"
+                                        },
+                                    )
                                 }
+                            }
+                            if (!keepLastError.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = keepLastError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxErrorRed,
+                                )
                             }
 
                             Spacer(Modifier.height(8.dp))
@@ -2537,7 +2589,7 @@ private fun AccountCard(
                 }
             } else {
                 Text(
-                    "Connect directly to Google Keep from your phone (no external server). Enter your Google email, then sign in.",
+                    "Connect directly to Google Keep from your phone (no external server). Tap Sign in with Google below (email is optional to pre-fill).",
                     style = MaterialTheme.typography.bodySmall,
                     color = RxTextSecondary,
                 )
@@ -2545,21 +2597,21 @@ private fun AccountCard(
                 OutlinedTextField(
                     value = emailInput,
                     onValueChange = onEmailChange,
-                    label = { Text("Google email") },
+                    label = { Text("Google email (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onStartWebSignIn,
-                    enabled = emailInput.contains("@") && !uiState.syncing,
+                    enabled = !uiState.syncing,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RxRed,
                         contentColor = Color.White,
                     ),
                 ) {
-                    Text("Sign in with Google", fontWeight = FontWeight.Bold)
+                    Text(if (uiState.syncing) "Signing in..." else "Sign in with Google", fontWeight = FontWeight.Bold)
                 }
 
                 TextButton(onClick = onToggleAdvanced) {
