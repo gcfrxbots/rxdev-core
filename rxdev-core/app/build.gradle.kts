@@ -23,17 +23,19 @@ android {
     }
 
     signingConfigs {
-        val ksPath = providers.gradleProperty("RXDEV_STORE_FILE").orNull
-            ?: System.getenv("RXDEV_STORE_FILE")
-        if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+        val ksPath = listOfNotNull(
+            System.getenv("RXDEV_STORE_FILE"),
+            providers.gradleProperty("RXDEV_STORE_FILE").orNull,
+        ).firstOrNull { it.isNotBlank() && file(it).exists() }
+        if (ksPath != null) {
             create("release") {
                 storeFile = file(ksPath)
-                storePassword = providers.gradleProperty("RXDEV_STORE_PASSWORD").orNull
-                    ?: System.getenv("RXDEV_STORE_PASSWORD")
-                keyAlias = providers.gradleProperty("RXDEV_KEY_ALIAS").orNull
-                    ?: System.getenv("RXDEV_KEY_ALIAS")
-                keyPassword = providers.gradleProperty("RXDEV_KEY_PASSWORD").orNull
-                    ?: System.getenv("RXDEV_KEY_PASSWORD")
+                storePassword = System.getenv("RXDEV_STORE_PASSWORD")
+                    ?: providers.gradleProperty("RXDEV_STORE_PASSWORD").orNull
+                keyAlias = System.getenv("RXDEV_KEY_ALIAS")
+                    ?: providers.gradleProperty("RXDEV_KEY_ALIAS").orNull
+                keyPassword = System.getenv("RXDEV_KEY_PASSWORD")
+                    ?: providers.gradleProperty("RXDEV_KEY_PASSWORD").orNull
             }
         }
     }
@@ -42,7 +44,6 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -63,6 +64,14 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+tasks.matching { it.name == "validateSigningRelease" || it.name == "packageRelease" }.configureEach {
+    doFirst {
+        require(android.signingConfigs.findByName("release") != null) {
+            "Release keystore not configured. Set RXDEV_STORE_FILE, RXDEV_STORE_PASSWORD, RXDEV_KEY_ALIAS, and RXDEV_KEY_PASSWORD in ~/.gradle/gradle.properties or environment variables."
+        }
     }
 }
 

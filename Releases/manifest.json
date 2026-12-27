@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-27T20:19:41Z",
+    "updatedAtUtc":  "2026-12-27T21:28:10Z",
     "core":  {
                  "versionCode":  63,
                  "versionName":  "2.4.0",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "9c3c5007e8d3cfc8dfbf1bc5e9a45acac1429846bae00370ddbcffb2a0dace2e",
+                 "sha256":  "c4b565cde5ead6825bd9d8c9323ef6520f7a7b7c28f06cc1ec3bc715300efe6f",
                  "sizeBytes":  13184558,
-                 "notes":  "RxDev Core v2.4.0: Public mode + 5-tap Developer Mode (with Exit Dev Mode), modern AndroidKeyStore encryption"
+                 "notes":  "RxDev Core v2.4.0: Signed with permanent RxDev release keystore, public/dev mode, modern Keystore encryption"
              },
     "companionApps":  [
 
