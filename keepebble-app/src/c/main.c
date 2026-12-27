@@ -104,7 +104,7 @@ static void on_comm_error(CommErrorType error, bool force_show) {
     ui_popup_show("Phone disconnected", "Check Bluetooth and the Pebble app.",
                   on_popup_retry, on_popup_dismiss);
   } else {
-    ui_popup_show("Can't reach phone", "Open Keepebble on your Android phone.",
+    ui_popup_show("Can't reach phone", "Install & open RxDev Core on Android.",
                   on_popup_retry, on_popup_dismiss);
   }
 }

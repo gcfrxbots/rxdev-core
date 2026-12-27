@@ -7,8 +7,6 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebStorage
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import com.keepebble.core.auth.GpsOAuthClient
 import com.keepebble.core.keep.KeepStateSnapshot
 import com.keepebble.core.keep.NewItemPlacement
@@ -18,7 +16,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.GeneralSecurityException
 import java.security.KeyStore
-import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -46,71 +43,11 @@ data class WatchPreferences(
 class CredentialStore(context: Context) {
     private val appContext = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
-    private val prefsLock = Any()
-
-    @Volatile
-    private var cachedEncryptedPrefs: SharedPreferences? = null
-
-    private fun buildEncryptedPrefs(): SharedPreferences {
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        return EncryptedSharedPreferences.create(
-            appContext,
-            SECRETS_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }
-
-    private fun getEncryptedPrefsOrNull(): SharedPreferences? {
-        cachedEncryptedPrefs?.let { return it }
-        synchronized(prefsLock) {
-            cachedEncryptedPrefs?.let { return it }
-
-            // Clean up any legacy unencrypted fallback file from older builds.
-            runCatching { appContext.deleteSharedPreferences("${SECRETS_PREFS_NAME}_fallback") }
-
-            try {
-                return buildEncryptedPrefs().also { cachedEncryptedPrefs = it }
-            } catch (firstErr: Throwable) {
-                Log.w(TAG, "EncryptedSharedPreferences init failed, retrying once", firstErr)
-                // Retry once without deleting existing secrets to survive transient Keystore IPC glitches.
-                try {
-                    return buildEncryptedPrefs().also { cachedEncryptedPrefs = it }
-                } catch (secondErr: Throwable) {
-                    if (isPermanentCorruption(secondErr)) {
-                        Log.w(TAG, "EncryptedSharedPreferences corrupted; resetting secrets store", secondErr)
-                        runCatching { appContext.deleteSharedPreferences(SECRETS_PREFS_NAME) }
-                        return runCatching { buildEncryptedPrefs().also { cachedEncryptedPrefs = it } }
-                            .onFailure { thirdErr ->
-                                Log.e(TAG, "EncryptedSharedPreferences unavailable after reset", thirdErr)
-                            }
-                            .getOrNull()
-                    }
-                    Log.e(TAG, "EncryptedSharedPreferences temporarily unavailable; failing closed", secondErr)
-                    return null
-                }
-            }
-        }
-    }
-
-    private fun isPermanentCorruption(err: Throwable): Boolean {
-        var cur: Throwable? = err
-        var depth = 0
-        while (cur != null && depth < 12) {
-            if (cur is AEADBadTagException || cur is GeneralSecurityException) {
-                return true
-            }
-            if (cur.javaClass.simpleName == "InvalidProtocolBufferException") {
-                return true
-            }
-            cur = cur.cause
-            depth++
-        }
-        return false
-    }
+    private val secretStore = KeystoreSecretStore(
+        context = appContext,
+        prefsName = SECRETS_PREFS_NAME,
+        keyAlias = SECRETS_KEY_ALIAS,
+    )
 
     private val settingsPrefs: SharedPreferences by lazy {
         appContext.getSharedPreferences("keepebble_settings", Context.MODE_PRIVATE)
@@ -129,19 +66,16 @@ class CredentialStore(context: Context) {
         get() = File(appContext.filesDir, "keep_state_cache.json.tmp")
 
     fun getOrCreateAndroidId(): String {
-        val prefs = getEncryptedPrefsOrNull()
-            ?: return GpsOAuthClient.generateAndroidId()
-        val existing = prefs.getString(KEY_ANDROID_ID, null)
+        val existing = secretStore.getString(KEY_ANDROID_ID, null)
         if (!existing.isNullOrBlank()) return existing
         val generated = GpsOAuthClient.generateAndroidId()
-        prefs.edit().putString(KEY_ANDROID_ID, generated).apply()
+        runCatching { secretStore.putString(KEY_ANDROID_ID, generated) }
         return generated
     }
 
     fun getCredentials(): StoredCredentials? {
-        val prefs = getEncryptedPrefsOrNull() ?: return null
-        val email = prefs.getString(KEY_EMAIL, null)
-        val masterToken = prefs.getString(KEY_MASTER_TOKEN, null)
+        val email = secretStore.getString(KEY_EMAIL, null)
+        val masterToken = secretStore.getString(KEY_MASTER_TOKEN, null)
         if (email.isNullOrBlank() || masterToken.isNullOrBlank()) return null
         return StoredCredentials(
             email = email,
@@ -151,51 +85,41 @@ class CredentialStore(context: Context) {
     }
 
     fun saveCredentials(email: String, masterToken: String) {
-        val prefs = getEncryptedPrefsOrNull()
-            ?: throw IllegalStateException("Secure credential storage is unavailable")
-        val existingAndroidId = prefs.getString(KEY_ANDROID_ID, null)
+        val existingAndroidId = secretStore.getString(KEY_ANDROID_ID, null)
         val androidId = if (!existingAndroidId.isNullOrBlank()) {
             existingAndroidId
         } else {
             GpsOAuthClient.generateAndroidId()
         }
-        prefs.edit()
-            .putString(KEY_EMAIL, email.trim())
-            .putString(KEY_MASTER_TOKEN, masterToken.trim())
-            .putString(KEY_ANDROID_ID, androidId)
-            .apply()
+        secretStore.putString(KEY_EMAIL, email.trim())
+        secretStore.putString(KEY_MASTER_TOKEN, masterToken.trim())
+        secretStore.putString(KEY_ANDROID_ID, androidId)
     }
 
     fun getCachedAccessToken(): Pair<String, Long?>? {
-        val prefs = getEncryptedPrefsOrNull() ?: return null
-        val token = prefs.getString(KEY_ACCESS_TOKEN, null)
+        val token = secretStore.getString(KEY_ACCESS_TOKEN, null)
         if (token.isNullOrBlank()) return null
-        val expiry = prefs.getLong(KEY_ACCESS_TOKEN_EXPIRY, 0L)
+        val expiry = secretStore.getLong(KEY_ACCESS_TOKEN_EXPIRY, 0L)
         return token to expiry.takeIf { it > 0L }
     }
 
     fun saveCachedAccessToken(token: String, expiresAtEpochSec: Long?) {
-        val prefs = getEncryptedPrefsOrNull() ?: return
-        prefs.edit()
-            .putString(KEY_ACCESS_TOKEN, token)
-            .putLong(KEY_ACCESS_TOKEN_EXPIRY, expiresAtEpochSec ?: 0L)
-            .apply()
+        runCatching {
+            secretStore.putString(KEY_ACCESS_TOKEN, token)
+            secretStore.putLong(KEY_ACCESS_TOKEN_EXPIRY, expiresAtEpochSec ?: 0L)
+        }
     }
 
     fun clearCachedAccessToken() {
-        getEncryptedPrefsOrNull()?.edit()
-            ?.remove(KEY_ACCESS_TOKEN)
-            ?.remove(KEY_ACCESS_TOKEN_EXPIRY)
-            ?.apply()
+        secretStore.remove(KEY_ACCESS_TOKEN)
+        secretStore.remove(KEY_ACCESS_TOKEN_EXPIRY)
     }
 
     fun clearCredentials() {
-        getEncryptedPrefsOrNull()?.edit()
-            ?.remove(KEY_EMAIL)
-            ?.remove(KEY_MASTER_TOKEN)
-            ?.remove(KEY_ACCESS_TOKEN)
-            ?.remove(KEY_ACCESS_TOKEN_EXPIRY)
-            ?.apply()
+        secretStore.remove(KEY_EMAIL)
+        secretStore.remove(KEY_MASTER_TOKEN)
+        secretStore.remove(KEY_ACCESS_TOKEN)
+        secretStore.remove(KEY_ACCESS_TOKEN_EXPIRY)
         clearSnapshot()
         runCatching {
             val cm = CookieManager.getInstance()
@@ -206,19 +130,17 @@ class CredentialStore(context: Context) {
     }
 
     fun getQuestSourceToken(sourceKey: String): String? {
-        return getEncryptedPrefsOrNull()
-            ?.getString("quest_token_$sourceKey", null)
+        return secretStore.getString("quest_token_$sourceKey", null)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
     }
 
     fun saveQuestSourceToken(sourceKey: String, token: String?) {
         val cleaned = token?.trim().orEmpty()
-        val editor = getEncryptedPrefsOrNull()?.edit() ?: return
         if (cleaned.isEmpty()) {
-            editor.remove("quest_token_$sourceKey").apply()
+            secretStore.remove("quest_token_$sourceKey")
         } else {
-            editor.putString("quest_token_$sourceKey", cleaned).apply()
+            runCatching { secretStore.putString("quest_token_$sourceKey", cleaned) }
         }
     }
 
@@ -358,7 +280,8 @@ class CredentialStore(context: Context) {
 
     companion object {
         private const val TAG = "CredentialStore"
-        private const val SECRETS_PREFS_NAME = "keepebble_secrets"
+        private const val SECRETS_PREFS_NAME = "rxdev_secrets_v2"
+        private const val SECRETS_KEY_ALIAS = "rxdev_secrets_aes_gcm_key"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val CACHE_KEY_ALIAS = "keepebble_cache_aes_key"
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"

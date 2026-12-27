@@ -40,6 +40,7 @@ void hl_icons_deinit(void) {
 // Fast 2x2 ordered parchment dither matching Launchpad/Clairvoyance (#F7E5CA warmth).
 // Always pairs graphics_capture_frame_buffer with graphics_release_frame_buffer.
 void hl_fill_parchment(GContext *ctx, GRect r) {
+#ifdef PBL_COLOR
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) {
     graphics_context_set_fill_color(ctx, GColorWhite);
@@ -86,6 +87,10 @@ void hl_fill_parchment(GContext *ctx, GRect r) {
     }
   }
   graphics_release_frame_buffer(ctx, fb);
+#else
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, r, 0, GCornerNone);
+#endif
 }
 
 void hl_draw_sparkle(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColor col) {
@@ -256,7 +261,7 @@ void hl_draw_graph_icon(GContext *ctx, HlGraphType graph, int16_t cx, int16_t cy
 
 void hl_draw_scan_heart(GContext *ctx, int16_t cx, int16_t cy, int16_t r,
                         uint8_t beat_pct, GColor accent) {
-  GColor ink = GColorFromRGB(0x0C, 0x09, 0x10);
+  GColor ink = HL_INK;
   if (beat_pct > 15 && beat_pct < 92) {
     int16_t rr = (int16_t)(r + ((int16_t)(beat_pct - 15) * 18) / 77);
     graphics_context_set_stroke_color(ctx, accent);
@@ -275,7 +280,7 @@ void hl_draw_scan_heart(GContext *ctx, int16_t cx, int16_t cy, int16_t r,
 }
 
 void hl_draw_empty_doodle(GContext *ctx, int16_t cx, int16_t cy, GColor accent) {
-  GColor ink = GColorFromRGB(0x0C, 0x09, 0x10);
+  GColor ink = HL_INK;
   graphics_context_set_stroke_color(ctx, ink);
   graphics_context_set_stroke_width(ctx, 2);
   graphics_draw_line(ctx, GPoint(cx - 26, cy), GPoint(cx - 12, cy));

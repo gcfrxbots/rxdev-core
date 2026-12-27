@@ -1016,35 +1016,40 @@ const char *hl_stress_label(uint8_t stress) {
 
 GColor hl_graph_color(HlGraphType graph) {
   switch (graph) {
-    case HL_GRAPH_STRESS:   return GColorTiffanyBlue;        // Teal (#00AAAA)
-    case HL_GRAPH_HR:       return GColorDarkCandyAppleRed;  // Red (#AA0000)
-    case HL_GRAPH_ACTIVITY: return GColorDarkGreen;          // Forest Green (#005500)
-    default:                return GColorTiffanyBlue;
+    case HL_GRAPH_STRESS:   return HL_TEAL;   // Teal (#00AAAA) on color, Black on B&W
+    case HL_GRAPH_HR:       return HL_RED;    // Red (#AA0000) on color, Black on B&W
+    case HL_GRAPH_ACTIVITY: return HL_GREEN;  // Forest Green (#005500) on color, Black on B&W
+    default:                return HL_TEAL;
   }
 }
 
 GColor hl_graph_fill_tint(HlGraphType graph) {
   switch (graph) {
-    case HL_GRAPH_STRESS:   return GColorCadetBlue;  // Soft Teal 50/50 dither ~= 30%
-    case HL_GRAPH_HR:       return GColorRoseVale;   // Soft Red 50/50 dither ~= 30%
-    case HL_GRAPH_ACTIVITY: return GColorMayGreen;   // Soft Forest Green 50/50 dither ~= 30%
-    default:                return GColorCadetBlue;
+    case HL_GRAPH_STRESS:   return HL_CADET;
+    case HL_GRAPH_HR:       return HL_ROSE;
+    case HL_GRAPH_ACTIVITY: return HL_GREEN_TINT;
+    default:                return HL_CADET;
   }
 }
 
 GColor hl_page_color(HlPageType page) {
   switch (page) {
-    case HL_PAGE_STRESS:   return GColorTiffanyBlue;
-    case HL_PAGE_HEART:    return GColorDarkCandyAppleRed;
-    case HL_PAGE_ACTIVITY: return GColorDarkGreen;
-    case HL_PAGE_DAILY:    return GColorWindsorTan;    // Bronze (#AA5500)
-    case HL_PAGE_WEEKLY:   return GColorCobaltBlue;    // Cobalt Blue (#0055AA)
-    default:               return GColorTiffanyBlue;
+    case HL_PAGE_STRESS:   return HL_TEAL;
+    case HL_PAGE_HEART:    return HL_RED;
+    case HL_PAGE_ACTIVITY: return HL_GREEN;
+    case HL_PAGE_DAILY:    return HL_TAN;
+    case HL_PAGE_WEEKLY:   return HL_BLUE;
+    default:               return HL_TEAL;
   }
 }
 
 GColor hl_accent_gcolor(uint8_t color8) {
+#ifdef PBL_COLOR
   uint8_t norm = (uint8_t)(color8 | 0xC0);
   if (norm == 0xC0 || norm == 0xFF) return GColorFromRGB(0xAA, 0x00, 0x00);
   return (GColor){ .argb = norm };
+#else
+  (void)color8;
+  return GColorBlack;
+#endif
 }

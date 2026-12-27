@@ -17,22 +17,28 @@
 #endif
 #pragma GCC diagnostic pop
 
-#define HEADER_H           44
+#define SCR_W              PBL_DISPLAY_WIDTH
+#define SCR_H              PBL_DISPLAY_HEIGHT
+#define SAFE_X             PBL_IF_ROUND_ELSE(((SCR_W >= 240) ? 28 : 16), 4)
+#define SAFE_TOP           PBL_IF_ROUND_ELSE(((SCR_W >= 240) ? 10 : 6), 0)
+#define SAFE_BOT           PBL_IF_ROUND_ELSE(((SCR_W >= 240) ? 16 : 10), 2)
+#define HEADER_H           ((SCR_H <= 180) ? 38 : ((SCR_H >= 245) ? 46 : 44))
+#define FOOTER_H           22
 #define ANIM_MS            33  // Locked 30 Hz Pebble LCD cadence; stops completely when idle
 #define SWITCH_TICKS       10  // ~330ms 3-beat page switch
 #define ZOOM_TICKS         7   // ~230ms crisp zoom/metric wipe
 #define INERTIA_TICKS      8   // ~264ms smooth touch scrub ease-out
 #define BACKFILL_STEP_MS   45  // Non-blocking 1-hour (then 1-day) backfill slice
 
-#define GRAPH_CARD_X       4
-#define GRAPH_CARD_Y       48
-#define GRAPH_CARD_W       192
-#define GRAPH_CARD_H       154
+#define GRAPH_CARD_X       SAFE_X
+#define GRAPH_CARD_Y       (SAFE_TOP + HEADER_H + 4)
+#define GRAPH_CARD_W       (SCR_W - SAFE_X * 2)
+#define GRAPH_CARD_H       (SCR_H - GRAPH_CARD_Y - FOOTER_H - SAFE_BOT)
 
-#define PLOT_X0            32
-#define PLOT_Y0            66
-#define PLOT_X1            191
-#define PLOT_Y1            180
+#define PLOT_X0            (GRAPH_CARD_X + 28)
+#define PLOT_Y0            (GRAPH_CARD_Y + ((SCR_H <= 180) ? 12 : 18))
+#define PLOT_X1            (GRAPH_CARD_X + GRAPH_CARD_W - 5)
+#define PLOT_Y1            (GRAPH_CARD_Y + GRAPH_CARD_H - ((SCR_H <= 180) ? 18 : 22))
 #define PLOT_W             (PLOT_X1 - PLOT_X0)
 #define PLOT_H             (PLOT_Y1 - PLOT_Y0)
 
@@ -135,8 +141,8 @@ static void clamp_scroll(void) {
 }
 
 static int16_t rail_target_y(HlPageType p) {
-  // 5 compact page dots strictly inside 44px header: y = 6, 13, 20, 27, 34
-  return (int16_t)(6 + (int16_t)p * 7);
+  int16_t step = (HEADER_H <= 40) ? 6 : 7;
+  return (int16_t)(SAFE_TOP + 5 + (int16_t)p * step);
 }
 
 static bool anim_active(void) {
@@ -642,6 +648,7 @@ static void raster_clipped_col(int16_t *col_y, int32_t x0, int32_t y0,
 
 static void fill_curve_area_30pct(GContext *ctx, const int16_t *col_y,
                                   int32_t wipe_x, GColor tint) {
+#ifdef PBL_COLOR
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) return;
 
@@ -665,6 +672,21 @@ static void fill_curve_area_30pct(GContext *ctx, const int16_t *col_y,
     }
   }
   graphics_release_frame_buffer(ctx, fb);
+#else
+  (void)tint;
+  int32_t max_x = (wipe_x < PLOT_X1) ? wipe_x : PLOT_X1;
+  int32_t min_x = (PLOT_X0 < 0) ? 0 : PLOT_X0;
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+  for (int32_t x = min_x; x <= max_x; x += 3) {
+    int16_t ty = col_y[x - PLOT_X0];
+    if (ty < 0) continue;
+    int32_t y_start = (ty < PLOT_Y0) ? PLOT_Y0 : ty;
+    if (y_start > PLOT_Y1) continue;
+    for (int32_t y = y_start; y <= PLOT_Y1; y += 3) {
+      graphics_draw_pixel(ctx, GPoint((int16_t)x, (int16_t)y));
+    }
+  }
+#endif
 }
 
 static uint8_t find_visible_series_outliers(time_t view_start_ts, time_t view_end_ts,
@@ -805,11 +827,14 @@ static uint8_t find_visible_series_outliers(time_t view_start_ts, time_t view_en
 
 static void draw_header(GContext *ctx, const HlDataStore *st, const HlSummaryStats *sm,
                         GColor ink, GColor accent) {
+  int16_t hx_pad = PBL_IF_ROUND_ELSE(((SCR_W >= 240) ? 38 : 26), 0);
+  int16_t hdr_h = (int16_t)(SAFE_TOP + HEADER_H);
   graphics_context_set_fill_color(ctx, accent);
-  graphics_fill_rect(ctx, GRect(0, 0, 200, HEADER_H), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 0, SCR_W, hdr_h), 0, GCornerNone);
   graphics_context_set_fill_color(ctx, ink);
-  graphics_fill_rect(ctx, GRect(0, HEADER_H - 2, 200, 2), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, hdr_h - 2, SCR_W, 2), 0, GCornerNone);
 
+#ifndef PBL_ROUND
   // Compact 5-page dot indicator strictly inside header left edge
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, GRect(2, s_rail_y - 3, 3, 6), 1, GCornersAll);
@@ -818,24 +843,28 @@ static void draw_header(GContext *ctx, const HlDataStore *st, const HlSummarySta
       graphics_fill_circle(ctx, GPoint(3, rail_target_y((HlPageType)i)), 1);
     }
   }
+#endif
 
   // Animated header icon (dot anticipation -> spring overshoot -> settle -> micro-pop)
-  int16_t icon_r = 13;
+  int16_t icon_base = (SCR_H <= 180) ? 10 : 13;
+  int16_t icon_r = icon_base;
   uint8_t micro_pct = 100;
   if (s_switch_tick < SWITCH_TICKS) {
     uint8_t t = (uint8_t)((s_switch_tick * 100) / SWITCH_TICKS);
     if (t < 22) { icon_r = 3; micro_pct = 0; }
     else if (t < 58) {
       int16_t p = (int16_t)(((t - 22) * 100) / 36);
-      icon_r = (int16_t)(4 + (11 * p) / 100);
+      icon_r = (int16_t)(4 + ((icon_base + 2 - 4) * p) / 100);
       micro_pct = 0;
     } else {
       int16_t p = (int16_t)(((t - 58) * 100) / 42);
-      icon_r = (int16_t)(15 - (2 * ease_out_pct(p)) / 100);
+      icon_r = (int16_t)(icon_base + 2 - (2 * ease_out_pct(p)) / 100);
       micro_pct = (uint8_t)hl_clamp32(((int32_t)t - 52) * 2, 0, 100);
     }
   }
-  hl_draw_page_icon(ctx, s_page, 24, 21, icon_r, ink, GColorWhite, accent,
+  int16_t icon_x = (int16_t)(hx_pad + ((SCR_W <= 150) ? 19 : 24));
+  int16_t icon_y = (int16_t)(SAFE_TOP + HEADER_H / 2 - 1);
+  hl_draw_page_icon(ctx, s_page, icon_x, icon_y, icon_r, ink, GColorWhite, accent,
                     micro_pct, st->live_stress);
 
   const char *title = "STRESS";
@@ -928,18 +957,24 @@ static void draw_header(GContext *ctx, const HlDataStore *st, const HlSummarySta
     }
   }
 
+  int16_t pill_w = (SCR_W <= 150) ? 44 : 56;
+  int16_t pill_x = (int16_t)(SCR_W - hx_pad - pill_w - 4);
+  int16_t txt_x = (int16_t)(icon_x + icon_base + 7);
+  int16_t txt_w = (int16_t)(pill_x - txt_x - 2);
+  if (txt_w < 30) txt_w = 30;
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(44, 2, 92, 20),
+  graphics_draw_text(ctx, title, fonts_get_system_font(SCR_W <= 150 ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(txt_x, SAFE_TOP + 2, txt_w, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, (s_page == HL_PAGE_STRESS)
                                            ? GColorWhite
-                                           : GColorFromRGB(0xF7, 0xE5, 0xCA));
+                                           : HL_PARCH_SOLID);
   graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(44, 21, 94, 18),
+                     GRect(txt_x, SAFE_TOP + HEADER_H - 22, txt_w, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  GRect pill = GRect(140, 4, 56, 34);
+  int16_t pill_h = (HEADER_H <= 40) ? 30 : 34;
+  GRect pill = GRect(pill_x, SAFE_TOP + (HEADER_H - pill_h) / 2 - 1, pill_w, pill_h);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, pill, 5, GCornersAll);
   graphics_context_set_stroke_color(ctx, ink);
@@ -948,11 +983,11 @@ static void draw_header(GContext *ctx, const HlDataStore *st, const HlSummarySta
 
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, val_str, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(pill.origin.x, pill.origin.y - 1, pill.size.w, 20),
+                     GRect(pill.origin.x, pill.origin.y - 2, pill.size.w, 20),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_context_set_text_color(ctx, accent);
   graphics_draw_text(ctx, unit, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(pill.origin.x, pill.origin.y + 16, pill.size.w, 16),
+                     GRect(pill.origin.x, pill.origin.y + pill_h - 17, pill.size.w, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
@@ -1023,7 +1058,7 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, const HlSummar
   }
 
   // Y-axis tick labels
-  graphics_context_set_text_color(ctx, GColorDarkGray);
+  graphics_context_set_text_color(ctx, HL_GRAY_DARK);
   graphics_draw_text(ctx, s_series.yl_hi, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(GRAPH_CARD_X + 2, PLOT_Y0 - 9, 23, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
@@ -1035,7 +1070,7 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, const HlSummar
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   // Dotted horizontal gridlines
-  graphics_context_set_fill_color(ctx, GColorLightGray);
+  graphics_context_set_fill_color(ctx, HL_GRAY_LIGHT);
   int16_t ys[3] = { PLOT_Y0, (int16_t)((PLOT_Y0 + PLOT_Y1) / 2), PLOT_Y1 };
   for (int k = 0; k < 3; k++) {
     for (int16_t x = PLOT_X0; x <= PLOT_X1; x += 6) {
@@ -1044,15 +1079,16 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, const HlSummar
   }
 
   // X-axis labels (7 weekday initials in 7d mode; start/mid/Now in 3h..24h mode)
+  int16_t xl_y = (int16_t)(PLOT_Y1 + 2);
   if (weekly) {
     const HlWeekArchive *wk = hl_week_get();
     for (int d = 0; d < HL_WEEK_DAYS; d++) {
       int32_t dx = map_ts_to_x((time_t)d, 0, HL_WEEK_DAYS - 1);
       bool is_today = (d == HL_WEEK_DAYS - 1);
       const char *lbl = is_today ? "Td" : hl_wday_letter(wk->days[d].wday);
-      graphics_context_set_text_color(ctx, is_today ? ink : GColorDarkGray);
-      GRect dbox = is_today ? GRect(PLOT_X1 - 24, 184, 24, 16)
-                            : GRect((int16_t)(dx - 10), 184, 20, 16);
+      graphics_context_set_text_color(ctx, is_today ? ink : HL_GRAY_DARK);
+      GRect dbox = is_today ? GRect(PLOT_X1 - 24, xl_y, 24, 16)
+                            : GRect((int16_t)(dx - 10), xl_y, 20, 16);
       graphics_draw_text(ctx, lbl,
                          fonts_get_system_font(is_today ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_14),
                          dbox,
@@ -1065,29 +1101,30 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, const HlSummar
     hl_format_axis_time(view_start_ts + view_span_sec / 2, false, xl_m, sizeof(xl_m));
     hl_format_axis_time(view_end_ts, (s_scroll_offset_sec < 60), xl_r, sizeof(xl_r));
 
-    graphics_context_set_text_color(ctx, GColorDarkGray);
+    graphics_context_set_text_color(ctx, HL_GRAY_DARK);
     graphics_draw_text(ctx, xl_l, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(PLOT_X0 - 4, 184, 44, 16),
+                       GRect(PLOT_X0 - 4, xl_y, 44, 16),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     graphics_draw_text(ctx, xl_m, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect((PLOT_X0 + PLOT_X1) / 2 - 22, 184, 44, 16),
+                       GRect((PLOT_X0 + PLOT_X1) / 2 - 22, xl_y, 44, 16),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     graphics_draw_text(ctx, xl_r, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(PLOT_X1 - 38, 184, 42, 16),
+                       GRect(PLOT_X1 - 38, xl_y, 42, 16),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   }
 
   if (!has_visible) {
-    hl_draw_empty_doodle(ctx, (PLOT_X0 + PLOT_X1) / 2, 112, accent);
+    int16_t empty_cy = (int16_t)((PLOT_Y0 + PLOT_Y1) / 2);
+    hl_draw_empty_doodle(ctx, (PLOT_X0 + PLOT_X1) / 2, empty_cy - 10, accent);
     graphics_context_set_text_color(ctx, ink);
     graphics_draw_text(ctx, weekly ? "Building 7d baseline" : "Waiting for vitals",
-                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(GRAPH_CARD_X + 6, 132, GRAPH_CARD_W - 12, 22),
+                       fonts_get_system_font(SCR_W <= 150 ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(GRAPH_CARD_X + 6, empty_cy + 10, GRAPH_CARD_W - 12, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    graphics_context_set_text_color(ctx, GColorDarkGray);
+    graphics_context_set_text_color(ctx, HL_GRAY_DARK);
     graphics_draw_text(ctx, "Hold SELECT: HRV Scan",
                        fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(GRAPH_CARD_X + 6, 155, GRAPH_CARD_W - 12, 18),
+                       GRect(GRAPH_CARD_X + 6, empty_cy + 32, GRAPH_CARD_W - 12, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     return;
   }
@@ -1224,9 +1261,9 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, const HlSummar
     int16_t ty_pref = pt->is_high ? (int16_t)(pt->y - tag_h - 6) : (int16_t)(pt->y + 6);
     int16_t ty_alt  = pt->is_high ? (int16_t)(pt->y + 6) : (int16_t)(pt->y - tag_h - 6);
     if (ty_pref < GRAPH_CARD_Y + 3) ty_pref = (int16_t)(pt->y + 6);
-    if (ty_pref + tag_h > 184) ty_pref = (int16_t)(pt->y - tag_h - 6);
+    if (ty_pref + tag_h > PLOT_Y1 + 2) ty_pref = (int16_t)(pt->y - tag_h - 6);
     if (ty_alt < GRAPH_CARD_Y + 3) ty_alt = GRAPH_CARD_Y + 3;
-    if (ty_alt + tag_h > 184) ty_alt = (int16_t)(184 - tag_h);
+    if (ty_alt + tag_h > PLOT_Y1 + 2) ty_alt = (int16_t)(PLOT_Y1 + 2 - tag_h);
 
     GRect box = GRect(tx, ty_pref, tag_w, tag_h);
     bool collides = false;
@@ -1248,7 +1285,7 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, const HlSummar
     graphics_context_set_stroke_width(ctx, 1);
     graphics_draw_line(ctx, GPoint(pt->x, pt->y), GPoint(pt->x, stem_y));
 
-    graphics_context_set_fill_color(ctx, pt->is_high ? GColorWhite : GColorFromRGB(0xF7, 0xE5, 0xCA));
+    graphics_context_set_fill_color(ctx, pt->is_high ? GColorWhite : HL_PARCH_SOLID);
     graphics_fill_rect(ctx, box, 3, GCornersAll);
     graphics_draw_round_rect(ctx, box, 3);
     graphics_context_set_text_color(ctx, ink);
@@ -1260,7 +1297,7 @@ static void draw_graph_card(GContext *ctx, const HlDataStore *st, const HlSummar
 
 static void draw_stacked_bar(GContext *ctx, GRect bar, const uint8_t *pcts,
                              const GColor *cols, uint8_t n, GColor ink) {
-  graphics_context_set_fill_color(ctx, GColorFromRGB(0xF7, 0xE5, 0xCA));
+  graphics_context_set_fill_color(ctx, HL_PARCH_SOLID);
   graphics_fill_rect(ctx, bar, 3, GCornersAll);
 
   int16_t x = bar.origin.x + 1;
@@ -1288,48 +1325,58 @@ static void draw_daily_card(GContext *ctx, const HlDataStore *st, const HlSummar
   graphics_context_set_stroke_width(ctx, 2);
   graphics_draw_round_rect(ctx, card, 6);
 
+  int16_t lx = (int16_t)(GRAPH_CARD_X + 7);
+  int16_t iw = (int16_t)(GRAPH_CARD_W - 14);
+  int16_t r1 = (int16_t)(GRAPH_CARD_Y + 4);
+  int16_t r2 = (int16_t)(GRAPH_CARD_Y + GRAPH_CARD_H / 3 + 2);
+  int16_t r3 = (int16_t)(GRAPH_CARD_Y + (GRAPH_CARD_H * 2) / 3 + 2);
+  int16_t bar_h = (GRAPH_CARD_H < 120) ? 7 : 10;
+  bool tight = (GRAPH_CARD_H < 120);
+
   char rbuf[28], sub[40], dbuf[10];
 
   // --- Row 1: Stress Balance ---
-  graphics_context_set_text_color(ctx, GColorTiffanyBlue);
+  graphics_context_set_text_color(ctx, HL_TEAL);
   graphics_draw_text(ctx, "Stress", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, 54, 52, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(lx, r1, 48, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   hl_format_delta(sm->stress_delta_pct, false, dbuf, sizeof(dbuf));
   if (sm->has_today_stress) {
     if (dbuf[0]) snprintf(rbuf, sizeof(rbuf), "Avg %u (%s)", (unsigned)sm->today_avg_stress, dbuf);
     else snprintf(rbuf, sizeof(rbuf), "Avg %u · Pk %u", (unsigned)sm->today_avg_stress, (unsigned)sm->today_max_stress);
   } else {
-    snprintf(rbuf, sizeof(rbuf), "No data yet");
+    snprintf(rbuf, sizeof(rbuf), "No data");
   }
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, rbuf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(64, 54, 124, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+                     GRect(lx + 46, r1, iw - 46, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   uint8_t spcts[3] = {
     sm->has_today_stress ? sm->today_pct_calm : 0,
     sm->has_today_stress ? sm->today_pct_steady : 0,
     sm->has_today_stress ? sm->today_pct_high : 0,
   };
-  GColor scols[3] = { GColorTiffanyBlue, GColorCadetBlue, GColorDarkCandyAppleRed };
-  draw_stacked_bar(ctx, GRect(12, 72, 176, 10), spcts, scols, 3, ink);
+  GColor scols[3] = { HL_TEAL, HL_CADET, HL_RED };
+  draw_stacked_bar(ctx, GRect(lx, r1 + 17, iw, bar_h), spcts, scols, 3, ink);
 
-  if (sm->has_today_stress) {
-    snprintf(sub, sizeof(sub), "Calm %u%% · Hi %u%% · Pk %u",
-             (unsigned)sm->today_pct_calm, (unsigned)sm->today_pct_high, (unsigned)sm->today_max_stress);
-  } else {
-    snprintf(sub, sizeof(sub), "Hold SELECT to run HRV scan");
+  if (!tight) {
+    if (sm->has_today_stress) {
+      snprintf(sub, sizeof(sub), "Calm %u%% · Hi %u%% · Pk %u",
+               (unsigned)sm->today_pct_calm, (unsigned)sm->today_pct_high, (unsigned)sm->today_max_stress);
+    } else {
+      snprintf(sub, sizeof(sub), "Hold SELECT for HRV scan");
+    }
+    graphics_context_set_text_color(ctx, HL_GRAY_DARK);
+    graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(lx, r1 + 18 + bar_h, iw, 15), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
-  graphics_context_set_text_color(ctx, GColorDarkGray);
-  graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(12, 83, 176, 15), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  graphics_context_set_fill_color(ctx, GColorLightGray);
-  graphics_fill_rect(ctx, GRect(12, 101, 176, 1), 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, HL_GRAY_LIGHT);
+  graphics_fill_rect(ctx, GRect(lx, r2 - 3, iw, 1), 0, GCornerNone);
 
   // --- Row 2: Heart & HRV Zones ---
-  graphics_context_set_text_color(ctx, GColorDarkCandyAppleRed);
+  graphics_context_set_text_color(ctx, HL_RED);
   graphics_draw_text(ctx, "Heart", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, 105, 44, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(lx, r2, 42, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   if (sm->has_today_hr) {
     snprintf(rbuf, sizeof(rbuf), "%u · R%u · %ums",
              (unsigned)sm->today_avg_hr,
@@ -1340,47 +1387,51 @@ static void draw_daily_card(GContext *ctx, const HlDataStore *st, const HlSummar
   }
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, rbuf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(56, 105, 132, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+                     GRect(lx + 42, r2, iw - 42, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  GColor zcols[4] = { GColorRoseVale, GColorTiffanyBlue, GColorWindsorTan, GColorDarkCandyAppleRed };
-  draw_stacked_bar(ctx, GRect(12, 123, 176, 10), sm->hr_zone_pct, zcols, 4, ink);
+  GColor zcols[4] = { HL_ROSE, HL_TEAL, HL_TAN, HL_RED };
+  draw_stacked_bar(ctx, GRect(lx, r2 + 17, iw, bar_h), sm->hr_zone_pct, zcols, 4, ink);
 
-  if (sm->has_today_hr) {
-    snprintf(sub, sizeof(sub), "Rest %u%% · Lt %u%% · Crd %u%%",
-             (unsigned)sm->hr_zone_pct[0], (unsigned)sm->hr_zone_pct[1],
-             (unsigned)(sm->hr_zone_pct[2] + sm->hr_zone_pct[3]));
-  } else {
-    snprintf(sub, sizeof(sub), "Waiting for HR readings");
+  if (!tight) {
+    if (sm->has_today_hr) {
+      snprintf(sub, sizeof(sub), "Rest %u%% · Lt %u%% · Crd %u%%",
+               (unsigned)sm->hr_zone_pct[0], (unsigned)sm->hr_zone_pct[1],
+               (unsigned)(sm->hr_zone_pct[2] + sm->hr_zone_pct[3]));
+    } else {
+      snprintf(sub, sizeof(sub), "Waiting for HR readings");
+    }
+    graphics_context_set_text_color(ctx, HL_GRAY_DARK);
+    graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(lx, r2 + 18 + bar_h, iw, 15), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
-  graphics_context_set_text_color(ctx, GColorDarkGray);
-  graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(12, 134, 176, 15), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  graphics_context_set_fill_color(ctx, GColorLightGray);
-  graphics_fill_rect(ctx, GRect(12, 152, 176, 1), 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, HL_GRAY_LIGHT);
+  graphics_fill_rect(ctx, GRect(lx, r3 - 3, iw, 1), 0, GCornerNone);
 
   // --- Row 3: Activity & Peak Time ---
-  graphics_context_set_text_color(ctx, GColorDarkGreen);
+  graphics_context_set_text_color(ctx, HL_GREEN);
   graphics_draw_text(ctx, "Activity", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, 157, 54, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(lx, r3, 52, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   hl_format_delta(sm->steps_delta_pct, false, dbuf, sizeof(dbuf));
   if (dbuf[0]) snprintf(rbuf, sizeof(rbuf), "%lu stp (%s)", (unsigned long)st->today_steps, dbuf);
   else snprintf(rbuf, sizeof(rbuf), "%lu steps", (unsigned long)st->today_steps);
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, rbuf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(66, 157, 122, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+                     GRect(lx + 52, r3, iw - 52, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  if (sm->today_peak_stress_ts > 0) {
-    char pbuf[10];
-    hl_format_short_time(sm->today_peak_stress_ts, pbuf, sizeof(pbuf));
-    snprintf(sub, sizeof(sub), "Act %um · Peak Str %s", (unsigned)sm->today_active_min, pbuf);
-  } else {
-    snprintf(sub, sizeof(sub), "Active %um · Act %u",
-             (unsigned)sm->today_active_min, (unsigned)sm->today_avg_activity);
+  if (!tight) {
+    if (sm->today_peak_stress_ts > 0) {
+      char pbuf[10];
+      hl_format_short_time(sm->today_peak_stress_ts, pbuf, sizeof(pbuf));
+      snprintf(sub, sizeof(sub), "Act %um · Peak %s", (unsigned)sm->today_active_min, pbuf);
+    } else {
+      snprintf(sub, sizeof(sub), "Active %um · Act %u",
+               (unsigned)sm->today_active_min, (unsigned)sm->today_avg_activity);
+    }
+    graphics_context_set_text_color(ctx, HL_GRAY_DARK);
+    graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(lx, r3 + 17, iw, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
-  graphics_context_set_text_color(ctx, GColorDarkGray);
-  graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(12, 175, 176, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
 static void draw_weekly_card(GContext *ctx, const HlSummaryStats *sm, GColor ink) {
@@ -1419,19 +1470,23 @@ static void draw_weekly_card(GContext *ctx, const HlSummaryStats *sm, GColor ink
   if (s_switch_tick < SWITCH_TICKS) anim_pct = ease_out_pct((int16_t)((s_switch_tick * 100) / SWITCH_TICKS));
   else if (s_zoom_tick < ZOOM_TICKS) anim_pct = ease_out_pct((int16_t)((s_zoom_tick * 100) / ZOOM_TICKS));
 
-  const int16_t bar_top = 56;
-  const int16_t bar_bot = 112;
-  const int16_t bar_h_max = bar_bot - bar_top;
-  const int16_t bar_w = 16;
-  const int16_t gap = 8;
-  const int16_t x_start = 18;
+  int16_t lx = (int16_t)(GRAPH_CARD_X + 7);
+  int16_t iw = (int16_t)(GRAPH_CARD_W - 14);
+  int16_t bar_top = (int16_t)(GRAPH_CARD_Y + 6);
+  int16_t bar_bot = (int16_t)(GRAPH_CARD_Y + (GRAPH_CARD_H * 42) / 100);
+  int16_t bar_h_max = (int16_t)(bar_bot - bar_top);
+  int16_t slot_w = (int16_t)(iw / HL_WEEK_DAYS);
+  int16_t bar_w = (int16_t)(slot_w - ((slot_w >= 20) ? 7 : 4));
+  if (bar_w < 8) bar_w = 8;
+  int16_t total_bw = (int16_t)(HL_WEEK_DAYS * slot_w);
+  int16_t x_start = (int16_t)(GRAPH_CARD_X + (GRAPH_CARD_W - total_bw) / 2 + (slot_w - bar_w) / 2);
 
   // Subtle floor line
-  graphics_context_set_fill_color(ctx, GColorLightGray);
-  graphics_fill_rect(ctx, GRect(12, bar_bot, 176, 1), 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, HL_GRAY_LIGHT);
+  graphics_fill_rect(ctx, GRect(lx, bar_bot, iw, 1), 0, GCornerNone);
 
   for (int d = 0; d < HL_WEEK_DAYS; d++) {
-    int16_t bx = (int16_t)(x_start + d * (bar_w + gap));
+    int16_t bx = (int16_t)(x_start + d * slot_w);
     bool ok = false;
     uint8_t v = get_day_metric(&wk->days[d], s_weekly_metric, &ok);
     bool is_today = (d == HL_WEEK_DAYS - 1);
@@ -1448,11 +1503,11 @@ static void draw_weekly_card(GContext *ctx, const HlSummaryStats *sm, GColor ink
       graphics_context_set_stroke_width(ctx, is_today ? 2 : 1);
       graphics_draw_round_rect(ctx, br, 3);
     } else {
-      graphics_context_set_fill_color(ctx, GColorLightGray);
-      graphics_fill_rect(ctx, GRect(bx + 3, bar_bot - 3, bar_w - 6, 3), 1, GCornersAll);
+      graphics_context_set_fill_color(ctx, HL_GRAY_LIGHT);
+      graphics_fill_rect(ctx, GRect(bx + 2, bar_bot - 3, bar_w - 4, 3), 1, GCornersAll);
     }
 
-    graphics_context_set_text_color(ctx, is_today ? ink : GColorDarkGray);
+    graphics_context_set_text_color(ctx, is_today ? ink : HL_GRAY_DARK);
     graphics_draw_text(ctx, is_today ? "Td" : hl_wday_letter(wk->days[d].wday),
                        fonts_get_system_font(is_today ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_14),
                        GRect(bx - 2, bar_bot + 1, bar_w + 4, 15),
@@ -1465,15 +1520,20 @@ static void draw_weekly_card(GContext *ctx, const HlSummaryStats *sm, GColor ink
   if (base_v > y_min && base_v < y_max) {
     int16_t by = (int16_t)(bar_bot - (((int32_t)(base_v - y_min) * bar_h_max) / y_range));
     graphics_context_set_fill_color(ctx, ink);
-    for (int16_t x = 14; x < 186; x += 7) {
+    for (int16_t x = lx; x < lx + iw; x += 7) {
       graphics_fill_rect(ctx, GRect(x, by, 3, 1), 0, GCornerNone);
     }
   }
 
-  graphics_context_set_fill_color(ctx, GColorLightGray);
-  graphics_fill_rect(ctx, GRect(12, 130, 176, 1), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(100, 133, 1, 62), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(12, 164, 176, 1), 0, GCornerNone);
+  int16_t grid_top = (int16_t)(bar_bot + 18);
+  int16_t grid_h = (int16_t)((GRAPH_CARD_Y + GRAPH_CARD_H - 4) - grid_top);
+  int16_t mid_x = (int16_t)(GRAPH_CARD_X + GRAPH_CARD_W / 2);
+  int16_t mid_y = (int16_t)(grid_top + grid_h / 2);
+  int16_t col_w = (int16_t)(iw / 2 - 4);
+  graphics_context_set_fill_color(ctx, HL_GRAY_LIGHT);
+  graphics_fill_rect(ctx, GRect(lx, grid_top - 1, iw, 1), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(mid_x, grid_top + 2, 1, grid_h - 4), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(lx, mid_y, iw, 1), 0, GCornerNone);
 
   // 2x2 Weekly Baseline Grid
   char b1[20], b2[20], b3[20], b4[20], dbuf[10];
@@ -1481,29 +1541,29 @@ static void draw_weekly_card(GContext *ctx, const HlSummaryStats *sm, GColor ink
   hl_format_delta(sm->stress_delta_pct, false, dbuf, sizeof(dbuf));
   if (sm->wk_avg_stress > 0) snprintf(b1, sizeof(b1), "%u %s", (unsigned)sm->wk_avg_stress, dbuf);
   else snprintf(b1, sizeof(b1), "--");
-  graphics_context_set_text_color(ctx, GColorTiffanyBlue);
+  graphics_context_set_text_color(ctx, HL_TEAL);
   graphics_draw_text(ctx, "STR BASE", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, 132, 82, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(lx, grid_top, col_w, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, b1, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, 146, 82, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(lx, grid_top + 13, col_w, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   if (sm->wk_avg_hr >= 40) snprintf(b2, sizeof(b2), "%u · R%u", (unsigned)sm->wk_avg_hr, (unsigned)sm->wk_resting_hr);
   else snprintf(b2, sizeof(b2), "R%u", (unsigned)sm->wk_resting_hr);
-  graphics_context_set_text_color(ctx, GColorDarkCandyAppleRed);
+  graphics_context_set_text_color(ctx, HL_RED);
   graphics_draw_text(ctx, "HR BASE", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(106, 132, 82, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(mid_x + 5, grid_top, col_w, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, b2, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(106, 146, 82, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(mid_x + 5, grid_top + 13, col_w, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   snprintf(b3, sizeof(b3), "%u ms", (unsigned)sm->wk_avg_rmssd);
-  graphics_context_set_text_color(ctx, GColorCobaltBlue);
+  graphics_context_set_text_color(ctx, HL_BLUE);
   graphics_draw_text(ctx, "HRV BASE", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, 166, 82, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(lx, mid_y + 1, col_w, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, b3, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(12, 180, 82, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(lx, mid_y + 14, col_w, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   if (sm->wk_avg_steps >= 1000) {
     snprintf(b4, sizeof(b4), "%lu.%luk/d",
@@ -1514,17 +1574,21 @@ static void draw_weekly_card(GContext *ctx, const HlSummaryStats *sm, GColor ink
   } else {
     snprintf(b4, sizeof(b4), "--");
   }
-  graphics_context_set_text_color(ctx, GColorDarkGreen);
+  graphics_context_set_text_color(ctx, HL_GREEN);
   graphics_draw_text(ctx, "STEPS AVG", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(106, 166, 82, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(mid_x + 5, mid_y + 1, col_w, 14), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(ctx, b4, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(106, 180, 82, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(mid_x + 5, mid_y + 14, col_w, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
 static void draw_footer(GContext *ctx, const HlSummaryStats *sm, GColor ink, GColor accent) {
+  int16_t fy = (int16_t)(GRAPH_CARD_Y + GRAPH_CARD_H + 3);
+  int16_t fx_l = PBL_IF_ROUND_ELSE(((SCR_W >= 240) ? 46 : 32), 4);
+  int16_t fx_r = (int16_t)(SCR_W - fx_l);
+  int16_t fw = (int16_t)(fx_r - fx_l);
   if (is_graph_page(s_page)) {
-    GRect zpill = GRect(4, 206, 34, 18);
+    GRect zpill = GRect(fx_l, fy, 32, 17);
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_rect(ctx, zpill, 4, GCornersAll);
     graphics_context_set_stroke_color(ctx, ink);
@@ -1538,8 +1602,12 @@ static void draw_footer(GContext *ctx, const HlSummaryStats *sm, GColor ink, GCo
                        GRect(zpill.origin.x, zpill.origin.y - 1, zpill.size.w, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-    GRect track = GRect(44, 212, 108, 6);
-    graphics_context_set_fill_color(ctx, GColorLightGray);
+    int16_t tr_x = (int16_t)(fx_l + 37);
+    int16_t lbl_w = 40;
+    int16_t tr_w = (int16_t)(fx_r - lbl_w - 4 - tr_x);
+    if (tr_w < 24) tr_w = 24;
+    GRect track = GRect(tr_x, fy + 6, tr_w, 6);
+    graphics_context_set_fill_color(ctx, HL_GRAY_LIGHT);
     graphics_fill_rect(ctx, track, 3, GCornersAll);
     graphics_context_set_stroke_color(ctx, ink);
     graphics_context_set_stroke_width(ctx, 1);
@@ -1550,7 +1618,7 @@ static void draw_footer(GContext *ctx, const HlSummaryStats *sm, GColor ink, GCo
       graphics_fill_rect(ctx, track, 3, GCornersAll);
     } else {
       int16_t thumb_w = (int16_t)(((int32_t)track.size.w * (int32_t)s_window_hrs) / 24);
-      if (thumb_w < 14) thumb_w = 14;
+      if (thumb_w < 12) thumb_w = 12;
       int32_t max_off = max_scroll_sec();
       int16_t avail = (int16_t)(track.size.w - thumb_w);
       int16_t thumb_x = (max_off > 0)
@@ -1577,10 +1645,10 @@ static void draw_footer(GContext *ctx, const HlSummaryStats *sm, GColor ink, GCo
     }
     graphics_context_set_text_color(ctx, (is_weekly_graph() || s_scroll_offset_sec < 60) ? accent : ink);
     graphics_draw_text(ctx, sbuf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(154, 205, 42, 18),
+                       GRect(fx_r - lbl_w, fy - 1, lbl_w, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   } else if (s_page == HL_PAGE_DAILY) {
-    GRect pill = GRect(4, 206, 52, 18);
+    GRect pill = GRect(fx_l, fy, 46, 17);
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_rect(ctx, pill, 4, GCornersAll);
     graphics_context_set_stroke_color(ctx, ink);
@@ -1590,12 +1658,12 @@ static void draw_footer(GContext *ctx, const HlSummaryStats *sm, GColor ink, GCo
     graphics_draw_text(ctx, "TODAY", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(pill.origin.x, pill.origin.y - 1, pill.size.w, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    graphics_context_set_text_color(ctx, GColorDarkGray);
-    graphics_draw_text(ctx, "Hold SEL: HRV Scan", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(60, 205, 136, 18),
+    graphics_context_set_text_color(ctx, HL_GRAY_DARK);
+    graphics_draw_text(ctx, "Hold SEL: Scan", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(fx_l + 50, fy - 1, fw - 50, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   } else {
-    GRect pill = GRect(4, 206, 44, 18);
+    GRect pill = GRect(fx_l, fy, 38, 17);
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_rect(ctx, pill, 4, GCornersAll);
     graphics_context_set_stroke_color(ctx, ink);
@@ -1607,25 +1675,26 @@ static void draw_footer(GContext *ctx, const HlSummaryStats *sm, GColor ink, GCo
     graphics_draw_text(ctx, ml, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(pill.origin.x, pill.origin.y - 1, pill.size.w, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    graphics_context_set_text_color(ctx, GColorDarkGray);
-    graphics_draw_text(ctx, "SEL: Switch Metric", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(54, 205, 142, 18),
+    graphics_context_set_text_color(ctx, HL_GRAY_DARK);
+    graphics_draw_text(ctx, "SEL: Metric", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(fx_l + 42, fy - 1, fw - 42, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   }
 }
 
 static void canvas_update(Layer *layer, GContext *ctx) {
   (void)layer;
-  GColor ink = GColorFromRGB(0x0C, 0x09, 0x10);
+  GColor ink = HL_INK;
   GColor accent = hl_page_color(s_page);
   HlDataStore *st = hl_store_get();
   const HlSummaryStats *sm = hl_summary_get();
 
   // Only dither exposed parchment strips around opaque header & graph card
-  hl_fill_parchment(ctx, GRect(0, HEADER_H, 200, GRAPH_CARD_Y - HEADER_H));
+  int16_t hdr_h = (int16_t)(SAFE_TOP + HEADER_H);
+  hl_fill_parchment(ctx, GRect(0, hdr_h, SCR_W, GRAPH_CARD_Y - hdr_h));
   hl_fill_parchment(ctx, GRect(0, GRAPH_CARD_Y, GRAPH_CARD_X, GRAPH_CARD_H));
-  hl_fill_parchment(ctx, GRect(GRAPH_CARD_X + GRAPH_CARD_W, GRAPH_CARD_Y, 200 - (GRAPH_CARD_X + GRAPH_CARD_W), GRAPH_CARD_H));
-  hl_fill_parchment(ctx, GRect(0, GRAPH_CARD_Y + GRAPH_CARD_H, 200, 228 - (GRAPH_CARD_Y + GRAPH_CARD_H)));
+  hl_fill_parchment(ctx, GRect(GRAPH_CARD_X + GRAPH_CARD_W, GRAPH_CARD_Y, SCR_W - (GRAPH_CARD_X + GRAPH_CARD_W), GRAPH_CARD_H));
+  hl_fill_parchment(ctx, GRect(0, GRAPH_CARD_Y + GRAPH_CARD_H, SCR_W, SCR_H - (GRAPH_CARD_Y + GRAPH_CARD_H)));
 
   draw_header(ctx, st, sm, ink, accent);
   if (is_graph_page(s_page)) draw_graph_card(ctx, st, sm, ink, accent);

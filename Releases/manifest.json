@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-25T18:51:15Z",
+    "updatedAtUtc":  "2026-12-27T20:19:41Z",
     "core":  {
-                 "versionCode":  62,
-                 "versionName":  "2.3.7",
+                 "versionCode":  63,
+                 "versionName":  "2.4.0",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "468289840280b5dc39d5df2e2ff7ca4ed7095406a427731ba20dee4d5984c3a6",
-                 "sizeBytes":  13905642,
-                 "notes":  "Shutterbeam v1.4.1: removed flash toggle; kept landscape auto-rotation, rotation animation, and larger circle-less ? icon"
+                 "sha256":  "9c3c5007e8d3cfc8dfbf1bc5e9a45acac1429846bae00370ddbcffb2a0dace2e",
+                 "sizeBytes":  13184558,
+                 "notes":  "RxDev Core v2.4.0: Public mode + 5-tap Developer Mode (with Exit Dev Mode), modern AndroidKeyStore encryption"
              },
     "companionApps":  [
 
@@ -20,60 +20,73 @@
                           "id":  "keepebble",
                           "name":  "Keepebble",
                           "watchappUuid":  "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
-                          "version":  "1.1.1",
+                          "version":  "1.2.0",
                           "platforms":  [
-                                            "emery",
                                             "basalt",
                                             "chalk",
-                                            "diorite"
+                                            "diorite",
+                                            "emery",
+                                            "flint",
+                                            "gabbro"
                                         ],
                           "file":  "keepebble.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/keepebble.pbw",
-                          "sha256":  "6c41a6f0c4145a9ccb6336a01337e69130a09787a12b0a7fe91a8aaf554c3401",
-                          "sizeBytes":  159194,
-                          "notes":  "Keepebble watchapp release"
+                          "sha256":  "ec06a61308163c63408db8ef86b1b17351fec7bcab9a76bda28fcd6e2d6a8891",
+                          "sizeBytes":  243545,
+                          "notes":  "Keepebble v1.2.0: 6-platform support, updated companion URL \u0026 prompts"
                       },
                       {
                           "id":  "shutterbeam",
                           "name":  "Shutterbeam",
                           "watchappUuid":  "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
-                          "version":  "1.4.1",
+                          "version":  "1.5.0",
                           "platforms":  [
-                                            "emery"
+                                            "emery",
+                                            "gabbro"
                                         ],
                           "file":  "shutterbeam.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
-                          "sha256":  "c1fdd65bf99d18a07f064fca7f820d67085faa3a9ac37eaeb970cbd43b5ab79e",
-                          "sizeBytes":  16708,
-                          "notes":  "Shutterbeam v1.4.1: removed flash toggle; kept landscape auto-rotation with animation and larger circle-less ? icon"
+                          "sha256":  "abe770060c2932d2f54be610589fbb72cfcd4ad7649386ea8934fb3d2136c768",
+                          "sizeBytes":  34013,
+                          "notes":  "Shutterbeam v1.5.0: PT2 \u0026 Round 2 support + companion prompt"
                       },
                       {
                           "id":  "launchpad",
                           "name":  "Launchpad",
                           "watchappUuid":  "b27d5143-ae60-4c9d-8f81-4a1d6c0e5004",
-                          "version":  "1.7.0",
+                          "version":  "1.8.0",
                           "platforms":  [
-                                            "emery"
+                                            "basalt",
+                                            "chalk",
+                                            "diorite",
+                                            "emery",
+                                            "flint",
+                                            "gabbro"
                                         ],
                           "file":  "launchpad.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
-                          "sha256":  "0a2f9c56be8a1e5ae33f916650138dea46588ec9506591ae313c0373d261d84a",
-                          "sizeBytes":  33809,
-                          "notes":  "Launchpad 3-button quick launcher watchapp"
+                          "sha256":  "c00f1395c08e055dc29c88a028f1f82c2962b5cc3e2fd73be4ab773592ba09ff",
+                          "sizeBytes":  196864,
+                          "notes":  "Launchpad v1.8.0: 6-platform support + companion prompt"
                       },
                       {
                           "id":  "healthlog",
                           "name":  "HealthLog",
                           "watchappUuid":  "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005",
-                          "version":  "1.3.0",
+                          "version":  "1.4.0",
                           "platforms":  [
-                                            "emery"
+                                            "basalt",
+                                            "chalk",
+                                            "diorite",
+                                            "emery",
+                                            "flint",
+                                            "gabbro"
                                         ],
                           "file":  "healthlog.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
-                          "sha256":  "78683f2d3dc1e2ccb545cf383fb788bf67cc12e6bcdf44ce17cc86b888aa1afc",
-                          "sizeBytes":  44398,
-                          "notes":  "HealthLog VitalGauge-style stress, heart rate \u0026 activity tracker"
+                          "sha256":  "4b21dc37cf9c9c13b6975694f2e1deec6651a5f7fcbf095f2199d9e444764d65",
+                          "sizeBytes":  255689,
+                          "notes":  "HealthLog v1.4.0: 6-platform support"
                       }
                   ]
 }

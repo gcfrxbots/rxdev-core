@@ -27,6 +27,7 @@ static void apply_resolved_colors(uint8_t bg_a, uint8_t fg_a, uint8_t acc_a,
                                   uint8_t acc2_a, uint8_t mode) {
   (void)bg_a;
   (void)fg_a;
+#ifdef PBL_COLOR
   // Always keep the warm RxDev / Clairvoyance parchment + obsidian theme;
   // only the accent color changes per the user's picker.
   GColor bg = GColorWhite;
@@ -44,6 +45,17 @@ static void apply_resolved_colors(uint8_t bg_a, uint8_t fg_a, uint8_t acc_a,
   s_state.theme.accent_fg = gcolor_legible_over(acc);
   s_state.theme.muted = GColorDarkGray;
   s_state.theme.mode = mode;
+#else
+  (void)acc_a;
+  (void)acc2_a;
+  s_state.theme.bg = GColorWhite;
+  s_state.theme.fg = GColorBlack;
+  s_state.theme.accent = GColorBlack;
+  s_state.theme.accent2 = GColorBlack;
+  s_state.theme.accent_fg = GColorWhite;
+  s_state.theme.muted = GColorBlack;
+  s_state.theme.mode = mode;
+#endif
 }
 
 static void load_default_slots(void) {
@@ -114,8 +126,13 @@ void store_init(void) {
       persist_read_data(PERSIST_KEY_THEME, &raw, sizeof(raw)) == (int)sizeof(raw)) {
     apply_resolved_colors(raw.bg_argb, raw.fg_argb, raw.accent_argb, raw.accent2_argb, raw.mode);
   } else {
+#ifdef PBL_COLOR
     GColor def_acc = GColorDarkCandyAppleRed;
     GColor def_acc2 = GColorFromRGB(0xAA, 0x55, 0x00);
+#else
+    GColor def_acc = GColorBlack;
+    GColor def_acc2 = GColorBlack;
+#endif
     apply_resolved_colors(GColorWhite.argb, GColorBlack.argb, def_acc.argb, def_acc2.argb, THEME_MODE_PHONE);
   }
 

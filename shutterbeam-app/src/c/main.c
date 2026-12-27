@@ -19,6 +19,8 @@ static Layer *s_view_layer = NULL;
 static uint8_t s_preset = PRESET_ADAPTIVE_CRISP;
 static bool s_flash_active = false;
 static bool s_camera_closed = false;
+static bool s_companion_seen = false;
+static uint8_t s_companion_missing = 0; // 0=ok/waiting, 1=bt off, 2=no companion
 static bool s_show_guide = false;
 static bool s_backlight_held = false;
 static uint8_t s_countdown_sec = 0;
@@ -37,6 +39,30 @@ static AppTimer *s_countdown_timer = NULL;
 static AppTimer *s_guide_timer = NULL;
 static AppTimer *s_backlight_timer = NULL;
 static AppTimer *s_anim_timer = NULL;
+static AppTimer *s_connect_timer = NULL;
+
+static void connect_timer_cb(void *ctx) {
+  (void)ctx;
+  s_connect_timer = NULL;
+  if (s_companion_seen || decoder_has_frame() || s_camera_closed) return;
+  s_companion_missing = connection_service_peek_pebble_app_connection() ? 2 : 1;
+  if (s_view_layer) layer_mark_dirty(s_view_layer);
+}
+
+static void start_connect_timer(void) {
+  if (s_connect_timer) app_timer_cancel(s_connect_timer);
+  s_companion_missing = connection_service_peek_pebble_app_connection() ? 0 : 1;
+  s_connect_timer = app_timer_register(5000, connect_timer_cb, NULL);
+}
+
+static void clear_companion_missing(void) {
+  s_companion_seen = true;
+  s_companion_missing = 0;
+  if (s_connect_timer) {
+    app_timer_cancel(s_connect_timer);
+    s_connect_timer = NULL;
+  }
+}
 
 static const uint32_t s_snap_vibe_seg[] = { 35, 35, 45 };
 static const VibePattern s_snap_vibe = {
@@ -278,23 +304,34 @@ static void draw_guide_pill(GContext *ctx, GRect box) {
 
 static void draw_button_guide(GContext *ctx, GRect bounds) {
   GFont label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+#ifdef PBL_ROUND
+  const int16_t lx = 24;
+  const int16_t rx = (int16_t)(bounds.size.w - 24);
+  const int16_t top_y = 56;
+  const int16_t bot_y = (int16_t)(bounds.size.h - 84);
+#else
+  const int16_t lx = 4;
+  const int16_t rx = (int16_t)(bounds.size.w - 4);
+  const int16_t top_y = 24;
+  const int16_t bot_y = (int16_t)(bounds.size.h - 52);
+#endif
 
   // BACK button guide (top-left): left arrow + "Exit"
-  GRect back_box = GRect(4, 24, 68, 28);
+  GRect back_box = GRect(lx, top_y, 68, 28);
   draw_guide_pill(ctx, back_box);
   graphics_context_set_stroke_color(ctx, GColorWhite);
   graphics_context_set_stroke_width(ctx, 2);
   int16_t by = back_box.origin.y + 14;
-  graphics_draw_line(ctx, GPoint(13, by), GPoint(24, by));
-  graphics_draw_line(ctx, GPoint(13, by), GPoint(18, by - 4));
-  graphics_draw_line(ctx, GPoint(13, by), GPoint(18, by + 4));
+  graphics_draw_line(ctx, GPoint(back_box.origin.x + 9, by), GPoint(back_box.origin.x + 20, by));
+  graphics_draw_line(ctx, GPoint(back_box.origin.x + 9, by), GPoint(back_box.origin.x + 14, by - 4));
+  graphics_draw_line(ctx, GPoint(back_box.origin.x + 9, by), GPoint(back_box.origin.x + 14, by + 4));
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "Exit", label_font,
-                     GRect(28, back_box.origin.y + 5, 36, 18),
+                     GRect(back_box.origin.x + 24, back_box.origin.y + 5, 36, 18),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 
   // UP button guide (top-right): "Flip" + circular flip arrows
-  GRect up_box = GRect(bounds.size.w - 82, 24, 78, 28);
+  GRect up_box = GRect(rx - 78, top_y, 78, 28);
   draw_guide_pill(ctx, up_box);
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "Flip", label_font,
@@ -309,7 +346,7 @@ static void draw_button_guide(GContext *ctx, GRect bounds) {
   graphics_draw_line(ctx, GPoint(fx - 7, fy + 3), GPoint(fx - 3, fy + 7));
 
   // SELECT button guide (middle-right): "Snap / 3s" + shutter circle-in-camera icon
-  GRect sel_box = GRect(bounds.size.w - 108, (bounds.size.h / 2) - 15, 104, 30);
+  GRect sel_box = GRect(rx - 104, (bounds.size.h / 2) - 15, 104, 30);
   draw_guide_pill(ctx, sel_box);
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "Snap / 3s", label_font,
@@ -323,7 +360,7 @@ static void draw_button_guide(GContext *ctx, GRect bounds) {
   graphics_fill_circle(ctx, GPoint(sx, sy), 4);
 
   // DOWN button guide (bottom-right): "Hide" + larger circle-less "?"
-  GRect dn_box = GRect(bounds.size.w - 82, bounds.size.h - 52, 78, 28);
+  GRect dn_box = GRect(rx - 78, bot_y, 78, 28);
   draw_guide_pill(ctx, dn_box);
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "Hide", label_font,
@@ -349,9 +386,13 @@ static void draw_outlined_text(GContext *ctx, const char *text, GFont font, GRec
 }
 
 static void draw_mini_hint_icon(GContext *ctx, GRect bounds) {
+#ifdef PBL_ROUND
+  GRect box = GRect(bounds.size.w - 58, bounds.size.h - 56, 20, 22);
+#else
+  GRect box = GRect(bounds.size.w - 22, bounds.size.h - 24, 18, 22);
+#endif
   draw_outlined_text(ctx, "?", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(bounds.size.w - 22, bounds.size.h - 24, 18, 22),
-                     GTextAlignmentCenter);
+                     box, GTextAlignmentCenter);
 }
 
 static void draw_corner_brackets(GContext *ctx, GRect r, int16_t len, int16_t width, GColor color) {
@@ -392,7 +433,13 @@ static void draw_rotation_overlay(GContext *ctx, GRect bounds) {
   int16_t end_h = s_rot_to_landscape ? 152 : 220;
   int16_t fy = (int16_t)(start_y + ((end_y - start_y) * e) / 100);
   int16_t fh = (int16_t)(start_h + ((end_h - start_h) * e) / 100);
+#ifdef PBL_ROUND
+  int16_t fx = (int16_t)((bounds.size.w - EMERY_WIDTH) / 2 + 4);
+  int16_t foff_y = (int16_t)((bounds.size.h - EMERY_HEIGHT) / 2);
+  draw_corner_brackets(ctx, GRect(fx, foff_y + fy, EMERY_WIDTH - 8, fh), 16, 2, bright_red);
+#else
   draw_corner_brackets(ctx, GRect(4, fy, bounds.size.w - 8, fh), 16, 2, bright_red);
+#endif
 
   // Hard-edged vertical expand/collapse wipe for centered pill (zero opacity fades)
   int16_t card_w = 114;
@@ -477,11 +524,22 @@ static void draw_rotation_overlay(GContext *ctx, GRect bounds) {
 
 static void view_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
+#ifdef PBL_ROUND
+  GRect frame_rect = GRect((bounds.size.w - EMERY_WIDTH) / 2,
+                           (bounds.size.h - EMERY_HEIGHT) / 2,
+                           EMERY_WIDTH, EMERY_HEIGHT);
+#else
+  GRect frame_rect = bounds;
+#endif
 
   if (s_camera_closed) {
     draw_camera_closed_view(ctx, bounds);
   } else if (decoder_has_frame() && decoder_get_bitmap()) {
-    graphics_draw_bitmap_in_rect(ctx, decoder_get_bitmap(), bounds);
+#ifdef PBL_ROUND
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+#endif
+    graphics_draw_bitmap_in_rect(ctx, decoder_get_bitmap(), frame_rect);
   } else {
     // Dark RX Charcoal standby viewfinder until first frame lands
     graphics_context_set_fill_color(ctx, GColorFromRGB(0x26, 0x26, 0x26));
@@ -489,23 +547,49 @@ static void view_update_proc(Layer *layer, GContext *ctx) {
 
     // Crimson RX viewfinder corners (only when in portrait standby so landscape brackets don't double up)
     if (s_orientation == ORIENT_PORTRAIT && !s_rot_anim_active) {
+#ifdef PBL_ROUND
+      draw_corner_brackets(ctx, GRect(38, 38, bounds.size.w - 76, bounds.size.h - 76),
+                           18, 3, GColorFromRGB(0xFF, 0x55, 0x55));
+#else
       draw_corner_brackets(ctx, GRect(16, 16, bounds.size.w - 32, bounds.size.h - 32),
                            22, 3, GColorFromRGB(0xFF, 0x55, 0x55));
+#endif
     }
 
-    graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, "Shutterbeam", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(12, bounds.size.h / 2 - 28, bounds.size.w - 24, 30),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    graphics_context_set_text_color(ctx, GColorLightGray);
-    graphics_draw_text(ctx, "Opening camera...", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(12, bounds.size.h / 2 + 4, bounds.size.w - 24, 20),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    if (s_companion_missing != 0) {
+      const char *title = (s_companion_missing == 1) ? "Phone Disconnected" : "RxDev Core Needed";
+      const char *body = (s_companion_missing == 1)
+          ? "Check Bluetooth and\nthe Pebble app."
+          : "Install & open RxDev Core\non your Android phone.";
+      graphics_context_set_text_color(ctx, GColorFromRGB(0xFF, 0x55, 0x55));
+      graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                         GRect(16, bounds.size.h / 2 - 44, bounds.size.w - 32, 30),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      graphics_context_set_text_color(ctx, GColorWhite);
+      graphics_draw_text(ctx, body, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                         GRect(20, bounds.size.h / 2 - 8, bounds.size.w - 40, 38),
+                         GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+      graphics_context_set_text_color(ctx, GColorLightGray);
+      graphics_draw_text(ctx, "Press SELECT to retry", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                         GRect(16, bounds.size.h / 2 + 34, bounds.size.w - 32, 20),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    } else {
+      graphics_context_set_text_color(ctx, GColorWhite);
+      graphics_draw_text(ctx, "Shutterbeam", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                         GRect(12, bounds.size.h / 2 - 28, bounds.size.w - 24, 30),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      graphics_context_set_text_color(ctx, GColorLightGray);
+      graphics_draw_text(ctx, "Opening camera...", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                         GRect(12, bounds.size.h / 2 + 4, bounds.size.w - 24, 20),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    }
   }
 
   // Crisp letterbox framing ticks when settled in landscape mode
   if (!s_camera_closed && !s_rot_anim_active && s_orientation != ORIENT_PORTRAIT) {
-    draw_corner_brackets(ctx, GRect(4, 38, bounds.size.w - 8, 152), 10, 2, GColorFromRGB(0xFF, 0x55, 0x55));
+    draw_corner_brackets(ctx, GRect(frame_rect.origin.x + 4, frame_rect.origin.y + 38,
+                                    frame_rect.size.w - 8, 152),
+                         10, 2, GColorFromRGB(0xFF, 0x55, 0x55));
   }
 
   // Transparent backgroundless countdown overlay (3, 2, 1) with crisp thin black stroke
@@ -520,13 +604,17 @@ static void view_update_proc(Layer *layer, GContext *ctx) {
   // Button icon guide overlay or larger circle-less ? corner hint
   if (s_show_guide) {
     draw_button_guide(ctx, bounds);
-  } else if (!s_camera_closed) {
+  } else if (!s_camera_closed && s_companion_missing == 0) {
     draw_mini_hint_icon(ctx, bounds);
   }
 
   // Status overlay banner at bottom (leaves room for bottom-right ? hint)
   if (s_banner_text[0] != '\0' && !s_camera_closed) {
+#ifdef PBL_ROUND
+    GRect pill = GRect(42, bounds.size.h - 60, bounds.size.w - 102, 24);
+#else
     GRect pill = GRect(12, bounds.size.h - 32, bounds.size.w - 40, 24);
+#endif
     graphics_context_set_fill_color(ctx, GColorBlack);
     graphics_fill_rect(ctx, pill, 6, GCornersAll);
     graphics_context_set_stroke_color(ctx, GColorRed);
@@ -547,7 +635,12 @@ static void view_update_proc(Layer *layer, GContext *ctx) {
   if (s_flash_active) {
     graphics_context_set_stroke_color(ctx, GColorWhite);
     graphics_context_set_stroke_width(ctx, 8);
+#ifdef PBL_ROUND
+    graphics_draw_circle(ctx, GPoint(bounds.size.w / 2, bounds.size.h / 2),
+                         (uint16_t)(bounds.size.w / 2 - 4));
+#else
     graphics_draw_rect(ctx, bounds);
+#endif
   }
 }
 
@@ -555,10 +648,12 @@ static void select_click_cb(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
   hide_guide();
-  if (s_camera_closed) {
+  if (s_camera_closed || (!decoder_has_frame() && s_companion_missing != 0)) {
     s_camera_closed = false;
+    s_companion_missing = 0;
     comm_send_start(s_preset);
-    show_banner("Opening camera...");
+    start_connect_timer();
+    show_banner("Connecting...");
     if (s_view_layer) layer_mark_dirty(s_view_layer);
     return;
   }
@@ -644,6 +739,7 @@ static void click_config_provider(void *context) {
 
 static void on_frame_received(bool frame_ready, bool keep_backlight, bool is_landscape) {
   (void)frame_ready;
+  clear_companion_missing();
   s_camera_closed = false;
   set_backlight_hold(keep_backlight);
   if (is_landscape != (s_orientation != ORIENT_PORTRAIT) && !s_rot_anim_active) {
@@ -655,10 +751,12 @@ static void on_frame_received(bool frame_ready, bool keep_backlight, bool is_lan
 }
 
 static void on_orientation_received(uint8_t orientation) {
+  clear_companion_missing();
   trigger_orientation_anim(orientation, true);
 }
 
 static void on_status_received(uint8_t status, const char *text, bool is_shutter_ack) {
+  clear_companion_missing();
   if (status == STATUS_CAMERA_CLOSED) {
     s_camera_closed = true;
     set_backlight_hold(false);
@@ -715,6 +813,10 @@ static void window_unload(Window *window) {
     app_timer_cancel(s_anim_timer);
     s_anim_timer = NULL;
   }
+  if (s_connect_timer) {
+    app_timer_cancel(s_connect_timer);
+    s_connect_timer = NULL;
+  }
   s_rot_anim_active = false;
   set_backlight_hold(false);
   if (s_view_layer) {
@@ -742,6 +844,7 @@ static void init(void) {
   });
   window_stack_push(s_window, true);
   comm_send_start(s_preset);
+  start_connect_timer();
 }
 
 static void deinit(void) {

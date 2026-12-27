@@ -459,7 +459,7 @@ static void menu_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cel
                                ? "Sign in on phone"
                                : "Sync error";
     const char *subline = (store->sync_status == STATUS_AUTH_REQUIRED)
-                              ? "Open Keepebble app to connect Google Keep"
+                              ? "Open RxDev Core to connect Google Keep"
                               : (store->status_message[0] ? store->status_message
                                                           : "Press Select to retry");
     int16_t mid_y = bounds.size.h / 2 - 26;

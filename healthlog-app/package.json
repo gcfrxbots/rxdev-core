@@ -1,7 +1,7 @@
 {
   "name": "healthlog",
   "author": "RxDev",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "keywords": [
     "healthlog",
     "health",
@@ -17,14 +17,19 @@
     "sdkVersion": "3",
     "enableMultiJS": false,
     "targetPlatforms": [
-      "emery"
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
     ],
     "watchapp": {
       "watchface": false
     },
     "companionApp": {
       "android": {
-        "url": "https://github.com/gcfrxbots/rxdev-core",
+        "url": "https://github.com/gcfrxbots/rxdev-core/releases/latest",
         "apps": [
           {
             "package": "com.keepebble.companion"

@@ -980,14 +980,15 @@ void launchpad_draw_custom_icon(GContext *ctx, const uint8_t *icon_data,
   if (draw_size > 56) draw_size = 56;
   int16_t x0 = (int16_t)(cx - draw_size / 2);
   int16_t y0 = (int16_t)(cy - draw_size / 2);
+  const uint8_t *palette = &icon_data[2];
+  const uint8_t *packed = &icon_data[2 + CUSTOM_ICON_PALETTE_LEN];
 
+#ifdef PBL_COLOR
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) return;
   GRect fb_b = gbitmap_get_bounds(fb);
   uint8_t *fb_data = gbitmap_get_data(fb);
   uint16_t stride = gbitmap_get_bytes_per_row(fb);
-  const uint8_t *palette = &icon_data[2];
-  const uint8_t *packed = &icon_data[2 + CUSTOM_ICON_PALETTE_LEN];
 
   for (int16_t dy = 0; dy < draw_size; dy++) {
     int16_t py = (int16_t)(y0 + dy);
@@ -1008,4 +1009,25 @@ void launchpad_draw_custom_icon(GContext *ctx, const uint8_t *icon_data,
     }
   }
   graphics_release_frame_buffer(ctx, fb);
+#else
+  for (int16_t dy = 0; dy < draw_size; dy++) {
+    int16_t py = (int16_t)(y0 + dy);
+    int16_t iy = (int16_t)((dy * CUSTOM_ICON_H) / draw_size);
+    int16_t row_off = (int16_t)(iy * CUSTOM_ICON_W);
+    for (int16_t dx = 0; dx < draw_size; dx++) {
+      int16_t px = (int16_t)(x0 + dx);
+      int16_t ix = (int16_t)((dx * CUSTOM_ICON_W) / draw_size);
+      uint8_t byte = packed[(row_off + ix) >> 1];
+      uint8_t idx = (ix & 1) ? (uint8_t)(byte & 0x0F) : (uint8_t)((byte >> 4) & 0x0F);
+      if (idx == 0) continue;
+      uint8_t raw_c = palette[idx];
+      if (raw_c == 0) continue;
+      uint8_t r2 = (uint8_t)((raw_c >> 4) & 0x03);
+      uint8_t g2 = (uint8_t)((raw_c >> 2) & 0x03);
+      uint8_t b2 = (uint8_t)(raw_c & 0x03);
+      graphics_context_set_stroke_color(ctx, (r2 + g2 + b2 <= 5) ? GColorBlack : GColorWhite);
+      graphics_draw_pixel(ctx, GPoint(px, py));
+    }
+  }
+#endif
 }

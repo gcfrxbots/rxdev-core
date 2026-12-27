@@ -161,6 +161,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val PUBLIC_MODULE_IDS = setOf(
+    KeepebbleModule.MODULE_ID,
+    LaunchpadModule.MODULE_ID,
+)
+
 private enum class CoreRoute {
     DASHBOARD,
     KEEPEBBLE,
@@ -414,6 +419,18 @@ private fun RxDevCoreApp(
     val clairvoyanceSummary = modules.firstOrNull { it.id == ClairvoyanceModule.MODULE_ID }
     val questLogSummary = modules.firstOrNull { it.id == QuestLogModule.MODULE_ID }
 
+    LaunchedEffect(updateState.developerModeEnabled, currentRoute) {
+        val devOnlyRoute = currentRoute in setOf(
+            CoreRoute.SHUTTERBEAM,
+            CoreRoute.HEALTHLOG,
+            CoreRoute.CLAIRVOYANCE,
+            CoreRoute.QUESTLOG,
+        )
+        if (!updateState.developerModeEnabled && devOnlyRoute) {
+            currentRoute = CoreRoute.DASHBOARD
+        }
+    }
+
     when (currentRoute) {
         CoreRoute.DASHBOARD -> {
             DashboardScreen(
@@ -454,6 +471,10 @@ private fun RxDevCoreApp(
                 onOpenWatchConnection = { currentRoute = CoreRoute.WATCH_CONNECTION },
                 onOpenBackgroundSettings = { currentRoute = CoreRoute.BACKGROUND_SETTINGS },
                 onOpenUpdates = { currentRoute = CoreRoute.UPDATES },
+                onDisableDeveloperMode = {
+                    updateManager.setDeveloperModeEnabled(false)
+                    scope.launch { updateManager.checkForUpdates(silent = true) }
+                },
             )
         }
 
@@ -735,6 +756,10 @@ private fun RxDevCoreApp(
                 onSelectBranch = { branch ->
                     scope.launch { updateManager.setBranch(branch) }
                 },
+                onSetDeveloperMode = { enabled ->
+                    updateManager.setDeveloperModeEnabled(enabled)
+                    scope.launch { updateManager.checkForUpdates(silent = false) }
+                },
                 onToggleAutoCheck = { enabled -> updateManager.setAutoCheckEnabled(enabled) },
                 onInstallCoreUpdate = {
                     scope.launch { updateManager.downloadAndInstallCoreUpdate(context) }
@@ -941,6 +966,7 @@ private fun RxCoreTopBar(
                         Text(
                             text = title,
                             fontWeight = FontWeight.Bold,
+                            style = if (title.length > 18) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1033,13 +1059,19 @@ private fun DashboardScreen(
     onOpenWatchConnection: () -> Unit,
     onOpenBackgroundSettings: () -> Unit,
     onOpenUpdates: () -> Unit,
+    onDisableDeveloperMode: () -> Unit,
 ) {
     val context = LocalContext.current
     var googleHubExpanded by remember { mutableStateOf(false) }
     var geminiInput by remember { mutableStateOf("") }
     var googleTokenInput by remember { mutableStateOf("") }
     var syncStatusNote by remember { mutableStateOf<String?>(null) }
-    val liveModulesCount = modules.count { !it.isPlaceholder && it.isEnabled }
+    val visibleModules = if (updateState.developerModeEnabled) {
+        modules
+    } else {
+        modules.filter { it.id in PUBLIC_MODULE_IDS }
+    }
+    val liveModulesCount = visibleModules.count { !it.isPlaceholder && it.isEnabled }
     val watchSummary = when {
         bridgeWatchName != null -> bridgeWatchName
         connectedWatches.isNotEmpty() -> connectedWatches.joinToString { "${it.name} (${it.platform})" }
@@ -1051,8 +1083,8 @@ private fun DashboardScreen(
         containerColor = RxBgDark,
         topBar = {
             RxCoreTopBar(
-                title = "RxDev Core",
-                subtitle = "Android & Pebble Control Center",
+                title = if (updateState.developerModeEnabled) "RxDev Core Developer Mode" else "RxDev Core",
+                subtitle = if (updateState.developerModeEnabled) "Developer Controls · All Apps & Dev Builds" else "Android & Pebble Control Center",
                 leadingLogo = true,
                 actions = {
                     Box(modifier = Modifier.padding(end = 12.dp)) {
@@ -1074,6 +1106,42 @@ private fun DashboardScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { Spacer(Modifier.height(4.dp)) }
+
+            if (updateState.developerModeEnabled) item {
+                RxCard(borderColor = RxAmber) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Developer Mode Active",
+                                fontWeight = FontWeight.Bold,
+                                color = RxAmber,
+                            )
+                            Text(
+                                text = "Hidden apps & dev branch unlocked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onDisableDeveloperMode,
+                            border = BorderStroke(1.dp, RxAmber),
+                        ) {
+                            Text(
+                                text = "Exit Dev Mode",
+                                color = RxAmber,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
 
             // Core status overview card
             item {
@@ -1121,8 +1189,8 @@ private fun DashboardScreen(
                 }
             }
 
-            // Push saved keys, home location & Maps nav state to standalone apps
-            item {
+            // Push saved keys, home location & Maps nav state to standalone apps (Developer Mode)
+            if (updateState.developerModeEnabled) item {
                 RxCard {
                     Column(
                         modifier = Modifier
@@ -1163,8 +1231,8 @@ private fun DashboardScreen(
                 }
             }
 
-            // Unified Google & Gemini Hub across all RxDev apps
-            item {
+            // Unified Google & Gemini Hub across all RxDev apps (Developer Mode)
+            if (updateState.developerModeEnabled) item {
                 val connectedCount = listOf(
                     keepSignedIn,
                     questLogState.hasCalendarPermission,
@@ -1334,7 +1402,7 @@ private fun DashboardScreen(
 
             item { SectionHeader("PEBBLE APPS") }
 
-            items(modules, key = { it.id }) { summary ->
+            items(visibleModules, key = { it.id }) { summary ->
                 ModuleMenuCard(
                     summary = summary,
                     onClick = { if (!summary.isPlaceholder) onOpenModule(summary) },
@@ -2849,6 +2917,7 @@ private fun SoftwareUpdatesScreen(
     onBack: () -> Unit,
     onCheckNow: () -> Unit,
     onSelectBranch: (String) -> Unit,
+    onSetDeveloperMode: (Boolean) -> Unit,
     onToggleAutoCheck: (Boolean) -> Unit,
     onInstallCoreUpdate: () -> Unit,
     onOpenUnknownSourcesSettings: () -> Unit,
@@ -2858,13 +2927,39 @@ private fun SoftwareUpdatesScreen(
 ) {
     val activeDownload = state.downloadProgress
     val busy = state.checking || activeDownload != null
+    var devTapCount by remember { mutableStateOf(0) }
+    var lastDevTapMs by remember { mutableStateOf(0L) }
+    var devTapMessage by remember { mutableStateOf<String?>(null) }
+
+    val onVersionTapped: () -> Unit = {
+        if (state.developerModeEnabled) {
+            devTapMessage = "Developer Mode is active. Tap 'Exit Developer Mode' to leave."
+        } else {
+            val now = System.currentTimeMillis()
+            val next = if (now - lastDevTapMs > 2500L) 1 else devTapCount + 1
+            lastDevTapMs = now
+            if (next >= 5) {
+                devTapCount = 0
+                devTapMessage = "Developer Mode enabled!"
+                onSetDeveloperMode(true)
+            } else {
+                devTapCount = next
+                val remaining = 5 - next
+                devTapMessage = if (next >= 2) "$remaining more tap(s) to enable Developer Mode" else null
+            }
+        }
+    }
 
     Scaffold(
         containerColor = RxBgDark,
         topBar = {
             RxCoreTopBar(
                 title = "Software Updates",
-                subtitle = "GitHub · ${state.repo} (${state.branch})",
+                subtitle = if (state.developerModeEnabled) {
+                    "GitHub · ${state.repo} (${state.branch}) · Dev Mode"
+                } else {
+                    "GitHub · Production"
+                },
                 showBack = true,
                 onBack = onBack,
                 actions = {
@@ -2926,41 +3021,56 @@ private fun SoftwareUpdatesScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        if (state.developerModeEnabled) {
+                            Spacer(Modifier.height(10.dp))
 
-                        Text(
-                            text = "Release Channel",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = RxTextSecondary,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val isProd = state.branch != "dev"
-                            Button(
-                                onClick = { if (!isProd) onSelectBranch("main") },
-                                enabled = !busy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isProd) RxRed else RxCharcoalElevated,
-                                    contentColor = Color.White,
-                                ),
-                                modifier = Modifier.weight(1f),
+                            Text(
+                                text = "Release Channel (Developer Mode)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = RxTextSecondary,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("Production (main)", maxLines = 1)
+                                val isProd = state.branch != "dev"
+                                Button(
+                                    onClick = { if (!isProd) onSelectBranch("main") },
+                                    enabled = !busy,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isProd) RxRed else RxCharcoalElevated,
+                                        contentColor = Color.White,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Production (main)", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { if (isProd) onSelectBranch("dev") },
+                                    enabled = !busy,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (!isProd) RxAmber else RxCharcoalElevated,
+                                        contentColor = if (!isProd) Color.Black else Color.White,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Dev (dev)", maxLines = 1)
+                                }
                             }
-                            Button(
-                                onClick = { if (isProd) onSelectBranch("dev") },
-                                enabled = !busy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (!isProd) RxAmber else RxCharcoalElevated,
-                                    contentColor = if (!isProd) Color.Black else Color.White,
-                                ),
-                                modifier = Modifier.weight(1f),
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    devTapCount = 0
+                                    devTapMessage = null
+                                    onSetDeveloperMode(false)
+                                },
+                                enabled = activeDownload == null,
+                                border = BorderStroke(1.dp, RxAmber),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Dev (dev)", maxLines = 1)
+                                Text("Exit Developer Mode", color = RxAmber, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -3045,7 +3155,11 @@ private fun SoftwareUpdatesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onVersionTapped() },
+                            ) {
                                 Text("RxDev Core", fontWeight = FontWeight.Bold, color = RxTextPrimary)
                                 Text(
                                     text = buildString {
@@ -3057,24 +3171,33 @@ private fun SoftwareUpdatesScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = RxTextSecondary,
                                 )
+                                devTapMessage?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (state.developerModeEnabled) RxActiveGreen else RxAmber,
+                                    )
+                                }
                             }
-                            StatusPill(
-                                label = when {
-                                    state.coreUpdateAvailable -> "Update Available"
-                                    remoteCore != null -> "Current"
-                                    else -> "v${state.installedCoreVersionName}"
-                                },
-                                textColor = when {
-                                    state.coreUpdateAvailable -> RxErrorRed
-                                    remoteCore != null -> RxActiveGreen
-                                    else -> RxTextSecondary
-                                },
-                                containerColor = when {
-                                    state.coreUpdateAvailable -> RxRedContainer
-                                    remoteCore != null -> RxActiveGreenBg
-                                    else -> RxCharcoalElevated
-                                },
-                            )
+                            Box(modifier = Modifier.clickable { onVersionTapped() }) {
+                                StatusPill(
+                                    label = when {
+                                        state.coreUpdateAvailable -> "Update Available"
+                                        remoteCore != null -> "Current"
+                                        else -> "v${state.installedCoreVersionName}"
+                                    },
+                                    textColor = when {
+                                        state.coreUpdateAvailable -> RxErrorRed
+                                        remoteCore != null -> RxActiveGreen
+                                        else -> RxTextSecondary
+                                    },
+                                    containerColor = when {
+                                        state.coreUpdateAvailable -> RxRedContainer
+                                        remoteCore != null -> RxActiveGreenBg
+                                        else -> RxCharcoalElevated
+                                    },
+                                )
+                            }
                         }
 
                         if (remoteCore != null) {
@@ -3142,7 +3265,7 @@ private fun SoftwareUpdatesScreen(
                 }
             }
 
-            val companionApps = state.manifest?.companionApps.orEmpty()
+            val companionApps = if (state.developerModeEnabled) state.manifest?.companionApps.orEmpty() else emptyList()
             if (companionApps.isNotEmpty()) {
                 item { SectionHeader("COMPANION APPS (.APK)") }
                 items(companionApps, key = { "comp_${it.id}" }) { appArt ->
@@ -3185,13 +3308,21 @@ private fun SoftwareUpdatesScreen(
 
             item { SectionHeader("PEBBLE WATCHAPPS (.PBW)") }
 
-            val watchapps = state.manifest?.watchapps.orEmpty()
+            val watchapps = if (state.developerModeEnabled) {
+                state.manifest?.watchapps.orEmpty()
+            } else {
+                state.manifest?.watchapps.orEmpty().filter { it.id in UpdateManager.PUBLIC_WATCHAPP_IDS }
+            }
             if (watchapps.isEmpty()) {
                 item {
                     RxCard {
                         Text(
                             text = if (state.manifest == null) {
-                                "Check for updates to load Keepebble and Shutterbeam watchapp releases from GitHub."
+                                if (state.developerModeEnabled) {
+                                    "Check for updates to load all RxDev watchapp releases from GitHub."
+                                } else {
+                                    "Check for updates to load Keepebble and Launchpad watchapp releases from GitHub."
+                                }
                             } else {
                                 "No watchapps listed in Releases/manifest.json."
                             },

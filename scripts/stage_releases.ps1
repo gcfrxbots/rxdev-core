@@ -16,12 +16,19 @@ if (-not (Test-Path $releasesDir)) {
     New-Item -ItemType Directory -Path $releasesDir -Force | Out-Null
 }
 
+function Get-NewestPbw([string]$buildDir) {
+    $candidate = Get-ChildItem -Path $buildDir -Filter "*.pbw" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if ($candidate) { return $candidate.FullName }
+    return ""
+}
+
 $coreApkSource = Join-Path $repoRoot "rxdev-core\app\build\outputs\apk\release\app-release.apk"
-$keepebblePbwSource = Join-Path $repoRoot "keepebble-app\build\app.pbw"
-$shutterbeamPbwSource = Join-Path $repoRoot "shutterbeam-app\build\app.pbw"
-$launchpadCandidates = Get-ChildItem -Path (Join-Path $repoRoot "launchpad-app\build") -Filter "*.pbw" -ErrorAction SilentlyContinue
-$launchpadPbwSource = if ($launchpadCandidates) { $launchpadCandidates[0].FullName } else { "" }
-$healthlogPbwSource = Join-Path $repoRoot "healthlog-app\build\app.pbw"
+$keepebblePbwSource = Get-NewestPbw (Join-Path $repoRoot "keepebble-app\build")
+$shutterbeamPbwSource = Get-NewestPbw (Join-Path $repoRoot "shutterbeam-app\build")
+$launchpadPbwSource = Get-NewestPbw (Join-Path $repoRoot "launchpad-app\build")
+$healthlogPbwSource = Get-NewestPbw (Join-Path $repoRoot "healthlog-app\build")
 
 $coreGradlePath = Join-Path $repoRoot "rxdev-core\app\build.gradle.kts"
 $keepebblePkgPath = Join-Path $repoRoot "keepebble-app\package.json"
@@ -36,10 +43,10 @@ $launchpadDest = Join-Path $releasesDir "launchpad.pbw"
 $healthlogDest = Join-Path $releasesDir "healthlog.pbw"
 
 if (Test-Path $coreApkSource) { Copy-Item -Path $coreApkSource -Destination $coreDest -Force }
-if (Test-Path $keepebblePbwSource) { Copy-Item -Path $keepebblePbwSource -Destination $keepebbleDest -Force }
-if (Test-Path $shutterbeamPbwSource) { Copy-Item -Path $shutterbeamPbwSource -Destination $shutterbeamDest -Force }
+if ($keepebblePbwSource -and (Test-Path $keepebblePbwSource)) { Copy-Item -Path $keepebblePbwSource -Destination $keepebbleDest -Force }
+if ($shutterbeamPbwSource -and (Test-Path $shutterbeamPbwSource)) { Copy-Item -Path $shutterbeamPbwSource -Destination $shutterbeamDest -Force }
 if ($launchpadPbwSource -and (Test-Path $launchpadPbwSource)) { Copy-Item -Path $launchpadPbwSource -Destination $launchpadDest -Force }
-if (Test-Path $healthlogPbwSource) { Copy-Item -Path $healthlogPbwSource -Destination $healthlogDest -Force }
+if ($healthlogPbwSource -and (Test-Path $healthlogPbwSource)) { Copy-Item -Path $healthlogPbwSource -Destination $healthlogDest -Force }
 
 function Get-GradleVersion([string]$path) {
     $text = Get-Content -Path $path -Raw

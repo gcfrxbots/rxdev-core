@@ -34,6 +34,35 @@
 
 // Default settings (v2 enables background VitalGauge profiler by default)
 #define HL_CONFIG_VERSION             2
+
+// Cross-platform color palette (vivid colors on color watches; crisp B&W on diorite/flint)
+#ifdef PBL_COLOR
+#define HL_INK         GColorFromRGB(0x0C, 0x09, 0x10)
+#define HL_PARCH_SOLID GColorFromRGB(0xF7, 0xE5, 0xCA)
+#define HL_GRAY_DARK   GColorDarkGray
+#define HL_GRAY_LIGHT  GColorLightGray
+#define HL_TEAL        GColorTiffanyBlue
+#define HL_CADET       GColorCadetBlue
+#define HL_RED         GColorDarkCandyAppleRed
+#define HL_ROSE        GColorRoseVale
+#define HL_TAN         GColorWindsorTan
+#define HL_GREEN       GColorDarkGreen
+#define HL_GREEN_TINT  GColorMayGreen
+#define HL_BLUE        GColorCobaltBlue
+#else
+#define HL_INK         GColorBlack
+#define HL_PARCH_SOLID GColorWhite
+#define HL_GRAY_DARK   GColorBlack
+#define HL_GRAY_LIGHT  GColorBlack
+#define HL_TEAL        GColorBlack
+#define HL_CADET       GColorBlack
+#define HL_RED         GColorBlack
+#define HL_ROSE        GColorBlack
+#define HL_TAN         GColorBlack
+#define HL_GREEN       GColorBlack
+#define HL_GREEN_TINT  GColorBlack
+#define HL_BLUE        GColorBlack
+#endif
 #define HL_CACHE_VERSION              1
 #define HL_WEEK_VERSION               1
 #define HL_DEFAULT_ACCENT_COLOR8      0xE0  // Crimson (#AA0000)

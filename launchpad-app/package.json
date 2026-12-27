@@ -1,7 +1,7 @@
 {
   "name": "launchpad",
   "author": "RxDev",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "keywords": [
     "launchpad-app",
     "launcher",
@@ -15,14 +15,19 @@
     "sdkVersion": "3",
     "enableMultiJS": false,
     "targetPlatforms": [
-      "emery"
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
     ],
     "watchapp": {
       "watchface": false
     },
     "companionApp": {
       "android": {
-        "url": "https://github.com/gcfrxbots/rxdev-core",
+        "url": "https://github.com/gcfrxbots/rxdev-core/releases/latest",
         "apps": [
           {
             "package": "com.keepebble.companion"

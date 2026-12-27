@@ -49,6 +49,7 @@ data class UpdateUiState(
     val installedCoreVersionName: String,
     val repo: String,
     val branch: String,
+    val developerModeEnabled: Boolean = false,
     val autoCheckEnabled: Boolean,
     val checking: Boolean = false,
     val lastCheckedMs: Long? = null,
@@ -88,8 +89,10 @@ class UpdateManager(
         val (code, name) = readInstalledCoreVersion()
         val repo = prefs.getString(KEY_REPO, UpdateRepositoryClient.DEFAULT_REPO)
             ?.takeIf { it.isNotBlank() } ?: UpdateRepositoryClient.DEFAULT_REPO
-        val branch = prefs.getString(KEY_BRANCH, UpdateRepositoryClient.DEFAULT_BRANCH)
+        val devMode = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
+        val savedBranch = prefs.getString(KEY_BRANCH, UpdateRepositoryClient.DEFAULT_BRANCH)
             ?.takeIf { it.isNotBlank() } ?: UpdateRepositoryClient.DEFAULT_BRANCH
+        val branch = if (devMode) savedBranch else "main"
         val autoCheck = prefs.getBoolean(KEY_AUTO_CHECK, true)
         val lastChecked = prefs.getLong(KEY_LAST_CHECKED_MS, 0L).takeIf { it > 0L }
         val installedWatchapps = loadInstalledWatchapps()
@@ -102,6 +105,7 @@ class UpdateManager(
                     installedCoreVersionName = name,
                     repo = repo,
                     branch = branch,
+                    developerModeEnabled = devMode,
                     autoCheckEnabled = autoCheck,
                     lastCheckedMs = lastChecked,
                     manifest = cachedManifest,
@@ -110,6 +114,29 @@ class UpdateManager(
                 ),
             ),
         )
+    }
+
+    fun setDeveloperModeEnabled(enabled: Boolean) {
+        val prevBranch = _uiState.value.branch
+        val nextBranch = if (enabled) prevBranch else "main"
+        prefs.edit()
+            .putBoolean(KEY_DEVELOPER_MODE, enabled)
+            .putString(KEY_BRANCH, nextBranch)
+            .apply()
+        if (!enabled && prevBranch == "dev") {
+            prefs.edit().remove(KEY_CACHED_MANIFEST).apply()
+        }
+        _uiState.update { state ->
+            recomputeFlags(
+                state.copy(
+                    developerModeEnabled = enabled,
+                    branch = nextBranch,
+                    manifest = if (!enabled && prevBranch == "dev") null else state.manifest,
+                    statusMessage = if (enabled) "Developer Mode enabled" else "Developer Mode disabled (Production only)",
+                    lastError = null,
+                ),
+            )
+        }
     }
 
     fun refreshPermissionState() {
@@ -143,7 +170,8 @@ class UpdateManager(
     }
 
     suspend fun setBranch(branch: String): Result<ReleaseManifest> {
-        val normalized = if (branch.trim().equals("dev", ignoreCase = true)) "dev" else "main"
+        val devMode = _uiState.value.developerModeEnabled
+        val normalized = if (devMode && branch.trim().equals("dev", ignoreCase = true)) "dev" else "main"
         prefs.edit().putString(KEY_BRANCH, normalized).apply()
         _uiState.update {
             it.copy(
@@ -180,13 +208,15 @@ class UpdateManager(
         val mergedResult = result.map { primary ->
             var mergedWatch = primary.watchapps.associateBy { it.id }.toMutableMap()
             var mergedCompanions = primary.companionApps.associateBy { it.id }.toMutableMap()
-            for (extRepo in EXTERNAL_REPOS) {
-                val extUrl = UpdateRepositoryClient.manifestUrl(extRepo, current.branch)
-                client.fetchManifest(extUrl).onSuccess { extManifest ->
-                    extManifest.watchapps.forEach { mergedWatch[it.id] = it }
-                    extManifest.companionApps.forEach { mergedCompanions[it.id] = it }
-                }.onFailure { extErr ->
-                    Log.w(TAG, "Optional external manifest fetch failed for $extUrl", extErr)
+            if (current.developerModeEnabled) {
+                for (extRepo in EXTERNAL_REPOS) {
+                    val extUrl = UpdateRepositoryClient.manifestUrl(extRepo, current.branch)
+                    client.fetchManifest(extUrl).onSuccess { extManifest ->
+                        extManifest.watchapps.forEach { mergedWatch[it.id] = it }
+                        extManifest.companionApps.forEach { mergedCompanions[it.id] = it }
+                    }.onFailure { extErr ->
+                        Log.w(TAG, "Optional external manifest fetch failed for $extUrl", extErr)
+                    }
                 }
             }
             primary.copy(
@@ -513,7 +543,12 @@ class UpdateManager(
                 remote = it,
             )
         } ?: false
-        val watchappUpdates = manifest.watchapps.count { remote ->
+        val visibleWatchapps = if (state.developerModeEnabled) {
+            manifest.watchapps
+        } else {
+            manifest.watchapps.filter { it.id in PUBLIC_WATCHAPP_IDS }
+        }
+        val watchappUpdates = visibleWatchapps.count { remote ->
             val installed = state.installedWatchapps[remote.id]
             UpdateVersionComparator.isWatchappUpdateAvailable(
                 installedVersion = installed?.version,
@@ -524,7 +559,11 @@ class UpdateManager(
         return state.copy(
             coreUpdateAvailable = coreUpdate,
             coreIsDowngrade = coreDowngrade,
-            installedCompanionVersions = readInstalledCompanionVersions(manifest.companionApps),
+            installedCompanionVersions = if (state.developerModeEnabled) {
+                readInstalledCompanionVersions(manifest.companionApps)
+            } else {
+                emptyMap()
+            },
             availableWatchappUpdateCount = watchappUpdates,
             totalAvailableUpdates = (if (coreUpdate) 1 else 0) + watchappUpdates,
         )
@@ -712,10 +751,12 @@ class UpdateManager(
 
     companion object {
         private const val TAG = "RxUpdateManager"
+        val PUBLIC_WATCHAPP_IDS = setOf("keepebble", "launchpad")
         private val EXTERNAL_REPOS = listOf(UpdateRepositoryClient.CLAIRVOYANCE_REPO)
         private const val PREFS_NAME = "rxdev_update_prefs"
         private const val KEY_REPO = "repo"
         private const val KEY_BRANCH = "branch"
+        private const val KEY_DEVELOPER_MODE = "developer_mode_enabled"
         private const val KEY_AUTO_CHECK = "auto_check_enabled"
         private const val KEY_LAST_CHECKED_MS = "last_checked_ms"
         private const val KEY_INSTALLED_WATCHAPPS = "installed_watchapps_json"
