@@ -421,7 +421,7 @@ class ObeliskGeminiClient(
             QUEST RULE (IMPORTANT):
             Set "suggested_quest" to an object ONLY if the user mentions or uncovers a concrete real-world task/errand/chore/to-do they personally need to do (for example "I need to pick up dry cleaning" or answering "What did Amy tell me to do when I get home?" -> "Take out the trash").
             Format when non-null:
-            {"title":"short title","reason":"brief source/context","dueLabel":"e.g. Tonight or Tomorrow 5pm","dueIso":"yyyy-MM-ddTHH:mm","importance":1..5,"kind":"HOME"|"PLACE","locationLabel":"Home or place","locationCategory":"optional category like grocery store","needsLocationPrompt":false,"locationPromptQuestion":"","queries":[]}
+            {"title":"short title","reason":"natural RPG quest-journal note paraphrasing who asked and why — e.g. 'Amy asked you to go to the store and get cheese.' or 'Mom mentioned she'd like you to call her later.' (NEVER quote raw text verbatim or prefix 'Text from X:')","dueLabel":"e.g. Tonight or Tomorrow 5pm","dueIso":"yyyy-MM-ddTHH:mm","importance":1..5,"kind":"HOME"|"PLACE","locationLabel":"Home or place","locationCategory":"optional category like grocery store","needsLocationPrompt":false,"locationPromptQuestion":"","queries":[]}
             Do NOT emit suggested_quest for trivia, weather, timers, alarms, mute/volume/flashlight, calendar events already added, or items already in Open quests.
 
             WATCH-FIRST RULE (CRITICAL):

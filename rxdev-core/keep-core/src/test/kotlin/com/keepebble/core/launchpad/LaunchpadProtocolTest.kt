@@ -93,10 +93,11 @@ class LaunchpadProtocolTest {
 
     @Test
     fun `suggestIconId maps common watchapp keywords`() {
-        assertEquals(36, LaunchpadProtocol.ICON_COUNT)
-        assertEquals(36, LaunchpadProtocol.ICON_LABELS.size)
+        assertEquals(37, LaunchpadProtocol.ICON_COUNT)
+        assertEquals(37, LaunchpadProtocol.ICON_LABELS.size)
         assertEquals(LaunchpadProtocol.ICON_BULB, LaunchpadProtocol.suggestIconId("Keepebble"))
         assertEquals(LaunchpadProtocol.ICON_DIAMOND, LaunchpadProtocol.suggestIconId("Clairvoyance"))
+        assertEquals(LaunchpadProtocol.ICON_OBELISK, LaunchpadProtocol.suggestIconId("Obelisk"))
         assertEquals(LaunchpadProtocol.ICON_TIMER, LaunchpadProtocol.suggestIconId("Timer+"))
         assertEquals(LaunchpadProtocol.ICON_CAMERA, LaunchpadProtocol.suggestIconId("Shutterbeam"))
         assertEquals(LaunchpadProtocol.ICON_CHECK, LaunchpadProtocol.suggestIconId("Todoist"))

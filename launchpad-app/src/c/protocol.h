@@ -54,7 +54,7 @@
 #define ICON_SIZE_MIN_PCT     75
 #define ICON_SIZE_MAX_PCT     150
 
-// 36 procedural vector icon IDs (0..35)
+// 37 procedural vector icon IDs (0..36)
 #define ICON_ROCKET   0
 #define ICON_NOTES    1
 #define ICON_CAMERA   2
@@ -91,7 +91,8 @@
 #define ICON_BOOK     33
 #define ICON_CART     34
 #define ICON_CHECK    35
-#define ICON_COUNT    36
+#define ICON_OBELISK  36
+#define ICON_COUNT    37
 
 #define APPMESSAGE_INBOX_SIZE  512
 #define APPMESSAGE_OUTBOX_SIZE 128

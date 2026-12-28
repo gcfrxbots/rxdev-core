@@ -475,7 +475,7 @@ class LaunchpadModule(
                     val nextSlots = cur.slots.map { slot ->
                         if (!slot.isConfigured) return@map slot
                         val rxDevIcon = RXDEV_VECTOR_DEFAULTS[slot.uuid.lowercase()]
-                        if (rxDevIcon != null && forceMigrate && slot.customIconBase64 != null) {
+                        if (rxDevIcon != null && forceMigrate && (slot.customIconBase64 != null || (slot.uuid.equals(OBELISK_UUID, ignoreCase = true) && slot.iconId == LaunchpadProtocol.ICON_DIAMOND))) {
                             refreshedBundled = true
                             slot.copy(iconId = rxDevIcon, customIconBase64 = null)
                         } else {
@@ -484,7 +484,7 @@ class LaunchpadModule(
                     }
                     val nextSaved = cur.savedApps.map { saved ->
                         val rxDevIcon = RXDEV_VECTOR_DEFAULTS[saved.uuid.lowercase()]
-                        if (rxDevIcon != null && forceMigrate && saved.customIconBase64 != null) {
+                        if (rxDevIcon != null && forceMigrate && (saved.customIconBase64 != null || (saved.uuid.equals(OBELISK_UUID, ignoreCase = true) && saved.iconId == LaunchpadProtocol.ICON_DIAMOND))) {
                             refreshedBundled = true
                             saved.copy(iconId = rxDevIcon, customIconBase64 = null)
                         } else {
@@ -1075,10 +1075,11 @@ class LaunchpadModule(
         const val MODULE_ID = "launchpad"
         private const val TAG = "LaunchpadModule"
         private const val LEARN_MODE_TIMEOUT_MS = 5L * 60L * 1000L
-        private const val BUNDLED_ICONS_VERSION = 3
+        private const val BUNDLED_ICONS_VERSION = 4
+        private const val OBELISK_UUID = "d49f7365-cf82-4e1f-ab03-6c3f8e2a7006"
         private val RXDEV_VECTOR_DEFAULTS: Map<String, Int> = mapOf(
             "a16c4032-9d5f-4b8c-9e70-3f0c5b9d4003" to LaunchpadProtocol.ICON_DIAMOND, // Clairvoyance
-            "d49f7365-cf82-4e1f-ab03-6c3f8e2a7006" to LaunchpadProtocol.ICON_DIAMOND, // Obelisk
+            OBELISK_UUID to LaunchpadProtocol.ICON_OBELISK,                           // Obelisk
             "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01" to LaunchpadProtocol.ICON_BULB,    // Keepebble
             "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02" to LaunchpadProtocol.ICON_CAMERA,  // Shutterbeam
             "c38e6254-bf71-4d0e-9a92-5b2e7d1f6005" to LaunchpadProtocol.ICON_HEART,   // HealthLog

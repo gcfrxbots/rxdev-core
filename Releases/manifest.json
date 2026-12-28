@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-28T14:51:23Z",
+    "updatedAtUtc":  "2026-12-28T18:52:26Z",
     "core":  {
-                 "versionCode":  66,
-                 "versionName":  "2.5.1",
+                 "versionCode":  67,
+                 "versionName":  "2.5.2",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "5ef4fcb77093077c22d1f68dbc9aff722a0d870c4ca90ba63e04564a89d371ed",
+                 "sha256":  "d548f7809c7c6fec5bcc0b4a55a41ef9e0680ca9ab511faa1c7b6168325e5bda",
                  "sizeBytes":  13299398,
-                 "notes":  "Obelisk watch-first replies + live Open-Meteo weather, expanded Pebble app/quick-toggle launching, HealthLog vitals context, remove watch-side timer/alarm takeover"
+                 "notes":  "Add Obelisk Launchpad vector icon (v37) with automatic migration, RPG-style Obelisk quest journal reasons"
              },
     "companionApps":  [
 
@@ -54,7 +54,7 @@
                           "id":  "launchpad",
                           "name":  "Launchpad",
                           "watchappUuid":  "b27d5143-ae60-4c9d-8f81-4a1d6c0e5004",
-                          "version":  "1.8.0",
+                          "version":  "1.9.0",
                           "platforms":  [
                                             "basalt",
                                             "chalk",
@@ -65,9 +65,9 @@
                                         ],
                           "file":  "launchpad.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
-                          "sha256":  "c00f1395c08e055dc29c88a028f1f82c2962b5cc3e2fd73be4ab773592ba09ff",
-                          "sizeBytes":  196864,
-                          "notes":  "Launchpad 3-button quick launcher watchapp"
+                          "sha256":  "beba60c0429fc5e3b0dc1eca6a4b220e0e6ec401a3975718f01c31795eeafc94",
+                          "sizeBytes":  199552,
+                          "notes":  "Launchpad v1.9.0: add dedicated Obelisk floating eye-monolith vector icon"
                       },
                       {
                           "id":  "healthlog",
@@ -105,7 +105,7 @@
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/obelisk.pbw",
                           "sha256":  "c52552fb116e05107a4b731bd1ac0a21158ab00fcebcf6d445c8d00e8c0c02f0",
                           "sizeBytes":  91498,
-                          "notes":  "Obelisk v1.1.0: +25% larger home animation, fix persistent inscription history (split \u003c=256B records), bold menu icon, remove watch-side timer/alarm wakeups"
+                          "notes":  "Obelisk voice-first Gemini AI assistant for Pebble"
                       }
                   ]
 }

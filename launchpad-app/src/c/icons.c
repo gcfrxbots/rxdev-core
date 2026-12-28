@@ -952,6 +952,46 @@ void launchpad_draw_icon(GContext *ctx, uint8_t icon_id, int16_t cx, int16_t cy,
       break;
     }
 
+    case ICON_OBELISK: {
+      // Bold floating Obelisk monolith diamond with central eye & aura ticks
+      int16_t hover = (mp > 15 && mp < 85) ? (int16_t)(-pop / 4) : 0;
+      int16_t ocy = (int16_t)(cy + hover);
+      GPoint mono[4] = {
+        { 0, (int16_t)-sc(r, 86) },
+        { sc(r, 60), 0 },
+        { 0, sc(r, 86) },
+        { (int16_t)-sc(r, 60), 0 },
+      };
+      draw_poly(ctx, mono, 4, cx, ocy, accent, stroke, sw);
+
+      // Clean bold white eye diamond inside the monolith
+      GPoint eye[4] = {
+        { 0, (int16_t)-sc(r, 24) },
+        { sc(r, 34), 0 },
+        { 0, sc(r, 24) },
+        { (int16_t)-sc(r, 34), 0 },
+      };
+      draw_poly(ctx, eye, 4, cx, ocy, fill, stroke, (r >= 24) ? 2 : 1);
+
+      // Bold solid pupil
+      graphics_context_set_fill_color(ctx, stroke);
+      graphics_fill_circle(ctx, GPoint(cx, ocy), (r >= 24) ? 4 : ((r >= 14) ? 3 : 2));
+
+      // Subtle side aura ticks (echoing Clairvoyance/Obelisk style without clutter)
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_context_set_stroke_width(ctx, (r >= 24) ? 2 : 1);
+      int16_t tick_off = (int16_t)(sc(r, 72) + ((mp > 25) ? pop / 4 : 0));
+      graphics_draw_line(ctx, GPoint((int16_t)(cx - tick_off), ocy),
+                         GPoint((int16_t)(cx - tick_off - sc(r, 14)), ocy));
+      graphics_draw_line(ctx, GPoint((int16_t)(cx + tick_off), ocy),
+                         GPoint((int16_t)(cx + tick_off + sc(r, 14)), ocy));
+      if (mp > 35) {
+        draw_spark_cross(ctx, (int16_t)(cx + sc(r, 64)), (int16_t)(ocy - sc(r, 58)),
+                         (int16_t)(2 + pop / 5), accent);
+      }
+      break;
+    }
+
     case ICON_STAR:
     default: {
       GPoint star[10];
