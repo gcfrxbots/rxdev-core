@@ -91,6 +91,34 @@ class ObeliskFastPathParserTest {
     }
 
     @Test
+    fun `parses pebble quick toggles and watchapp aliases`() {
+        assertEquals(
+            FastPathIntent.LaunchPebbleApp("Quiet Time"),
+            ObeliskFastPathParser.parse("turn on quiet time"),
+        )
+        assertEquals(
+            FastPathIntent.LaunchPebbleApp("Clear Notifs"),
+            ObeliskFastPathParser.parse("clear watch notifications"),
+        )
+        assertEquals(
+            FastPathIntent.LaunchPebbleApp("Backlight"),
+            ObeliskFastPathParser.parse("toggle backlight"),
+        )
+        assertEquals(
+            FastPathIntent.LaunchPebbleApp("Shutterbeam"),
+            ObeliskFastPathParser.parse("take a picture"),
+        )
+        assertEquals(
+            FastPathIntent.LaunchPebbleApp("Timer+"),
+            ObeliskFastPathParser.parse("open timer", knownAppNames = listOf("Timer+", "Keepebble")),
+        )
+        assertEquals(
+            FastPathIntent.LaunchPebbleApp("Keepebble"),
+            ObeliskFastPathParser.parse("open grocery list", knownAppNames = listOf("Keepebble", "Clairvoyance")),
+        )
+    }
+
+    @Test
     fun `defers questions multi-intent and personal context commands to Gemini`() {
         assertNull(ObeliskFastPathParser.parse("What did Amy tell me to do when I get home?"))
         assertNull(ObeliskFastPathParser.parse("Set a 10 minute timer and mute my phone"))

@@ -60,6 +60,7 @@ class ObeliskModule(
     private val credentialStore: CredentialStore,
     private val keepRepository: KeepRepository,
     private val launchpadModule: LaunchpadModule,
+    private val healthLogModule: HealthLogModule,
     private val questLogPrefs: QuestLogPreferences,
     private val scope: CoroutineScope,
     private val geminiClient: ObeliskGeminiClient = ObeliskGeminiClient(),
@@ -72,6 +73,7 @@ class ObeliskModule(
         credentialStore = credentialStore,
         keepRepository = keepRepository,
         launchpadModule = launchpadModule,
+        healthLogModule = healthLogModule,
         questLogPrefs = questLogPrefs,
     )
     private val actionExecutor = ObeliskActionExecutor(
@@ -248,9 +250,7 @@ class ObeliskModule(
                 val (reply, exec) = actionExecutor.executeFastPath(fastIntent)
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 val badge = exec.badges.firstOrNull().orEmpty()
-                var flags = ObeliskProtocol.FLAG_FAST_PATH
-                if (exec.timerSec > 0) flags = flags or ObeliskProtocol.FLAG_HAS_TIMER
-                if (exec.alarmEpochSec > 0L) flags = flags or ObeliskProtocol.FLAG_HAS_ALARM
+                val flags = ObeliskProtocol.FLAG_FAST_PATH
 
                 if (sendToWatch) {
                     sendReply(
@@ -259,9 +259,6 @@ class ObeliskModule(
                         reply = ObeliskProtocol.sanitizeForWatch(reply),
                         badge = badge,
                         flags = flags,
-                        timerSec = exec.timerSec,
-                        alarmEpochSec = exec.alarmEpochSec,
-                        label = exec.label,
                         latencyMs = latency,
                         targetWatch = watch,
                     )
@@ -346,8 +343,6 @@ class ObeliskModule(
             var flags = 0
             if (exec.openedOnPhone) flags = flags or ObeliskProtocol.FLAG_OPENED_ON_PHONE
             if (quest != null) flags = flags or ObeliskProtocol.FLAG_QUEST_SCHEDULED
-            if (exec.timerSec > 0) flags = flags or ObeliskProtocol.FLAG_HAS_TIMER
-            if (exec.alarmEpochSec > 0L) flags = flags or ObeliskProtocol.FLAG_HAS_ALARM
 
             val badge = when {
                 exec.badges.isNotEmpty() -> exec.badges.first()
@@ -363,9 +358,6 @@ class ObeliskModule(
                     reply = response.watchReply,
                     badge = badge,
                     flags = flags,
-                    timerSec = exec.timerSec,
-                    alarmEpochSec = exec.alarmEpochSec,
-                    label = exec.label,
                     latencyMs = latency,
                     targetWatch = watch,
                 )
@@ -473,9 +465,6 @@ class ObeliskModule(
         reply: String,
         badge: String,
         flags: Int,
-        timerSec: Int,
-        alarmEpochSec: Long,
-        label: String,
         latencyMs: Long,
         targetWatch: WatchIdentifier?,
     ) {
@@ -492,17 +481,6 @@ class ObeliskModule(
         if (badge.isNotBlank()) {
             payload[ObeliskProtocol.KEY_ACTION_BADGE] = PebbleDictionaryItem.Text(
                 ObeliskProtocol.truncateUtf8(badge, ObeliskProtocol.MAX_BADGE_BYTES),
-            )
-        }
-        if (timerSec > 0) {
-            payload[ObeliskProtocol.KEY_TIMER_SEC] = PebbleDictionaryItem.UInt32(timerSec.toUInt())
-        }
-        if (alarmEpochSec > 0L) {
-            payload[ObeliskProtocol.KEY_ALARM_EPOCH] = PebbleDictionaryItem.UInt32(alarmEpochSec.toUInt())
-        }
-        if (label.isNotBlank()) {
-            payload[ObeliskProtocol.KEY_LABEL] = PebbleDictionaryItem.Text(
-                ObeliskProtocol.truncateUtf8(label, ObeliskProtocol.MAX_LABEL_BYTES),
             )
         }
         sendDict(payload, targetWatch)

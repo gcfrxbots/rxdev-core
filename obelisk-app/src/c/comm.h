@@ -8,9 +8,6 @@ typedef void (*ObReplyCb)(uint32_t turn_id,
                           uint16_t flags,
                           const char *reply,
                           const char *badge,
-                          uint32_t timer_sec,
-                          uint32_t alarm_epoch,
-                          const char *label,
                           bool is_error);
 typedef void (*ObReadyCb)(void);
 

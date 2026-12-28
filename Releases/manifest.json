@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-28T04:22:06Z",
+    "updatedAtUtc":  "2026-12-28T14:51:23Z",
     "core":  {
-                 "versionCode":  65,
-                 "versionName":  "2.5.0",
+                 "versionCode":  66,
+                 "versionName":  "2.5.1",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "80f206989896ed5d2199ea4a688923d8e128678d3b360bc46a83dffa34319780",
+                 "sha256":  "5ef4fcb77093077c22d1f68dbc9aff722a0d870c4ca90ba63e04564a89d371ed",
                  "sizeBytes":  13299398,
-                 "notes":  "Add Obelisk voice-first Gemini AI assistant module, fast-path device/watch actions, Clairvoyance 30s quest prompts \u0026 Android handoff"
+                 "notes":  "Obelisk watch-first replies + live Open-Meteo weather, expanded Pebble app/quick-toggle launching, HealthLog vitals context, remove watch-side timer/alarm takeover"
              },
     "companionApps":  [
 
@@ -92,7 +92,7 @@
                           "id":  "obelisk",
                           "name":  "Obelisk",
                           "watchappUuid":  "d49f7365-cf82-4e1f-ab03-6c3f8e2a7006",
-                          "version":  "1.0.0",
+                          "version":  "1.1.0",
                           "platforms":  [
                                             "basalt",
                                             "chalk",
@@ -103,9 +103,9 @@
                                         ],
                           "file":  "obelisk.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/obelisk.pbw",
-                          "sha256":  "27608d8097666a537a21fe09d7bab0943e8ea46b15fc84c8cdeca70924302816",
-                          "sizeBytes":  99772,
-                          "notes":  "New Obelisk v1.0.0: dark teal floating diamond assistant, carved stone inscriptions, follow-ups, history, native timer/alarm wakeups"
+                          "sha256":  "c52552fb116e05107a4b731bd1ac0a21158ab00fcebcf6d445c8d00e8c0c02f0",
+                          "sizeBytes":  91498,
+                          "notes":  "Obelisk v1.1.0: +25% larger home animation, fix persistent inscription history (split \u003c=256B records), bold menu icon, remove watch-side timer/alarm wakeups"
                       }
                   ]
 }

@@ -44,20 +44,16 @@ static void on_inbox_received(DictionaryIterator *iter, void *context) {
 
   static char s_reply[OB_MAX_REPLY_LEN + 1];
   static char s_badge[OB_MAX_BADGE_LEN + 1];
-  static char s_label[OB_MAX_LABEL_LEN + 1];
 
   uint32_t turn_id = read_tuple_u32(iter, OB_KEY_TURN_ID);
   uint32_t thread_id = read_tuple_u32(iter, OB_KEY_THREAD_ID);
   uint16_t flags = (uint16_t)read_tuple_u32(iter, OB_KEY_FLAGS);
-  uint32_t timer_sec = read_tuple_u32(iter, OB_KEY_TIMER_SEC);
-  uint32_t alarm_epoch = read_tuple_u32(iter, OB_KEY_ALARM_EPOCH);
 
   copy_tuple_str(iter, OB_KEY_REPLY, s_reply, sizeof(s_reply));
   copy_tuple_str(iter, OB_KEY_ACTION_BADGE, s_badge, sizeof(s_badge));
-  copy_tuple_str(iter, OB_KEY_LABEL, s_label, sizeof(s_label));
 
   if (s_reply_cb) {
-    s_reply_cb(turn_id, thread_id, flags, s_reply, s_badge, timer_sec, alarm_epoch, s_label,
+    s_reply_cb(turn_id, thread_id, flags, s_reply, s_badge,
                msg_type == OB_MSG_P2W_ERROR || (flags & OB_FLAG_IS_ERROR) != 0);
   }
 }

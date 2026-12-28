@@ -35,9 +35,6 @@ import java.util.TimeZone
 
 data class ActionExecutionSummary(
     val badges: List<String> = emptyList(),
-    val timerSec: Int = 0,
-    val alarmEpochSec: Long = 0L,
-    val label: String = "",
     val openedOnPhone: Boolean = false,
     val resolvedUrl: String? = null,
 )
@@ -64,30 +61,23 @@ class ObeliskActionExecutor(
                     "Timer $shortDur"
                 }
                 val reply = buildString {
-                    append("Timer set for $shortDur")
+                    append("$shortDur timer set")
                     if (intent.label.isNotBlank()) append(" (${intent.label})")
-                    append(if (ok) " on watch & phone." else " on watch.")
+                    append(if (ok) " on phone." else " failed.")
                 }
-                reply to ActionExecutionSummary(
-                    badges = listOf(badge),
-                    timerSec = intent.seconds,
-                    label = intent.label,
-                )
+                reply to ActionExecutionSummary(badges = listOf(badge))
             }
 
             is FastPathIntent.SetAlarm -> {
                 val ok = startAndroidAlarm(intent.hour24, intent.minute, intent.label)
-                val epochSec = nextAlarmEpochSec(intent.hour24, intent.minute)
                 val timeStr = ObeliskFastPathParser.formatTime12h(intent.hour24, intent.minute)
                 val reply = buildString {
-                    append("Alarm set for $timeStr")
+                    append("$timeStr alarm set")
                     if (intent.label.isNotBlank()) append(" (${intent.label})")
-                    append(if (ok) " on watch & phone." else " on watch.")
+                    append(if (ok) " on phone." else " failed.")
                 }
                 reply to ActionExecutionSummary(
                     badges = listOf("Alarm $timeStr".take(ObeliskProtocol.MAX_BADGE_BYTES)),
-                    alarmEpochSec = epochSec,
-                    label = intent.label,
                 )
             }
 
@@ -125,9 +115,6 @@ class ObeliskActionExecutor(
         allowAutoOpen: Boolean = true,
     ): ActionExecutionSummary {
         val badges = mutableListOf<String>()
-        var timerSec = 0
-        var alarmEpochSec = 0L
-        var label = ""
         var openedOnPhone = false
         var finalUrl: String? = openUrl?.takeIf { it.isNotBlank() }
 
@@ -137,10 +124,6 @@ class ObeliskActionExecutor(
                     val sec = act.seconds?.coerceIn(1, 86_400) ?: continue
                     val lbl = act.label.orEmpty().take(ObeliskProtocol.MAX_LABEL_BYTES)
                     startAndroidTimer(sec, lbl)
-                    if (timerSec == 0) {
-                        timerSec = sec
-                        label = lbl
-                    }
                     badges.add("Timer ${ObeliskFastPathParser.formatDurationShort(sec)}")
                 }
 
@@ -149,10 +132,6 @@ class ObeliskActionExecutor(
                     val m = act.minute?.coerceIn(0, 59) ?: 0
                     val lbl = act.label.orEmpty().take(ObeliskProtocol.MAX_LABEL_BYTES)
                     startAndroidAlarm(h, m, lbl)
-                    if (alarmEpochSec == 0L) {
-                        alarmEpochSec = nextAlarmEpochSec(h, m)
-                        if (label.isEmpty()) label = lbl
-                    }
                     badges.add("Alarm ${ObeliskFastPathParser.formatTime12h(h, m)}")
                 }
 
@@ -233,9 +212,6 @@ class ObeliskActionExecutor(
 
         return ActionExecutionSummary(
             badges = badges.distinct(),
-            timerSec = timerSec,
-            alarmEpochSec = alarmEpochSec,
-            label = label,
             openedOnPhone = openedOnPhone,
             resolvedUrl = finalUrl,
         )
@@ -349,8 +325,8 @@ class ObeliskActionExecutor(
                 }
 
                 ObeliskRingerMode.NORMAL -> {
-                    if (hasDnd && nm?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) {
-                        nm?.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+                    if (hasDnd && nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
                     }
                     audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
                     val maxRing = audio.getStreamMaxVolume(AudioManager.STREAM_RING)
@@ -363,7 +339,7 @@ class ObeliskActionExecutor(
                 }
 
                 ObeliskRingerMode.DND -> {
-                    if (hasDnd && nm != null) {
+                    if (hasDnd) {
                         nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
                         "DND On" to "Do Not Disturb enabled."
                     } else {
@@ -496,19 +472,29 @@ class ObeliskActionExecutor(
     }
 
     private suspend fun launchPebbleAppByName(name: String): Boolean {
-        val target = name.trim()
+        val raw = name.trim()
+        val alias = when (raw.lowercase(Locale.US)) {
+            "notes", "keep", "shopping list", "grocery list", "lists" -> "Keepebble"
+            "quests", "quest log", "compass" -> "Clairvoyance"
+            "stress", "heart rate", "hrv" -> "HealthLog"
+            "camera", "photo" -> "Shutterbeam"
+            else -> raw
+        }
+        val savedApps = launchpadModule.uiState.value.settings.savedApps
+        val savedMatch = savedApps.firstOrNull {
+            it.name.equals(alias, ignoreCase = true)
+        } ?: savedApps.firstOrNull {
+            it.name.contains(alias, ignoreCase = true)
+        }
+        if (savedMatch != null) {
+            return launchpadModule.testLaunchUuid(savedMatch.name, savedMatch.uuid)
+        }
         val presetMatch = LaunchpadProtocol.PRESETS.firstOrNull {
-            it.name.equals(target, ignoreCase = true)
+            it.name.equals(alias, ignoreCase = true)
         } ?: LaunchpadProtocol.PRESETS.firstOrNull {
-            it.name.contains(target, ignoreCase = true)
-        }
-        if (presetMatch != null) {
-            return launchpadModule.testLaunchUuid(presetMatch.name, presetMatch.uuid)
-        }
-        val savedMatch = launchpadModule.uiState.value.settings.savedApps.firstOrNull {
-            it.name.equals(target, ignoreCase = true) || it.name.contains(target, ignoreCase = true)
+            it.name.contains(alias, ignoreCase = true)
         } ?: return false
-        return launchpadModule.testLaunchUuid(savedMatch.name, savedMatch.uuid)
+        return launchpadModule.testLaunchUuid(presetMatch.name, presetMatch.uuid)
     }
 
     private fun parseIsoMs(iso: String?): Long? {

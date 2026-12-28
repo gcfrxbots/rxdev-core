@@ -170,6 +170,7 @@ class KeepebbleApplication : Application() {
             credentialStore = credentialStore,
             keepRepository = keepRepository,
             launchpadModule = launchpadModule,
+            healthLogModule = healthLogModule,
             questLogPrefs = questLogPreferences,
             scope = applicationScope,
         )

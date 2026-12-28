@@ -10,9 +10,6 @@
 #define OB_KEY_REPLY        5
 #define OB_KEY_ACTION_BADGE 6
 #define OB_KEY_FLAGS        7
-#define OB_KEY_TIMER_SEC    8
-#define OB_KEY_ALARM_EPOCH  9
-#define OB_KEY_LABEL        10
 #define OB_KEY_LATENCY_MS   11
 
 // Watch -> Phone opcodes
@@ -29,8 +26,6 @@
 // Flags bitmask
 #define OB_FLAG_OPENED_ON_PHONE  (1 << 0)
 #define OB_FLAG_QUEST_SCHEDULED  (1 << 1)
-#define OB_FLAG_HAS_TIMER        (1 << 2)
-#define OB_FLAG_HAS_ALARM        (1 << 3)
 #define OB_FLAG_IS_ERROR         (1 << 4)
 #define OB_FLAG_FAST_PATH        (1 << 5)
 
@@ -40,8 +35,7 @@
 #define OB_MAX_HIST_PROMPT 64
 #define OB_MAX_HIST_REPLY  256
 #define OB_MAX_BADGE_LEN   32
-#define OB_MAX_LABEL_LEN   24
-#define OB_MAX_HISTORY     12
+#define OB_MAX_HISTORY     8
 
 // Display dimensions
 #define OB_SCR_W PBL_DISPLAY_WIDTH
@@ -62,10 +56,8 @@
 #define OB_COL_ERR_BG       PBL_IF_COLOR_ELSE(GColorDarkCandyAppleRed, GColorWhite)
 #define OB_COL_ERR_FG       PBL_IF_COLOR_ELSE(GColorWhite, GColorBlack)
 
-// Persistent storage keys
+// Persistent storage keys (each record split into header <= 256B and reply <= 256B)
+#define OB_STORE_META_VERSION 2
 #define OB_PERSIST_META_KEY   1
-#define OB_PERSIST_WAKEUP_KEY 2
-#define OB_PERSIST_ITEM_BASE  100
-
-#define OB_WAKEUP_COOKIE_TIMER 101
-#define OB_WAKEUP_COOKIE_ALARM 102
+#define OB_PERSIST_HDR_BASE   100
+#define OB_PERSIST_RPL_BASE   200

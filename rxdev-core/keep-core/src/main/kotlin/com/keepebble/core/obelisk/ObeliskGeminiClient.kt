@@ -35,6 +35,8 @@ data class ObeliskTurn(
 data class ObeliskContextSnapshot(
     val nowFormatted: String,
     val homeLabel: String? = null,
+    val weatherSummary: String? = null,
+    val healthSummary: String? = null,
     val smsSnippets: List<String> = emptyList(),
     val gmailSnippets: List<String> = emptyList(),
     val contactNames: List<String> = emptyList(),
@@ -90,6 +92,8 @@ data class ObeliskResponse(
 )
 
 data class SelectedObeliskContext(
+    val weatherSummary: String? = null,
+    val healthSummary: String? = null,
     val smsSnippets: List<String>,
     val gmailSnippets: List<String>,
     val contactAddresses: List<String>,
@@ -122,6 +126,18 @@ object ObeliskContextSelector {
     private val pebbleCueWords = listOf(
         "open", "launch", "start", "watch", "app", "timer", "alarm", "music",
         "weather", "health", "keepebble", "clairvoyance", "shutterbeam", "launchpad",
+        "quiet time", "backlight", "notifications", "airplane", "camera", "photo",
+    )
+
+    private val weatherCueWords = listOf(
+        "weather", "forecast", "temp", "temperature", "rain", "snow", "wind",
+        "cold", "hot", "warm", "humid", "umbrella", "jacket", "outside",
+        "degrees", "sunny", "cloudy", "storm",
+    )
+
+    private val healthCueWords = listOf(
+        "stress", "heart", "hr", "bpm", "hrv", "health", "vitals",
+        "resting", "steps", "activity",
     )
 
     private val stopWords = setOf(
@@ -193,11 +209,24 @@ object ObeliskContextSelector {
         val selectedKeep = if (needsKeep) snapshot.keepListsSummary.take(10) else emptyList()
 
         val needsPebbleApps = pebbleCueWords.any { cue ->
-            Regex("\\b${Regex.escape(cue)}\\b").containsMatchIn(promptLower)
+            if (cue.contains(' ')) promptLower.contains(cue)
+            else Regex("\\b${Regex.escape(cue)}\\b").containsMatchIn(promptLower)
         }
         val selectedApps = if (needsPebbleApps) snapshot.installedPebbleApps.take(24) else emptyList()
 
+        val needsWeather = weatherCueWords.any { cue ->
+            Regex("\\b${Regex.escape(cue)}\\b").containsMatchIn(promptLower)
+        }
+        val selectedWeather = if (needsWeather) snapshot.weatherSummary?.takeIf { it.isNotBlank() } else null
+
+        val needsHealth = healthCueWords.any { cue ->
+            Regex("\\b${Regex.escape(cue)}\\b").containsMatchIn(promptLower)
+        }
+        val selectedHealth = if (needsHealth) snapshot.healthSummary?.takeIf { it.isNotBlank() } else null
+
         return SelectedObeliskContext(
+            weatherSummary = selectedWeather,
+            healthSummary = selectedHealth,
             smsSnippets = selectedSms,
             gmailSnippets = selectedGmail,
             contactAddresses = selectedContacts,
@@ -327,6 +356,8 @@ class ObeliskGeminiClient(
         } else {
             ""
         }
+        val weatherBlock = selected.weatherSummary?.let { "Live local weather: $it" }.orEmpty()
+        val healthBlock = selected.healthSummary?.let { "Pebble HealthLog vitals: $it" }.orEmpty()
         val activeQuestsBlock = if (selected.activeQuests.isNotEmpty()) {
             "Open quests: ${toJsonArray(selected.activeQuests)}"
         } else ""
@@ -393,11 +424,18 @@ class ObeliskGeminiClient(
             {"title":"short title","reason":"brief source/context","dueLabel":"e.g. Tonight or Tomorrow 5pm","dueIso":"yyyy-MM-ddTHH:mm","importance":1..5,"kind":"HOME"|"PLACE","locationLabel":"Home or place","locationCategory":"optional category like grocery store","needsLocationPrompt":false,"locationPromptQuestion":"","queries":[]}
             Do NOT emit suggested_quest for trivia, weather, timers, alarms, mute/volume/flashlight, calendar events already added, or items already in Open quests.
 
-            HANDOFF RULE:
-            If the user asks for links, images, photos, recipes, directions, or a detailed explanation, set open_url/open_search/open_image_search or open_on_phone=true (with full text in phone_detail) and keep "reply" to one crisp line like "Opened results on your phone."
+            WATCH-FIRST RULE (CRITICAL):
+            Always answer directly in "reply" on the watch screen (short crisp blurb <= 180 chars) whenever the answer fits in a sentence or two — including weather, facts, quick lookups, math, conversions, definitions, texts, emails, calendar, quests, Keep lists, and health vitals.
+            For ALL watch-answerable prompts, MUST set "open_on_phone": false, "open_url": null, "open_search": null, "open_image_search": null, and "phone_detail": "".
+            ONLY set "open_on_phone": true, "open_url", "open_search", or "open_image_search" when the answer genuinely cannot fit or display on a tiny text-only watch (e.g., full recipes like Beef Wellington, long multi-step instructions, or explicit requests to show photos, images, videos, maps, or websites).
+
+            PEBBLE APPS RULE:
+            Use LAUNCH_PEBBLE_APP whenever the user asks to open or toggle a Pebble watchapp or quick toggle (e.g. Quiet Time, Backlight, Clear Notifs, Alarms, Music, Weather, Health, Workout, Keepebble, Clairvoyance, Shutterbeam, HealthLog, Launchpad, or any installed third-party app listed).
 
             USER PROMPT: "$userPrompt"
             """.trimIndent(),
+            weatherBlock,
+            healthBlock,
             historyBlock,
             activeQuestsBlock,
             calBlock,
@@ -420,11 +458,12 @@ class ObeliskGeminiClient(
                     ?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
                 val openSearch = obj["open_search"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                 val openImageSearch = obj["open_image_search"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                val openOnPhone = (obj["open_on_phone"]?.jsonPrimitive?.booleanOrNull == true) ||
-                    openUrl != null ||
-                    openSearch != null ||
-                    openImageSearch != null ||
-                    phoneDetail.length > 260
+                val explicitOpenFlag = obj["open_on_phone"]?.jsonPrimitive?.booleanOrNull
+                val openOnPhone = when {
+                    openUrl != null || openSearch != null || openImageSearch != null -> true
+                    explicitOpenFlag != null -> explicitOpenFlag
+                    else -> phoneDetail.length > 600
+                }
 
                 val actions = parseActions(obj["actions"])
                 val suggestedQuest = parseSuggestedQuest(obj["suggested_quest"])

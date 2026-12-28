@@ -89,6 +89,21 @@ object ObeliskFastPathParser {
 
     private val openAppRegex = Regex("""^(?:open|launch|start)\s+(?:the\s+)?(?<app>[a-z0-9][a-z0-9 \-]{0,24}?)(?:\s+app)?$""")
 
+    private val watchappAliases = mapOf(
+        "notes" to "Keepebble",
+        "keep" to "Keepebble",
+        "shopping list" to "Keepebble",
+        "grocery list" to "Keepebble",
+        "lists" to "Keepebble",
+        "quests" to "Clairvoyance",
+        "quest log" to "Clairvoyance",
+        "compass" to "Clairvoyance",
+        "stress" to "HealthLog",
+        "heart rate" to "HealthLog",
+        "hrv" to "HealthLog",
+        "camera" to "Shutterbeam",
+    )
+
     fun parse(
         rawUtterance: String,
         knownAppNames: Collection<String> = emptyList(),
@@ -104,6 +119,7 @@ object ObeliskFastPathParser {
 
         if (disqualifySubstrings.any { lower.contains(it) }) return null
 
+        parsePebbleQuickToggle(lower)?.let { return it }
         parseRinger(lower)?.let { return it }
         parseFlashlight(lower)?.let { return it }
         parseTimer(lower)?.let { return it }
@@ -111,6 +127,44 @@ object ObeliskFastPathParser {
         parseLaunchApp(lower, knownAppNames)?.let { return it }
 
         return null
+    }
+
+    private fun parsePebbleQuickToggle(lower: String): FastPathIntent.LaunchPebbleApp? {
+        val normalized = lower
+            .removePrefix("please ")
+            .removeSuffix(" please")
+            .trim()
+        return when (normalized) {
+            "quiet time",
+            "turn on quiet time",
+            "turn off quiet time",
+            "toggle quiet time",
+            -> FastPathIntent.LaunchPebbleApp("Quiet Time")
+
+            "clear notifications",
+            "clear my notifications",
+            "clear watch notifications",
+            "clear notifs",
+            -> FastPathIntent.LaunchPebbleApp("Clear Notifs")
+
+            "toggle backlight",
+            "watch backlight",
+            "backlight",
+            -> FastPathIntent.LaunchPebbleApp("Backlight")
+
+            "watch airplane mode",
+            "airplane mode",
+            "toggle airplane mode",
+            -> FastPathIntent.LaunchPebbleApp("Airplane")
+
+            "take a photo",
+            "take a picture",
+            "take photo",
+            "open camera",
+            -> FastPathIntent.LaunchPebbleApp("Shutterbeam")
+
+            else -> null
+        }
     }
 
     private fun parseRinger(lower: String): FastPathIntent.SetRinger? {
@@ -214,7 +268,6 @@ object ObeliskFastPathParser {
         if (cleaned == "quarter hour" || cleaned == "quarter of an hour") return 900
         val matches = durationPartRegex.findAll(cleaned).toList()
         if (matches.isEmpty()) return null
-        // Verify the matched tokens cover the whole duration expression so we don't misparse trailing text
         val stripped = durationPartRegex.replace(cleaned, "").trim()
         if (stripped.isNotEmpty()) return null
 
@@ -262,7 +315,6 @@ object ObeliskFastPathParser {
             rawHour in 13..23 -> rawHour
             rawHour == 0 -> 0
             rawHour in 1..12 -> {
-                // No am/pm specified: pick the next upcoming occurrence relative to current time
                 val curTotal = nowHour24 * 60 + nowMinute
                 val amH = if (rawHour == 12) 0 else rawHour
                 val pmH = if (rawHour == 12) 12 else rawHour + 12
@@ -285,13 +337,28 @@ object ObeliskFastPathParser {
         lower: String,
         knownAppNames: Collection<String>,
     ): FastPathIntent.LaunchPebbleApp? {
-        if (knownAppNames.isEmpty()) return null
         val m = openAppRegex.matchEntire(lower.removePrefix("please ").trim()) ?: return null
         val requested = m.groups["app"]?.value?.trim().orEmpty()
         if (requested.isEmpty()) return null
-        val match = knownAppNames.firstOrNull { it.trim().equals(requested, ignoreCase = true) }
-            ?: return null
-        return FastPathIntent.LaunchPebbleApp(match.trim())
+
+        if (knownAppNames.isNotEmpty()) {
+            knownAppNames.firstOrNull { it.trim().equals(requested, ignoreCase = true) }?.let {
+                return FastPathIntent.LaunchPebbleApp(it.trim())
+            }
+        }
+
+        if (requested == "timer" && knownAppNames.isNotEmpty()) {
+            knownAppNames.firstOrNull { it.contains("timer", ignoreCase = true) }?.let {
+                return FastPathIntent.LaunchPebbleApp(it.trim())
+            }
+        }
+
+        val aliasTarget = watchappAliases[requested]
+        if (aliasTarget != null && (knownAppNames.isEmpty() || knownAppNames.any { it.equals(aliasTarget, ignoreCase = true) })) {
+            return FastPathIntent.LaunchPebbleApp(aliasTarget)
+        }
+
+        return null
     }
 
     private fun cleanLabel(raw: String): String {

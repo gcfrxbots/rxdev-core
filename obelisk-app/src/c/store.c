@@ -7,9 +7,21 @@ typedef struct {
   uint8_t count;
 } ObStoreMeta;
 
+// Split header + reply so every persist_write_data call stays <= PERSIST_DATA_MAX_LENGTH (256B)
+typedef struct {
+  uint32_t turn_id;
+  uint32_t thread_id;
+  uint32_t timestamp;
+  uint16_t flags;
+  char prompt[OB_MAX_HIST_PROMPT];
+  char badge[OB_MAX_BADGE_LEN];
+} ObHistoryHeader;
+
+_Static_assert(sizeof(ObHistoryHeader) <= PERSIST_DATA_MAX_LENGTH, "Header exceeds 256B");
+_Static_assert(OB_MAX_HIST_REPLY <= PERSIST_DATA_MAX_LENGTH, "Reply exceeds 256B");
+
 static ObHistoryItem s_items[OB_MAX_HISTORY];
 static uint8_t s_count = 0;
-static ObWakeupState s_wakeup;
 
 static void safe_copy(char *dst, size_t dst_sz, const char *src) {
   if (!dst || dst_sz == 0) return;
@@ -25,38 +37,38 @@ static void safe_copy(char *dst, size_t dst_sz, const char *src) {
 
 void ob_store_init(void) {
   memset(s_items, 0, sizeof(s_items));
-  memset(&s_wakeup, 0, sizeof(s_wakeup));
   s_count = 0;
 
-  if (persist_exists(OB_PERSIST_META_KEY)) {
-    ObStoreMeta meta = {0};
-    if (persist_read_data(OB_PERSIST_META_KEY, &meta, sizeof(meta)) == (int)sizeof(meta) && meta.version == 1) {
-      uint8_t want = meta.count;
-      if (want > OB_MAX_HISTORY) want = OB_MAX_HISTORY;
-      for (uint8_t i = 0; i < want; i++) {
-        uint32_t key = (uint32_t)(OB_PERSIST_ITEM_BASE + i);
-        if (persist_exists(key)) {
-          if (persist_read_data(key, &s_items[s_count], sizeof(ObHistoryItem)) == (int)sizeof(ObHistoryItem)) {
-            s_items[s_count].prompt[OB_MAX_HIST_PROMPT - 1] = '\0';
-            s_items[s_count].reply[OB_MAX_HIST_REPLY - 1] = '\0';
-            s_items[s_count].badge[OB_MAX_BADGE_LEN - 1] = '\0';
-            s_count++;
-          }
-        }
-      }
-    }
-  }
+  if (!persist_exists(OB_PERSIST_META_KEY)) return;
+  ObStoreMeta meta = {0};
+  if (persist_read_data(OB_PERSIST_META_KEY, &meta, sizeof(meta)) != (int)sizeof(meta)) return;
+  if (meta.version != OB_STORE_META_VERSION) return;
 
-  if (persist_exists(OB_PERSIST_WAKEUP_KEY)) {
-    if (persist_read_data(OB_PERSIST_WAKEUP_KEY, &s_wakeup, sizeof(s_wakeup)) == (int)sizeof(s_wakeup)) {
-      s_wakeup.label[OB_MAX_LABEL_LEN - 1] = '\0';
-      time_t now = time(NULL);
-      if (s_wakeup.active && s_wakeup.target_epoch + 60 < (uint32_t)now) {
-        s_wakeup.active = 0;
-      }
-    } else {
-      memset(&s_wakeup, 0, sizeof(s_wakeup));
-    }
+  uint8_t want = meta.count;
+  if (want > OB_MAX_HISTORY) want = OB_MAX_HISTORY;
+  for (uint8_t i = 0; i < want; i++) {
+    uint32_t hdr_key = (uint32_t)(OB_PERSIST_HDR_BASE + i);
+    uint32_t rpl_key = (uint32_t)(OB_PERSIST_RPL_BASE + i);
+    if (!persist_exists(hdr_key) || !persist_exists(rpl_key)) continue;
+
+    ObHistoryHeader hdr = {0};
+    if (persist_read_data(hdr_key, &hdr, sizeof(hdr)) != (int)sizeof(hdr)) continue;
+
+    ObHistoryItem *dst = &s_items[s_count];
+    memset(dst, 0, sizeof(*dst));
+    int rpl_read = persist_read_data(rpl_key, dst->reply, OB_MAX_HIST_REPLY);
+    if (rpl_read <= 0) continue;
+
+    dst->turn_id = hdr.turn_id;
+    dst->thread_id = hdr.thread_id;
+    dst->timestamp = hdr.timestamp;
+    dst->flags = hdr.flags;
+    hdr.prompt[OB_MAX_HIST_PROMPT - 1] = '\0';
+    hdr.badge[OB_MAX_BADGE_LEN - 1] = '\0';
+    safe_copy(dst->prompt, sizeof(dst->prompt), hdr.prompt);
+    safe_copy(dst->badge, sizeof(dst->badge), hdr.badge);
+    dst->reply[OB_MAX_HIST_REPLY - 1] = '\0';
+    s_count++;
   }
 }
 
@@ -92,37 +104,31 @@ void ob_store_add_turn(uint32_t turn_id,
 
   if (s_count < OB_MAX_HISTORY) s_count++;
 
-  ObStoreMeta meta = { .version = 1, .count = s_count };
+  ObStoreMeta meta = { .version = OB_STORE_META_VERSION, .count = s_count };
   persist_write_data(OB_PERSIST_META_KEY, &meta, sizeof(meta));
   for (uint8_t i = 0; i < s_count; i++) {
-    persist_write_data((uint32_t)(OB_PERSIST_ITEM_BASE + i), &s_items[i], sizeof(ObHistoryItem));
+    ObHistoryHeader hdr = {
+      .turn_id = s_items[i].turn_id,
+      .thread_id = s_items[i].thread_id,
+      .timestamp = s_items[i].timestamp,
+      .flags = s_items[i].flags,
+    };
+    safe_copy(hdr.prompt, sizeof(hdr.prompt), s_items[i].prompt);
+    safe_copy(hdr.badge, sizeof(hdr.badge), s_items[i].badge);
+    persist_write_data((uint32_t)(OB_PERSIST_HDR_BASE + i), &hdr, sizeof(hdr));
+
+    size_t rlen = strlen(s_items[i].reply) + 1;
+    if (rlen > OB_MAX_HIST_REPLY) rlen = OB_MAX_HIST_REPLY;
+    persist_write_data((uint32_t)(OB_PERSIST_RPL_BASE + i), s_items[i].reply, rlen);
   }
 }
 
 void ob_store_clear_history(void) {
   for (uint8_t i = 0; i < OB_MAX_HISTORY; i++) {
-    persist_delete((uint32_t)(OB_PERSIST_ITEM_BASE + i));
+    persist_delete((uint32_t)(OB_PERSIST_HDR_BASE + i));
+    persist_delete((uint32_t)(OB_PERSIST_RPL_BASE + i));
   }
   s_count = 0;
-  ObStoreMeta meta = { .version = 1, .count = 0 };
+  ObStoreMeta meta = { .version = OB_STORE_META_VERSION, .count = 0 };
   persist_write_data(OB_PERSIST_META_KEY, &meta, sizeof(meta));
-}
-
-const ObWakeupState *ob_store_get_wakeup(void) {
-  return &s_wakeup;
-}
-
-void ob_store_set_wakeup(int32_t wakeup_id, uint32_t target_epoch, bool is_timer, const char *label) {
-  s_wakeup.wakeup_id = wakeup_id;
-  s_wakeup.target_epoch = target_epoch;
-  s_wakeup.is_timer = is_timer ? 1 : 0;
-  s_wakeup.active = 1;
-  safe_copy(s_wakeup.label, sizeof(s_wakeup.label), label);
-  persist_write_data(OB_PERSIST_WAKEUP_KEY, &s_wakeup, sizeof(s_wakeup));
-}
-
-void ob_store_clear_wakeup(void) {
-  s_wakeup.active = 0;
-  s_wakeup.wakeup_id = -1;
-  persist_write_data(OB_PERSIST_WAKEUP_KEY, &s_wakeup, sizeof(s_wakeup));
 }

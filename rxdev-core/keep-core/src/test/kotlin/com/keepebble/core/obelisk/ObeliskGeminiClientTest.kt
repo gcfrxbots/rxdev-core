@@ -63,6 +63,62 @@ class ObeliskGeminiClientTest {
     }
 
     @Test
+    fun `weather query attaches weatherSummary and stays on watch without opening phone`() = runTest {
+        val snapshot = ObeliskContextSnapshot(
+            nowFormatted = "2026-12-28 09:45",
+            homeLabel = "Home",
+            weatherSummary = "48F Partly cloudy. High 54F / Low 39F, 20% precip",
+            healthSummary = "last stress 32 (Low), resting HR 58 bpm",
+        )
+        val sel = ObeliskContextSelector.select("What's the weather?", emptyList(), snapshot)
+        assertEquals(snapshot.weatherSummary, sel.weatherSummary)
+        assertEquals(null, sel.healthSummary)
+
+        val modelJson = """
+            {
+              "reply": "48F and partly cloudy. High 54, low 39, 20% chance of rain.",
+              "phone_detail": "Detailed hourly forecast that is under 600 characters.",
+              "open_url": null,
+              "open_search": null,
+              "open_image_search": null,
+              "open_on_phone": false,
+              "actions": [],
+              "suggested_quest": null
+            }
+        """.trimIndent()
+        val wrapped = """{"outputs":[{"text":${kotlinx.serialization.json.JsonPrimitive(modelJson)}}]}"""
+        server.enqueue(MockResponse().setResponseCode(200).setBody(wrapped))
+
+        val client = ObeliskGeminiClient(
+            http = OkHttpClient(),
+            interactionsUrl = server.url("/interactions").toString(),
+            geminiBaseUrl = server.url("/generateContent").toString(),
+        )
+        val res = client.askObelisk("test-key", "What's the weather?", emptyList(), snapshot).getOrThrow()
+        assertEquals(false, res.openOnPhone)
+        assertTrue(res.watchReply.contains("48F"))
+    }
+
+    @Test
+    fun `long recipe request opens on phone and moderate phone_detail without flag stays on watch`() {
+        val client = ObeliskGeminiClient(
+            http = OkHttpClient(),
+            interactionsUrl = server.url("/interactions").toString(),
+            geminiBaseUrl = server.url("/generateContent").toString(),
+        )
+        val recipe = client.parseResponse(
+            """{"reply":"Opened Beef Wellington recipe on your phone.","open_on_phone":true,"phone_detail":"Ingredients and steps..."}""",
+        )
+        assertTrue(recipe.openOnPhone)
+
+        val midDetail = "A".repeat(350)
+        val concise = client.parseResponse(
+            """{"reply":"Short watch answer.","phone_detail":"$midDetail"}""",
+        )
+        assertEquals(false, concise.openOnPhone)
+    }
+
+    @Test
     fun `askObelisk parses reply actions handoff and suggested quest`() = runTest {
         val modelJson = """
             {
