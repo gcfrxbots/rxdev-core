@@ -42,3 +42,7 @@ healthlog-app/build/
 healthlog-app/node_modules/
 healthlog-app/.waf*
 healthlog-app/.lock-waf*
+obelisk-app/build/
+obelisk-app/node_modules/
+obelisk-app/.waf*
+obelisk-app/.lock-waf*

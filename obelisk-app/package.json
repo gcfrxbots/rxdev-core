@@ -1,0 +1,53 @@
+{
+  "name": "obelisk",
+  "author": "RxDev",
+  "version": "1.0.0",
+  "keywords": [
+    "obelisk",
+    "gemini",
+    "ai",
+    "voice",
+    "assistant",
+    "rxdev"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Obelisk",
+    "uuid": "d49f7365-cf82-4e1f-ab03-6c3f8e2a7006",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": [
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "companionApp": {
+      "android": {
+        "url": "https://github.com/gcfrxbots/rxdev-core/releases/latest",
+        "apps": [
+          {
+            "package": "com.keepebble.companion"
+          }
+        ]
+      }
+    },
+    "messageKeys": [],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}

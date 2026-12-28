@@ -5,7 +5,8 @@ param(
     [string]$KeepebbleNotes = "Keepebble watchapp release",
     [string]$ShutterbeamNotes = "Shutterbeam watchapp release",
     [string]$LaunchpadNotes = "Launchpad 3-button quick launcher watchapp",
-    [string]$HealthLogNotes = "HealthLog VitalGauge-style stress, heart rate & activity tracker"
+    [string]$HealthLogNotes = "HealthLog VitalGauge-style stress, heart rate & activity tracker",
+    [string]$ObeliskNotes = "Obelisk voice-first Gemini AI assistant for Pebble"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,24 +30,28 @@ $keepebblePbwSource = Get-NewestPbw (Join-Path $repoRoot "keepebble-app\build")
 $shutterbeamPbwSource = Get-NewestPbw (Join-Path $repoRoot "shutterbeam-app\build")
 $launchpadPbwSource = Get-NewestPbw (Join-Path $repoRoot "launchpad-app\build")
 $healthlogPbwSource = Get-NewestPbw (Join-Path $repoRoot "healthlog-app\build")
+$obeliskPbwSource = Get-NewestPbw (Join-Path $repoRoot "obelisk-app\build")
 
 $coreGradlePath = Join-Path $repoRoot "rxdev-core\app\build.gradle.kts"
 $keepebblePkgPath = Join-Path $repoRoot "keepebble-app\package.json"
 $shutterbeamPkgPath = Join-Path $repoRoot "shutterbeam-app\package.json"
 $launchpadPkgPath = Join-Path $repoRoot "launchpad-app\package.json"
 $healthlogPkgPath = Join-Path $repoRoot "healthlog-app\package.json"
+$obeliskPkgPath = Join-Path $repoRoot "obelisk-app\package.json"
 
 $coreDest = Join-Path $releasesDir "rxdev-core.apk"
 $keepebbleDest = Join-Path $releasesDir "keepebble.pbw"
 $shutterbeamDest = Join-Path $releasesDir "shutterbeam.pbw"
 $launchpadDest = Join-Path $releasesDir "launchpad.pbw"
 $healthlogDest = Join-Path $releasesDir "healthlog.pbw"
+$obeliskDest = Join-Path $releasesDir "obelisk.pbw"
 
 if (Test-Path $coreApkSource) { Copy-Item -Path $coreApkSource -Destination $coreDest -Force }
 if ($keepebblePbwSource -and (Test-Path $keepebblePbwSource)) { Copy-Item -Path $keepebblePbwSource -Destination $keepebbleDest -Force }
 if ($shutterbeamPbwSource -and (Test-Path $shutterbeamPbwSource)) { Copy-Item -Path $shutterbeamPbwSource -Destination $shutterbeamDest -Force }
 if ($launchpadPbwSource -and (Test-Path $launchpadPbwSource)) { Copy-Item -Path $launchpadPbwSource -Destination $launchpadDest -Force }
 if ($healthlogPbwSource -and (Test-Path $healthlogPbwSource)) { Copy-Item -Path $healthlogPbwSource -Destination $healthlogDest -Force }
+if ($obeliskPbwSource -and (Test-Path $obeliskPbwSource)) { Copy-Item -Path $obeliskPbwSource -Destination $obeliskDest -Force }
 
 function Get-GradleVersion([string]$path) {
     $text = Get-Content -Path $path -Raw
@@ -71,12 +76,14 @@ $keepebblePkg = Get-Content -Path $keepebblePkgPath -Raw | ConvertFrom-Json
 $shutterbeamPkg = Get-Content -Path $shutterbeamPkgPath -Raw | ConvertFrom-Json
 $launchpadPkg = Get-Content -Path $launchpadPkgPath -Raw | ConvertFrom-Json
 $healthlogPkg = Get-Content -Path $healthlogPkgPath -Raw | ConvertFrom-Json
+$obeliskPkg = Get-Content -Path $obeliskPkgPath -Raw | ConvertFrom-Json
 
 $coreMeta = Get-ArtifactMeta -filePath $coreDest -fileName "rxdev-core.apk"
 $keepebbleMeta = Get-ArtifactMeta -filePath $keepebbleDest -fileName "keepebble.pbw"
 $shutterbeamMeta = Get-ArtifactMeta -filePath $shutterbeamDest -fileName "shutterbeam.pbw"
 $launchpadMeta = Get-ArtifactMeta -filePath $launchpadDest -fileName "launchpad.pbw"
 $healthlogMeta = Get-ArtifactMeta -filePath $healthlogDest -fileName "healthlog.pbw"
+$obeliskMeta = Get-ArtifactMeta -filePath $obeliskDest -fileName "obelisk.pbw"
 
 $manifest = [ordered]@{
     schemaVersion = 1
@@ -141,6 +148,18 @@ $manifest = [ordered]@{
             sha256 = $healthlogMeta.sha256
             sizeBytes = $healthlogMeta.sizeBytes
             notes = $HealthLogNotes
+        },
+        [ordered]@{
+            id = "obelisk"
+            name = [string]$obeliskPkg.pebble.displayName
+            watchappUuid = [string]$obeliskPkg.pebble.uuid
+            version = [string]$obeliskPkg.version
+            platforms = @($obeliskPkg.pebble.targetPlatforms)
+            file = "obelisk.pbw"
+            downloadUrl = $obeliskMeta.downloadUrl
+            sha256 = $obeliskMeta.sha256
+            sizeBytes = $obeliskMeta.sizeBytes
+            notes = $ObeliskNotes
         }
     )
 }
@@ -156,3 +175,4 @@ Write-Host "  keepebble.pbw v$($keepebblePkg.version) sha256=$($keepebbleMeta.sh
 Write-Host "  shutterbeam.pbw v$($shutterbeamPkg.version) sha256=$($shutterbeamMeta.sha256)"
 Write-Host "  launchpad.pbw v$($launchpadPkg.version) sha256=$($launchpadMeta.sha256)"
 Write-Host "  healthlog.pbw v$($healthlogPkg.version) sha256=$($healthlogMeta.sha256)"
+Write-Host "  obelisk.pbw v$($obeliskPkg.version) sha256=$($obeliskMeta.sha256)"

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
@@ -120,6 +121,7 @@ import com.keepebble.companion.core.HealthLogModule
 import com.keepebble.companion.core.KeepebbleModule
 import com.keepebble.companion.core.LaunchpadModule
 import com.keepebble.companion.core.ModuleStatus
+import com.keepebble.companion.core.ObeliskModule
 import com.keepebble.companion.core.PairedBluetoothDevice
 import com.keepebble.companion.core.PebbleCoreRouter
 import com.keepebble.companion.core.PebbleModuleSummary
@@ -172,6 +174,7 @@ private enum class CoreRoute {
     SHUTTERBEAM,
     LAUNCHPAD,
     HEALTHLOG,
+    OBELISK,
     CLAIRVOYANCE,
     QUESTLOG,
     WATCH_CONNECTION,
@@ -180,24 +183,34 @@ private enum class CoreRoute {
 }
 
 class MainActivity : ComponentActivity() {
+    private var pendingRouteOverride by mutableStateOf<Pair<CoreRoute, Long?>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeepebbleApplication
         val initialRoute = when {
             intent?.getStringExtra(EXTRA_OPEN_ROUTE) == ROUTE_UPDATES -> CoreRoute.UPDATES
+            intent?.getStringExtra(EXTRA_OPEN_ROUTE) == ROUTE_OBELISK -> CoreRoute.OBELISK
             intent?.getStringExtra(QuestLogModule.EXTRA_ROUTE) == QuestLogModule.ROUTE_QUESTLOG -> CoreRoute.QUESTLOG
             else -> CoreRoute.DASHBOARD
+        }
+        val initialObeliskTurn = intent?.getLongExtra(EXTRA_OBELISK_TURN_ID, 0L)?.takeIf { it > 0L }
+        if (initialObeliskTurn != null) {
+            app.obeliskModule.setHighlightedTurn(initialObeliskTurn)
         }
 
         setContent {
             RxDevTheme {
                 RxDevCoreApp(
                     initialRoute = initialRoute,
+                    externalRouteOverride = pendingRouteOverride,
+                    onConsumeExternalRoute = { pendingRouteOverride = null },
                     router = app.pebbleCoreRouter,
                     repository = app.keepRepository,
                     shutterbeamModule = app.shutterbeamModule,
                     launchpadModule = app.launchpadModule,
                     healthLogModule = app.healthLogModule,
+                    obeliskModule = app.obeliskModule,
                     clairvoyanceModule = app.clairvoyanceModule,
                     questLogModule = app.questLogModule,
                     dispatcher = app.watchSyncDispatcher,
@@ -211,22 +224,34 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        when (intent.getStringExtra(EXTRA_OPEN_ROUTE)) {
+            ROUTE_UPDATES -> pendingRouteOverride = CoreRoute.UPDATES to null
+            ROUTE_OBELISK -> {
+                val turnId = intent.getLongExtra(EXTRA_OBELISK_TURN_ID, 0L).takeIf { it > 0L }
+                pendingRouteOverride = CoreRoute.OBELISK to turnId
+            }
+        }
     }
 
     companion object {
         const val EXTRA_OPEN_ROUTE = "open_route"
         const val ROUTE_UPDATES = "updates"
+        const val ROUTE_OBELISK = "obelisk"
+        const val EXTRA_OBELISK_TURN_ID = "obelisk_turn_id"
     }
 }
 
 @Composable
 private fun RxDevCoreApp(
     initialRoute: CoreRoute,
+    externalRouteOverride: Pair<CoreRoute, Long?>?,
+    onConsumeExternalRoute: () -> Unit,
     router: PebbleCoreRouter,
     repository: KeepRepository,
     shutterbeamModule: ShutterbeamModule,
     launchpadModule: LaunchpadModule,
     healthLogModule: HealthLogModule,
+    obeliskModule: ObeliskModule,
     clairvoyanceModule: ClairvoyanceModule,
     questLogModule: QuestLogModule,
     dispatcher: WatchSyncDispatcher,
@@ -237,6 +262,14 @@ private fun RxDevCoreApp(
     val scope = rememberCoroutineScope()
 
     var currentRoute by remember { mutableStateOf(initialRoute) }
+    LaunchedEffect(externalRouteOverride) {
+        val target = externalRouteOverride ?: return@LaunchedEffect
+        if (target.first == CoreRoute.OBELISK && target.second != null) {
+            obeliskModule.setHighlightedTurn(target.second)
+        }
+        currentRoute = target.first
+        onConsumeExternalRoute()
+    }
     BackHandler(enabled = currentRoute != CoreRoute.DASHBOARD) {
         currentRoute = CoreRoute.DASHBOARD
     }
@@ -247,6 +280,7 @@ private fun RxDevCoreApp(
     val shutterState by shutterbeamModule.uiState.collectAsStateWithLifecycle()
     val launchpadState by launchpadModule.uiState.collectAsStateWithLifecycle()
     val healthLogState by healthLogModule.uiState.collectAsStateWithLifecycle()
+    val obeliskState by obeliskModule.uiState.collectAsStateWithLifecycle()
     val clairvoyanceState by clairvoyanceModule.uiState.collectAsStateWithLifecycle()
     val questLogState by questLogModule.uiState.collectAsStateWithLifecycle()
     val a11yConnected by RxShutterAccessibilityService.isConnected.collectAsStateWithLifecycle()
@@ -343,6 +377,7 @@ private fun RxDevCoreApp(
             questLogModule.updateSettings { it.copy(smsContextEnabled = true) }
         }
         questLogModule.refreshStateFromPrefs()
+        obeliskModule.refreshStatusAndPrewarm()
     }
 
     val contactsPermLauncher = rememberLauncherForActivityResult(
@@ -352,6 +387,13 @@ private fun RxDevCoreApp(
             questLogModule.updateSettings { it.copy(contactsContextEnabled = true) }
         }
         questLogModule.refreshStateFromPrefs()
+        obeliskModule.refreshStatusAndPrewarm()
+    }
+
+    val writeCalendarPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        obeliskModule.refreshStatusAndPrewarm()
     }
 
     var emailInput by remember { mutableStateOf(uiState.email.orEmpty()) }
@@ -430,6 +472,7 @@ private fun RxDevCoreApp(
     val shutterSummary = modules.firstOrNull { it.id == ShutterbeamModule.MODULE_ID }
     val launchpadSummary = modules.firstOrNull { it.id == LaunchpadModule.MODULE_ID }
     val healthLogSummary = modules.firstOrNull { it.id == HealthLogModule.MODULE_ID }
+    val obeliskSummary = modules.firstOrNull { it.id == ObeliskModule.MODULE_ID }
     val clairvoyanceSummary = modules.firstOrNull { it.id == ClairvoyanceModule.MODULE_ID }
     val questLogSummary = modules.firstOrNull { it.id == QuestLogModule.MODULE_ID }
 
@@ -437,6 +480,7 @@ private fun RxDevCoreApp(
         val devOnlyRoute = currentRoute in setOf(
             CoreRoute.SHUTTERBEAM,
             CoreRoute.HEALTHLOG,
+            CoreRoute.OBELISK,
             CoreRoute.CLAIRVOYANCE,
             CoreRoute.QUESTLOG,
         )
@@ -480,6 +524,7 @@ private fun RxDevCoreApp(
                         ShutterbeamModule.MODULE_ID -> currentRoute = CoreRoute.SHUTTERBEAM
                         LaunchpadModule.MODULE_ID -> currentRoute = CoreRoute.LAUNCHPAD
                         HealthLogModule.MODULE_ID -> currentRoute = CoreRoute.HEALTHLOG
+                        ObeliskModule.MODULE_ID -> currentRoute = CoreRoute.OBELISK
                         ClairvoyanceModule.MODULE_ID -> currentRoute = CoreRoute.CLAIRVOYANCE
                         QuestLogModule.MODULE_ID -> currentRoute = CoreRoute.QUESTLOG
                     }
@@ -707,6 +752,22 @@ private fun RxDevCoreApp(
                 onCooldownChange = { mins -> healthLogModule.setHrvScanCooldownMin(mins) },
                 onPushConfig = { scope.launch { healthLogModule.pushConfigToWatch() } },
                 onLaunchWatchapp = { scope.launch { healthLogModule.launchWatchapp() } },
+            )
+        }
+
+        CoreRoute.OBELISK -> {
+            ObeliskScreen(
+                summary = obeliskSummary,
+                state = obeliskState,
+                onBack = { currentRoute = CoreRoute.DASHBOARD },
+                onUpdateSettings = { tx -> obeliskModule.updateSettings(tx) },
+                onLaunchWatchapp = { scope.launch { obeliskModule.launchWatchapp() } },
+                onPrewarmContext = { obeliskModule.refreshStatusAndPrewarm() },
+                onSubmitPrompt = { q -> obeliskModule.submitPhonePrompt(q) },
+                onClearHistory = { obeliskModule.clearHistory() },
+                onRequestWriteCalendar = { writeCalendarPermLauncher.launch(Manifest.permission.WRITE_CALENDAR) },
+                onRequestSmsPerm = { smsPermLauncher.launch(Manifest.permission.READ_SMS) },
+                onRequestContactsPerm = { contactsPermLauncher.launch(Manifest.permission.READ_CONTACTS) },
             )
         }
 
@@ -1558,6 +1619,7 @@ private fun ModuleMenuCard(
                         KeepebbleModule.MODULE_ID -> Icons.Default.Lightbulb
                         ShutterbeamModule.MODULE_ID -> Icons.Default.CameraAlt
                         HealthLogModule.MODULE_ID -> Icons.Default.Favorite
+                        ObeliskModule.MODULE_ID -> Icons.Default.AutoAwesome
                         ClairvoyanceModule.MODULE_ID -> Icons.Default.Explore
                         QuestLogModule.MODULE_ID -> Icons.Default.FormatListBulleted
                         else -> Icons.Default.Extension

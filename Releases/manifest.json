@@ -2,15 +2,15 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-27T23:33:46Z",
+    "updatedAtUtc":  "2026-12-28T04:22:06Z",
     "core":  {
-                 "versionCode":  64,
-                 "versionName":  "2.4.1",
+                 "versionCode":  65,
+                 "versionName":  "2.5.0",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "1245b0f56bc3967ec6538cbbf0ec4dc44dbfe06dbab3d30a662459b0b953082e",
-                 "sizeBytes":  13200942,
-                 "notes":  "Fix Google Keep Sign-In when email is not pre-filled; capture email \u0026 poll oauth_token cookie in WebView; show signing-in/error feedback on Dashboard hub"
+                 "sha256":  "80f206989896ed5d2199ea4a688923d8e128678d3b360bc46a83dffa34319780",
+                 "sizeBytes":  13299398,
+                 "notes":  "Add Obelisk voice-first Gemini AI assistant module, fast-path device/watch actions, Clairvoyance 30s quest prompts \u0026 Android handoff"
              },
     "companionApps":  [
 
@@ -87,6 +87,25 @@
                           "sha256":  "4b21dc37cf9c9c13b6975694f2e1deec6651a5f7fcbf095f2199d9e444764d65",
                           "sizeBytes":  255689,
                           "notes":  "HealthLog VitalGauge-style stress, heart rate \u0026 activity tracker"
+                      },
+                      {
+                          "id":  "obelisk",
+                          "name":  "Obelisk",
+                          "watchappUuid":  "d49f7365-cf82-4e1f-ab03-6c3f8e2a7006",
+                          "version":  "1.0.0",
+                          "platforms":  [
+                                            "basalt",
+                                            "chalk",
+                                            "diorite",
+                                            "emery",
+                                            "flint",
+                                            "gabbro"
+                                        ],
+                          "file":  "obelisk.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/obelisk.pbw",
+                          "sha256":  "27608d8097666a537a21fe09d7bab0943e8ea46b15fc84c8cdeca70924302816",
+                          "sizeBytes":  99772,
+                          "notes":  "New Obelisk v1.0.0: dark teal floating diamond assistant, carved stone inscriptions, follow-ups, history, native timer/alarm wakeups"
                       }
                   ]
 }
