@@ -19,6 +19,7 @@ object RxDevSettingsPusher {
     const val CLAIRVOYANCE_PKG = "com.rxdev.clairvoyance"
     private const val CLAIRVOYANCE_RECEIVER = "com.rxdev.clairvoyance.ClairvoyanceSettingsReceiver"
     private const val ACTION_CLAIRVOYANCE_APPLY_SETTINGS = "com.rxdev.clairvoyance.ACTION_APPLY_SETTINGS"
+    private const val ACTION_CLAIRVOYANCE_SUGGEST_QUEST = "com.rxdev.clairvoyance.ACTION_SUGGEST_QUEST"
     private val TOKEN_ENTRIES = listOf(
         "gemini" to "Gemini",
         "gmail" to "Gmail",
@@ -115,5 +116,48 @@ object RxDevSettingsPusher {
     ): Int {
         val res = syncToClairvoyanceDetailed(context, credentialStore, questLogPrefs, clairvoyancePrefs)
         return if (!res.installed || !res.signatureOk) -1 else res.tokenCount
+    }
+
+    fun suggestQuestToClairvoyance(
+        context: Context,
+        title: String,
+        reason: String = "",
+        dueLabel: String = "",
+        dueEpochMs: Long? = null,
+        importance: Int = 2,
+        kind: String = "HOME",
+        locationLabel: String = "",
+        locationCategory: String = "",
+        needsLocationPrompt: Boolean = false,
+        locationPromptQuestion: String = "",
+        queries: List<String> = emptyList(),
+    ): Boolean {
+        val pm = context.packageManager
+        val installed = runCatching { pm.getPackageInfo(CLAIRVOYANCE_PKG, 0) }.isSuccess
+        if (!installed) return false
+        val sigMatch = pm.checkSignatures(context.packageName, CLAIRVOYANCE_PKG) == PackageManager.SIGNATURE_MATCH
+        if (!sigMatch) {
+            Log.w("RxDevSettingsPusher", "Signature mismatch with $CLAIRVOYANCE_PKG; quest broadcast blocked")
+            return false
+        }
+        val intent = Intent(ACTION_CLAIRVOYANCE_SUGGEST_QUEST).apply {
+            setClassName(CLAIRVOYANCE_PKG, CLAIRVOYANCE_RECEIVER)
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            putExtra("title", title)
+            putExtra("reason", reason)
+            putExtra("due_label", dueLabel)
+            if (dueEpochMs != null && dueEpochMs > 0L) {
+                putExtra("due_epoch_ms", dueEpochMs)
+            }
+            putExtra("importance", importance.coerceIn(1, 5))
+            putExtra("kind", kind)
+            putExtra("location_label", locationLabel)
+            putExtra("location_category", locationCategory)
+            putExtra("needs_location_prompt", needsLocationPrompt)
+            putExtra("location_prompt_question", locationPromptQuestion)
+            putStringArrayListExtra("queries", ArrayList(queries))
+        }
+        context.sendBroadcast(intent)
+        return true
     }
 }

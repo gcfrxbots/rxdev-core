@@ -33,7 +33,7 @@ static int8_t s_launch_slot = -1;   // actual 0..8 slot being launched
 static uint8_t s_launch_icon = 0;
 static bool s_launch_sent = false;
 static char s_launch_name[MAX_NAME_BYTES + 1];
-static char s_error_msg[36];
+static char s_error_msg[44];
 
 static uint8_t s_intro_tick = 0;
 static uint8_t s_pop_tick = POP_TICKS;
@@ -118,6 +118,7 @@ static void draw_category_diamond(GContext *ctx, int16_t cx, int16_t cy,
 
 // Fast 2x2 ordered dither matching Clairvoyance's warm parchment (#F7E5CA / #FFEAD4)
 static void fill_parchment(GContext *ctx, GRect r) {
+#ifdef PBL_COLOR
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) {
     graphics_context_set_fill_color(ctx, GColorWhite);
@@ -163,6 +164,10 @@ static void fill_parchment(GContext *ctx, GRect r) {
     }
   }
   graphics_release_frame_buffer(ctx, fb);
+#else
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, r, 0, GCornerNone);
+#endif
 }
 
 static void stop_launch_timer(void) {
@@ -182,22 +187,59 @@ static void stop_anim_timer(void) {
 static void kick_anim(void);
 
 // Right-to-left layout: nth 0 (1x press) sits closest to the right watch button.
-static int16_t slot_center_x(uint8_t active_idx, uint8_t active_count, int16_t usable_w) {
-  if (active_count <= 1) return (int16_t)(usable_w / 2);
+static int16_t slot_center_x_ex(uint8_t active_idx, uint8_t active_count, int16_t start_x, int16_t span_w) {
+  if (active_count <= 1) return (int16_t)(start_x + span_w / 2);
   if (active_count == 2) {
-    return (active_idx == 0) ? (int16_t)((usable_w * 68) / 100) : (int16_t)((usable_w * 32) / 100);
+    return (active_idx == 0)
+        ? (int16_t)(start_x + (span_w * 68) / 100)
+        : (int16_t)(start_x + (span_w * 32) / 100);
   }
   int16_t rtl_idx = (int16_t)(2 - active_idx);
-  return (int16_t)(((rtl_idx * 2 + 1) * usable_w) / 6);
+  return (int16_t)(start_x + ((rtl_idx * 2 + 1) * span_w) / 6);
+}
+
+static int16_t slot_center_x(uint8_t active_idx, uint8_t active_count, int16_t usable_w) {
+  return slot_center_x_ex(active_idx, active_count, 0, usable_w);
 }
 
 static void row_bounds(int16_t full_h, uint8_t row, int16_t *out_y0, int16_t *out_h) {
+#ifdef PBL_ROUND
+  int16_t pad_y = (full_h >= 240) ? 18 : 14;
+  int16_t avail = (int16_t)(full_h - pad_y * 2);
+  int16_t base_h = (int16_t)(avail / 3);
+  int16_t rem = (int16_t)(avail - base_h * 3);
+  int16_t y0 = (int16_t)(pad_y + row * base_h + (row < rem ? row : rem));
+  int16_t h = (int16_t)(base_h + (row < rem ? 1 : 0));
+#else
   int16_t base_h = (int16_t)(full_h / 3);
   int16_t rem = (int16_t)(full_h - base_h * 3);
   int16_t y0 = (int16_t)(row * base_h + (row < rem ? row : rem));
   int16_t h = (int16_t)(base_h + (row < rem ? 1 : 0));
+#endif
   if (out_y0) *out_y0 = y0;
   if (out_h) *out_h = h;
+}
+
+static int16_t round_row_left_pad(int16_t w, uint8_t row) {
+#ifdef PBL_ROUND
+  if (row == 1) return (w >= 240) ? 14 : 10;
+  return (w >= 240) ? 44 : 30;
+#else
+  (void)w;
+  (void)row;
+  return 0;
+#endif
+}
+
+static int16_t round_row_right_pad(int16_t w, uint8_t row) {
+#ifdef PBL_ROUND
+  if (row == 1) return (w >= 240) ? 14 : 10;
+  return (w >= 240) ? 44 : 30;
+#else
+  (void)w;
+  (void)row;
+  return 0;
+#endif
 }
 
 static void play_micro_tick(void) {
@@ -303,11 +345,17 @@ static void anim_cb(void *ctx) {
     } else {
       s_wait_after_launch++;
       if (s_wait_after_launch >= LAUNCH_WAIT_TO) {
-        s_mode = ModeGrid;
-        s_sel_row = -1;
+        strncpy(s_error_msg,
+                connection_service_peek_pebble_app_connection()
+                    ? "Install & open RxDev Core\non Android"
+                    : "Phone disconnected",
+                sizeof(s_error_msg) - 1);
+        s_error_msg[sizeof(s_error_msg) - 1] = '\0';
+        s_mode = ModeError;
         s_launch_tick = 0;
         s_launch_sent = false;
         s_wait_after_launch = 0;
+        vibes_short_pulse();
       } else {
         keep = true;
       }
@@ -367,11 +415,16 @@ static void select_row_slot(uint8_t row, int8_t forced_nth) {
   kick_anim();
 }
 
-static int16_t grid_idle_r(uint8_t size_pct) {
+static int16_t grid_idle_r_for_h(uint8_t size_pct, int16_t screen_h) {
   int32_t pct = size_pct;
   if (pct < ICON_SIZE_MIN_PCT) pct = ICON_SIZE_MIN_PCT;
   if (pct > ICON_SIZE_MAX_PCT) pct = ICON_SIZE_MAX_PCT;
-  return (int16_t)(13 + (((pct - 75) * 11) + 37) / 75);
+  int16_t base = (int16_t)(13 + (((pct - 75) * 11) + 37) / 75);
+  int16_t scaled = (int16_t)((base * screen_h) / 228);
+  int16_t max_r = (screen_h <= 180) ? 16 : (screen_h >= 245 ? 25 : 23);
+  if (scaled < 9) scaled = 9;
+  if (scaled > max_r) scaled = max_r;
+  return scaled;
 }
 
 static void draw_grid(GContext *ctx, GRect b) {
@@ -379,22 +432,35 @@ static void draw_grid(GContext *ctx, GRect b) {
   const LaunchpadTheme *th = &st->theme;
   int16_t w = b.size.w;
   int16_t h = b.size.h;
+#ifdef PBL_ROUND
+  int16_t rail_x = w;
+  int16_t usable_w = w;
+#else
   int16_t rail_x = (int16_t)(w - RAIL_W);
   int16_t usable_w = (int16_t)(rail_x - 6);
+#endif
   uint16_t delay_ms = (st->launch_delay_ms > 0) ? st->launch_delay_ms : LAUNCH_DELAY_MS;
-  int16_t idle_base = grid_idle_r(st->icon_size_pct);
+  int16_t idle_base = grid_idle_r_for_h(st->icon_size_pct, h);
 
   // Exact RxDev / Clairvoyance warm parchment dither background
   fill_parchment(ctx, b);
 
+#ifndef PBL_ROUND
   // Persistent right-side accent rail
   graphics_context_set_fill_color(ctx, th->accent);
   graphics_fill_rect(ctx, GRect(rail_x, 0, RAIL_W, h), 0, GCornerNone);
+#endif
 
   // Row divider hairlines + up to 3 cute button-aligned icons per row (right-to-left)
   for (uint8_t row = 0; row < 3; row++) {
     int16_t ry = 0, rh = 0;
     row_bounds(h, row, &ry, &rh);
+    int16_t lpad = round_row_left_pad(w, row);
+    int16_t rpad = round_row_right_pad(w, row);
+    int16_t row_x0 = lpad;
+    int16_t row_x1 = (int16_t)(rail_x - rpad);
+    int16_t row_span = (int16_t)(row_x1 - row_x0 - 4);
+    if (row_span < 40) row_span = 40;
 
     // Integrated top-of-category header: diamond pip + obsidian label + right-rail hairline
     int16_t mid_y = (int16_t)(ry + (rh * 56) / 100);
@@ -406,17 +472,18 @@ static void draw_grid(GContext *ctx, GRect b) {
       GFont cat_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
       int16_t hy = (int16_t)(ry + 6);
       int16_t pip_r = row_active ? 4 : 3;
-      draw_category_diamond(ctx, 12, hy, pip_r, th->accent, th->fg);
+      int16_t hdr_x = (int16_t)(row_x0 + 12);
+      draw_category_diamond(ctx, hdr_x, hy, pip_r, th->accent, th->fg);
       graphics_context_set_text_color(ctx, th->fg);
       graphics_draw_text(ctx, cat, cat_font,
-                         GRect(19, (int16_t)(ry - 2), (int16_t)(usable_w - 22), 16),
+                         GRect(hdr_x + 7, (int16_t)(ry - 2), (int16_t)(row_span - 22), 16),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       GSize sz = graphics_text_layout_get_content_size(
           cat, cat_font,
-          GRect(0, 0, (int16_t)(usable_w - 22), 16),
+          GRect(0, 0, (int16_t)(row_span - 22), 16),
           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-      int16_t line_x0 = (int16_t)(19 + sz.w + 6);
-      int16_t line_x1 = (int16_t)(rail_x - 8);
+      int16_t line_x0 = (int16_t)(hdr_x + 7 + sz.w + 6);
+      int16_t line_x1 = (int16_t)(row_x1 - 8);
       if (line_x0 < line_x1 && row_intro >= 0) {
         int16_t draw_x0 = line_x0;
         if (row_intro < 6) {
@@ -438,14 +505,16 @@ static void draw_grid(GContext *ctx, GRect b) {
     } else if (row > 0) {
       graphics_context_set_stroke_color(ctx, th->muted);
       graphics_context_set_stroke_width(ctx, 1);
-      graphics_draw_line(ctx, GPoint(8, ry), GPoint((int16_t)(rail_x - 8), ry));
+      graphics_draw_line(ctx, GPoint(row_x0 + 8, ry), GPoint((int16_t)(row_x1 - 8), ry));
     }
 
+#ifndef PBL_ROUND
     // Subtle button alignment notch on right rail
     if (!row_active) {
       graphics_context_set_fill_color(ctx, th->accent_fg);
       graphics_fill_rect(ctx, GRect(rail_x + 3, mid_y - 4, 4, 8), 2, GCornersAll);
     }
+#endif
 
     int16_t wiggle_dx = 0;
     if (s_empty_wiggle_row == (int8_t)row && s_empty_wiggle_tick > 0) {
@@ -454,7 +523,7 @@ static void draw_grid(GContext *ctx, GRect b) {
 
     uint8_t active_cnt = store_row_count(row);
     if (active_cnt == 0) {
-      int16_t px = (int16_t)(usable_w / 2 + wiggle_dx);
+      int16_t px = (int16_t)(row_x0 + row_span / 2 + wiggle_dx);
       graphics_context_set_fill_color(ctx, GColorWhite);
       graphics_fill_rect(ctx, GRect(px - 24, mid_y - 12, 48, 24), 6, GCornersAll);
       graphics_context_set_stroke_color(ctx, th->muted);
@@ -467,12 +536,12 @@ static void draw_grid(GContext *ctx, GRect b) {
       continue;
     }
 
-    int16_t icon_cy = row_active ? (int16_t)(ry + 34) : mid_y;
+    int16_t icon_cy = row_active ? (int16_t)(ry + (rh * 45) / 100) : mid_y;
     for (uint8_t nth = 0; nth < active_cnt; nth++) {
       int8_t slot_idx = store_row_nth_slot(row, nth);
       if (slot_idx < 0) continue;
       const LaunchpadSlot *slot = &st->slots[slot_idx];
-      int16_t ix = (int16_t)(slot_center_x(nth, active_cnt, usable_w) + wiggle_dx);
+      int16_t ix = (int16_t)(slot_center_x_ex(nth, active_cnt, row_x0, row_span) + wiggle_dx);
       bool is_sel = (row_active && s_sel_nth == nth);
 
       // Staggered right-to-left intro wake-up curve per icon (nth 0 wakes up first!)
@@ -546,17 +615,17 @@ static void draw_grid(GContext *ctx, GRect b) {
         int16_t label_y = (int16_t)(ry + rh - 22);
         graphics_context_set_text_color(ctx, th->fg);
         graphics_draw_text(ctx, slot->name, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                           GRect(8 + slide_dx, label_y, usable_w - 8, 17),
+                           GRect(row_x0 + 6 + slide_dx, label_y, row_span - 4, 17),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
         // Solid hard-edged right-to-left countdown fuse bar scaled to launch_delay_ms
-        int16_t bar_max_w = (int16_t)(rail_x - 16);
+        int16_t bar_max_w = (int16_t)(row_span - 12);
         int16_t bar_w = (int16_t)(((int32_t)s_countdown_ms * bar_max_w) / delay_ms);
         if (bar_w > bar_max_w) bar_w = bar_max_w;
         int16_t bar_y = (int16_t)(ry + rh - 4);
-        int16_t bar_right = (int16_t)(rail_x - 8);
+        int16_t bar_right = (int16_t)(row_x0 + 6 + bar_max_w);
         graphics_context_set_fill_color(ctx, th->muted);
-        graphics_fill_rect(ctx, GRect(8, bar_y, bar_max_w, 3), 0, GCornerNone);
+        graphics_fill_rect(ctx, GRect(row_x0 + 6, bar_y, bar_max_w, 3), 0, GCornerNone);
         if (bar_w > 0) {
           graphics_context_set_fill_color(ctx, th->accent);
           graphics_fill_rect(ctx, GRect((int16_t)(bar_right - bar_w), bar_y, bar_w, 3), 0, GCornerNone);
@@ -569,6 +638,7 @@ static void draw_grid(GContext *ctx, GRect b) {
     }
   }
 
+#ifndef PBL_ROUND
   // Sliding persistent accent anchor notch on right rail for active row
   if (s_sel_row >= 0) {
     int16_t ny = (s_rail_y >= 0) ? s_rail_y : (h / 2);
@@ -578,6 +648,9 @@ static void draw_grid(GContext *ctx, GRect b) {
     graphics_context_set_fill_color(ctx, th->accent_fg);
     graphics_fill_rect(ctx, GRect(rail_x, ny - 7, 5, 14), 2, GCornersAll);
   }
+#else
+  (void)usable_w;
+#endif
 }
 
 static void draw_swoosh_arc(GContext *ctx, int16_t x0, int16_t y0,
@@ -824,21 +897,28 @@ static void draw_launching(GContext *ctx, GRect b) {
 static void draw_error(GContext *ctx, GRect b) {
   const LaunchpadTheme *th = &store_get()->theme;
   draw_grid(ctx, b);
-  GRect card = GRect(18, b.size.h / 2 - 42, b.size.w - 36, 84);
+  int16_t pad_x = (b.size.w <= 150) ? 8 : PBL_IF_ROUND_ELSE(22, 16);
+  int16_t card_h = (b.size.h <= 170) ? 94 : 102;
+  GRect card = GRect(pad_x, b.size.h / 2 - card_h / 2, b.size.w - pad_x * 2, card_h);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, card, 8, GCornersAll);
   graphics_context_set_stroke_color(ctx, th->accent);
   graphics_context_set_stroke_width(ctx, 3);
   graphics_draw_round_rect(ctx, card, 8);
+  graphics_context_set_text_color(ctx, th->accent);
+  graphics_draw_text(ctx, "RxDev Core Needed",
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(card.origin.x + 6, card.origin.y + 8, card.size.w - 12, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_context_set_text_color(ctx, th->fg);
   graphics_draw_text(ctx, s_error_msg[0] ? s_error_msg : "Open RxDev Core",
-                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(card.origin.x + 8, card.origin.y + 14, card.size.w - 16, 42),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(card.origin.x + 6, card.origin.y + 28, card.size.w - 12, 40),
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
   graphics_context_set_text_color(ctx, th->muted);
   graphics_draw_text(ctx, "Press button to retry",
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(card.origin.x + 8, card.origin.y + 56, card.size.w - 16, 18),
+                     GRect(card.origin.x + 6, card.origin.y + card_h - 24, card.size.w - 12, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
@@ -883,7 +963,16 @@ static void click_config(void *ctx) {
   window_single_click_subscribe(BUTTON_ID_BACK, back_click);
 }
 
-#ifdef PBL_PLATFORM_EMERY
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wexpansion-to-defined"
+#if PBL_API_EXISTS(touch_service_subscribe)
+#define LP_HAS_TOUCH 1
+#else
+#define LP_HAS_TOUCH 0
+#endif
+#pragma GCC diagnostic pop
+
+#if LP_HAS_TOUCH
 static void touch_handler(const TouchEvent *ev, void *ctx) {
   (void)ctx;
   if (!ev || ev->type != TouchEvent_Liftoff || !s_layer) return;
@@ -895,11 +984,17 @@ static void touch_handler(const TouchEvent *ev, void *ctx) {
     select_row_slot(row, -1);
     return;
   }
-  int16_t usable_w = (int16_t)(b.size.w - RAIL_W - 6);
+  int16_t lpad = round_row_left_pad(b.size.w, row);
+  int16_t rpad = round_row_right_pad(b.size.w, row);
+#ifdef PBL_ROUND
+  int16_t span_w = (int16_t)(b.size.w - lpad - rpad - 4);
+#else
+  int16_t span_w = (int16_t)(b.size.w - RAIL_W - 6 - lpad - rpad);
+#endif
   int8_t best = 0;
   int16_t best_d = 9999;
   for (uint8_t nth = 0; nth < cnt; nth++) {
-    int16_t dx = (int16_t)(ev->x - slot_center_x(nth, cnt, usable_w));
+    int16_t dx = (int16_t)(ev->x - slot_center_x_ex(nth, cnt, lpad, span_w));
     if (dx < 0) dx = -dx;
     if (dx < best_d) {
       best_d = dx;
@@ -936,7 +1031,7 @@ static void win_load(Window *w) {
   layer_add_child(root, s_layer);
   s_intro_tick = 0;
   kick_anim();
-#ifdef PBL_PLATFORM_EMERY
+#if LP_HAS_TOUCH
   touch_service_subscribe(touch_handler, NULL);
 #endif
 }
@@ -945,7 +1040,7 @@ static void win_unload(Window *w) {
   (void)w;
   stop_launch_timer();
   stop_anim_timer();
-#ifdef PBL_PLATFORM_EMERY
+#if LP_HAS_TOUCH
   touch_service_unsubscribe();
 #endif
   if (s_layer) {

@@ -9,10 +9,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +25,7 @@ import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -31,6 +35,8 @@ import android.widget.TextView
 import com.keepebble.companion.clairvoyance.ClairvoyanceNavNotificationService
 import com.keepebble.companion.clairvoyance.MapsNavigationTracker
 import com.keepebble.core.clairvoyance.MapsNavigationParser
+import com.keepebble.core.shutterbeam.PhoneOrientation
+import com.keepebble.core.shutterbeam.ShutterbeamOrientationTransform
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -440,6 +446,7 @@ class RxShutterAccessibilityService : AccessibilityService() {
         targetHeight: Int,
         cropTopFrac: Float,
         cropBottomFrac: Float,
+        phoneOrientation: PhoneOrientation = PhoneOrientation.PORTRAIT,
     ): IntArray? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return null
@@ -469,6 +476,7 @@ class RxShutterAccessibilityService : AccessibilityService() {
                                         targetHeight = targetHeight,
                                         cropTopFrac = cropTopFrac,
                                         cropBottomFrac = cropBottomFrac,
+                                        phoneOrientation = phoneOrientation,
                                     )
                                 } else {
                                     null
@@ -502,14 +510,16 @@ class RxShutterAccessibilityService : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility")
     fun showCalibrationOverlay(
         bannerText: String = "Tap the stock camera's Shutter button to save coordinates",
+        showShutterReticle: Boolean = true,
         onPicked: (isLandscape: Boolean, xFrac: Float, yFrac: Float) -> Unit,
     ) {
         mainHandler.post {
             removeCalibrationOverlay()
             val wm = getSystemService(WindowManager::class.java) ?: return@post
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
 
             val overlay = FrameLayout(this).apply {
-                setBackgroundColor(Color.argb(150, 26, 26, 26))
+                setBackgroundColor(Color.argb(120, 20, 20, 20))
             }
 
             val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -517,47 +527,58 @@ class RxShutterAccessibilityService : AccessibilityService() {
                 style = Paint.Style.STROKE
                 strokeWidth = 5f
             }
-            val gridView = object : View(this) {
-                override fun onDraw(canvas: Canvas) {
-                    super.onDraw(canvas)
-                    val cx = width / 2f
-                    val cy = height * 0.85f
-                    canvas.drawCircle(cx, cy, 42f, guidePaint)
-                    canvas.drawLine(cx - 60f, cy, cx + 60f, cy, guidePaint)
-                    canvas.drawLine(cx, cy - 60f, cx, cy + 60f, guidePaint)
+            if (showShutterReticle) {
+                val gridView = object : View(this) {
+                    override fun onDraw(canvas: Canvas) {
+                        super.onDraw(canvas)
+                        val cx = width / 2f
+                        val cy = height * 0.85f
+                        canvas.drawCircle(cx, cy, 42f, guidePaint)
+                        canvas.drawLine(cx - 60f, cy, cx + 60f, cy, guidePaint)
+                        canvas.drawLine(cx, cy - 60f, cx, cy + 60f, guidePaint)
+                    }
                 }
+                overlay.addView(
+                    gridView,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    ),
+                )
             }
-            overlay.addView(
-                gridView,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
 
+            val pillBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(Color.parseColor("#D9A52929"))
+                setStroke((2f * density).toInt().coerceAtLeast(2), Color.WHITE)
+            }
             val banner = TextView(this).apply {
                 text = bannerText
                 setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#A52929"))
+                background = pillBg
                 textSize = 15f
                 gravity = Gravity.CENTER
-                setPadding(32, 36, 32, 36)
+                val padH = (18f * density).toInt()
+                val padV = (14f * density).toInt()
+                setPadding(padH, padV, padH, padV)
             }
-            overlay.addView(
-                banner,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP,
-                ),
-            )
+            val bannerLp = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ).apply {
+                val marginH = (24f * density).toInt()
+                setMargins(marginH, 0, marginH, 0)
+            }
+            overlay.addView(banner, bannerLp)
 
             overlay.setOnTouchListener { v, event ->
                 if (event.action == MotionEvent.ACTION_UP) {
                     val w = v.width.toFloat().coerceAtLeast(1f)
                     val h = v.height.toFloat().coerceAtLeast(1f)
-                    val xFrac = (event.rawX / w).coerceIn(0.05f, 0.95f)
-                    val yFrac = (event.rawY / h).coerceIn(0.05f, 0.95f)
+                    val xFrac = (event.rawX / w).coerceIn(0.02f, 0.98f)
+                    val yFrac = (event.rawY / h).coerceIn(0.02f, 0.98f)
                     val isLandscape = w > h
                     removeCalibrationOverlay()
                     onPicked(isLandscape, xFrac, yFrac)
@@ -638,6 +659,7 @@ class RxShutterAccessibilityService : AccessibilityService() {
         targetHeight: Int,
         cropTopFrac: Float,
         cropBottomFrac: Float,
+        phoneOrientation: PhoneOrientation,
     ): IntArray {
         var bmp = reusableBitmap
         if (bmp == null || reusableWidth != targetWidth || reusableHeight != targetHeight) {
@@ -649,20 +671,48 @@ class RxShutterAccessibilityService : AccessibilityService() {
             reusableHeight = targetHeight
         }
 
-        val srcW = source.width
-        val srcH = source.height
-        val topPx = (srcH * cropTopFrac).toInt().coerceIn(0, (srcH - 16).coerceAtLeast(0))
-        val botPx = (srcH * cropBottomFrac).toInt().coerceIn(topPx + 16, srcH)
-        val cropH = (botPx - topPx).coerceAtLeast(1)
+        val dm = getSystemService(DisplayManager::class.java)
+        val surfaceRotation = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        val displayRotCw = ShutterbeamOrientationTransform.displayRotationToCwDegrees(surfaceRotation)
+        val plan = ShutterbeamOrientationTransform.computeSamplingPlan(
+            srcW = source.width,
+            srcH = source.height,
+            targetW = targetWidth,
+            targetH = targetHeight,
+            cropTopFrac = cropTopFrac,
+            cropBottomFrac = cropBottomFrac,
+            phoneOrientation = phoneOrientation,
+            displayRotationCw = displayRotCw,
+        )
 
-        // Center-crop horizontally to match target watch aspect ratio without stretching
-        val targetAspect = targetWidth.toFloat() / targetHeight.toFloat()
-        val desiredSrcW = (cropH * targetAspect).toInt().coerceIn(16, srcW)
-        val leftPx = ((srcW - desiredSrcW) / 2).coerceAtLeast(0)
-        val srcRect = Rect(leftPx, topPx, (leftPx + desiredSrcW).coerceAtMost(srcW), botPx)
-        val dstRect = Rect(0, 0, targetWidth, targetHeight)
+        val canvas = reusableCanvas
+        if (canvas != null) {
+            canvas.drawColor(Color.BLACK)
+            canvas.save()
+            canvas.clipRect(0, plan.dstBoxTop, targetWidth, plan.dstBoxTop + plan.dstBoxH)
+            val matrix = Matrix()
+            val cropCx = plan.srcLeft + plan.srcSpanW / 2f
+            val cropCy = plan.srcTop + plan.srcSpanH / 2f
+            val rotSrcW = if (plan.extraRotateCw == 90 || plan.extraRotateCw == 270) {
+                plan.srcSpanH.toFloat()
+            } else {
+                plan.srcSpanW.toFloat()
+            }
+            val rotSrcH = if (plan.extraRotateCw == 90 || plan.extraRotateCw == 270) {
+                plan.srcSpanW.toFloat()
+            } else {
+                plan.srcSpanH.toFloat()
+            }
+            matrix.setTranslate(-cropCx, -cropCy)
+            if (plan.extraRotateCw != 0) {
+                matrix.postRotate(plan.extraRotateCw.toFloat())
+            }
+            matrix.postScale(targetWidth / rotSrcW.coerceAtLeast(1f), plan.dstBoxH / rotSrcH.coerceAtLeast(1f))
+            matrix.postTranslate(targetWidth / 2f, plan.dstBoxTop + plan.dstBoxH / 2f)
+            canvas.drawBitmap(source, matrix, SMOOTH_PAINT)
+            canvas.restore()
+        }
 
-        reusableCanvas?.drawBitmap(source, srcRect, dstRect, SMOOTH_PAINT)
         val needed = targetWidth * targetHeight
         var out = reusablePixels
         if (out == null || out.size != needed) {

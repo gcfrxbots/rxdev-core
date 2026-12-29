@@ -15,6 +15,7 @@ typedef struct {
 
 static ShutterUpdateCb s_frame_cb = NULL;
 static ShutterStatusCb s_status_cb = NULL;
+static ShutterOrientationCb s_orient_cb = NULL;
 static OutboxItem s_queue[OUTBOX_CAP];
 static uint8_t s_q_count = 0;
 static bool s_in_flight = false;
@@ -146,7 +147,7 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
         done = (flags & FLAG_LAST_CHUNK) != 0;
       }
       if (done && s_frame_cb) {
-        s_frame_cb(true, (flags & FLAG_KEEP_BACKLIGHT) != 0);
+        s_frame_cb(true, (flags & FLAG_KEEP_BACKLIGHT) != 0, (flags & FLAG_LANDSCAPE) != 0);
       }
       break;
     }
@@ -157,6 +158,13 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       if (s_status_cb) {
         s_status_cb(status, text_t ? text_t->value->cstring : "",
                     msg_type == MSG_P2W_SHUTTER_ACK);
+      }
+      break;
+    }
+    case MSG_P2W_ORIENTATION: {
+      uint8_t orient = (uint8_t)tuple_to_u32(dict_find(iter, KEY_STATUS));
+      if (s_orient_cb) {
+        s_orient_cb(orient);
       }
       break;
     }
@@ -213,11 +221,15 @@ void comm_deinit(void) {
   s_in_flight = false;
   s_frame_cb = NULL;
   s_status_cb = NULL;
+  s_orient_cb = NULL;
 }
 
-void comm_set_callbacks(ShutterUpdateCb frame_cb, ShutterStatusCb status_cb) {
+void comm_set_callbacks(ShutterUpdateCb frame_cb,
+                        ShutterStatusCb status_cb,
+                        ShutterOrientationCb orient_cb) {
   s_frame_cb = frame_cb;
   s_status_cb = status_cb;
+  s_orient_cb = orient_cb;
 }
 
 void comm_send_start(uint8_t preset) {

@@ -16,24 +16,26 @@ android {
         applicationId = "com.keepebble.companion"
         minSdk = 26
         targetSdk = 36
-        versionCode = 54
-        versionName = "2.2.6"
+        versionCode = 67
+        versionName = "2.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        val ksPath = providers.gradleProperty("RXDEV_STORE_FILE").orNull
-            ?: System.getenv("RXDEV_STORE_FILE")
-        if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+        val ksPath = listOfNotNull(
+            System.getenv("RXDEV_STORE_FILE"),
+            providers.gradleProperty("RXDEV_STORE_FILE").orNull,
+        ).firstOrNull { it.isNotBlank() && file(it).exists() }
+        if (ksPath != null) {
             create("release") {
                 storeFile = file(ksPath)
-                storePassword = providers.gradleProperty("RXDEV_STORE_PASSWORD").orNull
-                    ?: System.getenv("RXDEV_STORE_PASSWORD")
-                keyAlias = providers.gradleProperty("RXDEV_KEY_ALIAS").orNull
-                    ?: System.getenv("RXDEV_KEY_ALIAS")
-                keyPassword = providers.gradleProperty("RXDEV_KEY_PASSWORD").orNull
-                    ?: System.getenv("RXDEV_KEY_PASSWORD")
+                storePassword = System.getenv("RXDEV_STORE_PASSWORD")
+                    ?: providers.gradleProperty("RXDEV_STORE_PASSWORD").orNull
+                keyAlias = System.getenv("RXDEV_KEY_ALIAS")
+                    ?: providers.gradleProperty("RXDEV_KEY_ALIAS").orNull
+                keyPassword = System.getenv("RXDEV_KEY_PASSWORD")
+                    ?: providers.gradleProperty("RXDEV_KEY_PASSWORD").orNull
             }
         }
     }
@@ -42,7 +44,6 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -66,6 +67,14 @@ kotlin {
     }
 }
 
+tasks.matching { it.name == "validateSigningRelease" || it.name == "packageRelease" }.configureEach {
+    doFirst {
+        require(android.signingConfigs.findByName("release") != null) {
+            "Release keystore not configured. Set RXDEV_STORE_FILE, RXDEV_STORE_PASSWORD, RXDEV_KEY_ALIAS, and RXDEV_KEY_PASSWORD in ~/.gradle/gradle.properties or environment variables."
+        }
+    }
+}
+
 dependencies {
     implementation(project(":keep-core"))
 
@@ -86,7 +95,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // Coroutines & Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

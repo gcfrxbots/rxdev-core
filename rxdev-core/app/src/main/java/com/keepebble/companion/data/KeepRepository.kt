@@ -104,22 +104,33 @@ class KeepRepository(
         result.authToken
     }
 
+    fun reportSignInError(message: String) {
+        _uiState.update { it.copy(syncing = false, lastError = message) }
+    }
+
     suspend fun signInWithOAuthCookie(email: String, oauthCookieToken: String): Result<List<KeepChecklist>> {
         _uiState.update { it.copy(syncing = true, lastError = null) }
         return runCatching {
             val androidId = store.getOrCreateAndroidId()
             val master = oauthClient.exchangeToken(
-                email = email,
-                oauthCookieToken = oauthCookieToken,
+                email = email.trim(),
+                oauthCookieToken = oauthCookieToken.trim(),
                 androidId = androidId,
             )
-            store.saveCredentials(master.email, master.masterToken)
+            val resolvedEmail = master.email.trim()
+            if (resolvedEmail.isEmpty()) {
+                throw KeepAuthException(
+                    errorCode = "MissingEmail",
+                    detail = "Could not detect your Google email. Enter your email under Keepebble and try again.",
+                )
+            }
+            store.saveCredentials(resolvedEmail, master.masterToken)
             invalidateCachedAccessToken()
             val lists = performSyncInternal(forceFull = true)
             _uiState.update {
                 it.copy(
                     signedIn = true,
-                    email = master.email,
+                    email = resolvedEmail,
                     syncing = false,
                     checklists = lists,
                     preferences = store.getWatchPreferences(),

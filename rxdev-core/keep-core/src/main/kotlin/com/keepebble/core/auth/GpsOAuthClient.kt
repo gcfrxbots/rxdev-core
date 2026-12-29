@@ -63,9 +63,13 @@ class GpsOAuthClient(
         androidId: String,
         service: String = "ac2dm",
     ): MasterTokenResult = withContext(Dispatchers.IO) {
-        val form = FormBody.Builder()
+        val cleanedEmail = email.trim()
+        val formBuilder = FormBody.Builder()
             .add("accountType", "HOSTED_OR_GOOGLE")
-            .add("Email", email.trim())
+        if (cleanedEmail.isNotEmpty()) {
+            formBuilder.add("Email", cleanedEmail)
+        }
+        val form = formBuilder
             .add("has_permission", "1")
             .add("add_account", "1")
             .add("ACCESS_TOKEN", "1")
@@ -92,7 +96,7 @@ class GpsOAuthClient(
 
         MasterTokenResult(
             masterToken = token,
-            email = fields["Email"] ?: email.trim(),
+            email = fields["Email"]?.trim()?.takeIf { it.isNotEmpty() } ?: cleanedEmail,
             rawFields = fields,
         )
     }

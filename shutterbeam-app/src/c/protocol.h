@@ -25,6 +25,7 @@
 #define MSG_P2W_TILE_CHUNK  10
 #define MSG_P2W_STATUS      11
 #define MSG_P2W_SHUTTER_ACK 12
+#define MSG_P2W_ORIENTATION 13
 
 // Frame flags bitmask
 #define FLAG_HI_RES         0x01
@@ -33,6 +34,12 @@
 #define FLAG_LAST_CHUNK     0x08
 #define FLAG_COLOR256       0x10
 #define FLAG_KEEP_BACKLIGHT 0x20
+#define FLAG_LANDSCAPE      0x40
+
+// Orientation codes (KEY_STATUS payload for MSG_P2W_ORIENTATION)
+#define ORIENT_PORTRAIT        0
+#define ORIENT_LANDSCAPE_LEFT  1
+#define ORIENT_LANDSCAPE_RIGHT 2
 
 // Status codes
 #define STATUS_STREAMING      0

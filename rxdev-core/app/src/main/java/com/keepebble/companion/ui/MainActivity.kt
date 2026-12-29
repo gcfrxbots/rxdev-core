@@ -45,7 +45,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
@@ -115,9 +117,11 @@ import com.keepebble.companion.KeepebbleApplication
 import com.keepebble.companion.R
 import com.keepebble.companion.core.ClairvoyanceModule
 import com.keepebble.companion.core.ClairvoyanceUiState
+import com.keepebble.companion.core.HealthLogModule
 import com.keepebble.companion.core.KeepebbleModule
 import com.keepebble.companion.core.LaunchpadModule
 import com.keepebble.companion.core.ModuleStatus
+import com.keepebble.companion.core.ObeliskModule
 import com.keepebble.companion.core.PairedBluetoothDevice
 import com.keepebble.companion.core.PebbleCoreRouter
 import com.keepebble.companion.core.PebbleModuleSummary
@@ -159,11 +163,18 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val PUBLIC_MODULE_IDS = setOf(
+    KeepebbleModule.MODULE_ID,
+    LaunchpadModule.MODULE_ID,
+)
+
 private enum class CoreRoute {
     DASHBOARD,
     KEEPEBBLE,
     SHUTTERBEAM,
     LAUNCHPAD,
+    HEALTHLOG,
+    OBELISK,
     CLAIRVOYANCE,
     QUESTLOG,
     WATCH_CONNECTION,
@@ -172,23 +183,34 @@ private enum class CoreRoute {
 }
 
 class MainActivity : ComponentActivity() {
+    private var pendingRouteOverride by mutableStateOf<Pair<CoreRoute, Long?>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeepebbleApplication
         val initialRoute = when {
             intent?.getStringExtra(EXTRA_OPEN_ROUTE) == ROUTE_UPDATES -> CoreRoute.UPDATES
+            intent?.getStringExtra(EXTRA_OPEN_ROUTE) == ROUTE_OBELISK -> CoreRoute.OBELISK
             intent?.getStringExtra(QuestLogModule.EXTRA_ROUTE) == QuestLogModule.ROUTE_QUESTLOG -> CoreRoute.QUESTLOG
             else -> CoreRoute.DASHBOARD
+        }
+        val initialObeliskTurn = intent?.getLongExtra(EXTRA_OBELISK_TURN_ID, 0L)?.takeIf { it > 0L }
+        if (initialObeliskTurn != null) {
+            app.obeliskModule.setHighlightedTurn(initialObeliskTurn)
         }
 
         setContent {
             RxDevTheme {
                 RxDevCoreApp(
                     initialRoute = initialRoute,
+                    externalRouteOverride = pendingRouteOverride,
+                    onConsumeExternalRoute = { pendingRouteOverride = null },
                     router = app.pebbleCoreRouter,
                     repository = app.keepRepository,
                     shutterbeamModule = app.shutterbeamModule,
                     launchpadModule = app.launchpadModule,
+                    healthLogModule = app.healthLogModule,
+                    obeliskModule = app.obeliskModule,
                     clairvoyanceModule = app.clairvoyanceModule,
                     questLogModule = app.questLogModule,
                     dispatcher = app.watchSyncDispatcher,
@@ -202,21 +224,34 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        when (intent.getStringExtra(EXTRA_OPEN_ROUTE)) {
+            ROUTE_UPDATES -> pendingRouteOverride = CoreRoute.UPDATES to null
+            ROUTE_OBELISK -> {
+                val turnId = intent.getLongExtra(EXTRA_OBELISK_TURN_ID, 0L).takeIf { it > 0L }
+                pendingRouteOverride = CoreRoute.OBELISK to turnId
+            }
+        }
     }
 
     companion object {
         const val EXTRA_OPEN_ROUTE = "open_route"
         const val ROUTE_UPDATES = "updates"
+        const val ROUTE_OBELISK = "obelisk"
+        const val EXTRA_OBELISK_TURN_ID = "obelisk_turn_id"
     }
 }
 
 @Composable
 private fun RxDevCoreApp(
     initialRoute: CoreRoute,
+    externalRouteOverride: Pair<CoreRoute, Long?>?,
+    onConsumeExternalRoute: () -> Unit,
     router: PebbleCoreRouter,
     repository: KeepRepository,
     shutterbeamModule: ShutterbeamModule,
     launchpadModule: LaunchpadModule,
+    healthLogModule: HealthLogModule,
+    obeliskModule: ObeliskModule,
     clairvoyanceModule: ClairvoyanceModule,
     questLogModule: QuestLogModule,
     dispatcher: WatchSyncDispatcher,
@@ -227,6 +262,14 @@ private fun RxDevCoreApp(
     val scope = rememberCoroutineScope()
 
     var currentRoute by remember { mutableStateOf(initialRoute) }
+    LaunchedEffect(externalRouteOverride) {
+        val target = externalRouteOverride ?: return@LaunchedEffect
+        if (target.first == CoreRoute.OBELISK && target.second != null) {
+            obeliskModule.setHighlightedTurn(target.second)
+        }
+        currentRoute = target.first
+        onConsumeExternalRoute()
+    }
     BackHandler(enabled = currentRoute != CoreRoute.DASHBOARD) {
         currentRoute = CoreRoute.DASHBOARD
     }
@@ -236,6 +279,8 @@ private fun RxDevCoreApp(
     val uiState by repository.uiState.collectAsStateWithLifecycle()
     val shutterState by shutterbeamModule.uiState.collectAsStateWithLifecycle()
     val launchpadState by launchpadModule.uiState.collectAsStateWithLifecycle()
+    val healthLogState by healthLogModule.uiState.collectAsStateWithLifecycle()
+    val obeliskState by obeliskModule.uiState.collectAsStateWithLifecycle()
     val clairvoyanceState by clairvoyanceModule.uiState.collectAsStateWithLifecycle()
     val questLogState by questLogModule.uiState.collectAsStateWithLifecycle()
     val a11yConnected by RxShutterAccessibilityService.isConnected.collectAsStateWithLifecycle()
@@ -332,6 +377,7 @@ private fun RxDevCoreApp(
             questLogModule.updateSettings { it.copy(smsContextEnabled = true) }
         }
         questLogModule.refreshStateFromPrefs()
+        obeliskModule.refreshStatusAndPrewarm()
     }
 
     val contactsPermLauncher = rememberLauncherForActivityResult(
@@ -341,9 +387,22 @@ private fun RxDevCoreApp(
             questLogModule.updateSettings { it.copy(contactsContextEnabled = true) }
         }
         questLogModule.refreshStateFromPrefs()
+        obeliskModule.refreshStatusAndPrewarm()
+    }
+
+    val writeCalendarPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        obeliskModule.refreshStatusAndPrewarm()
     }
 
     var emailInput by remember { mutableStateOf(uiState.email.orEmpty()) }
+    LaunchedEffect(uiState.email) {
+        val resolved = uiState.email.orEmpty().trim()
+        if (resolved.isNotEmpty() && emailInput.isBlank()) {
+            emailInput = resolved
+        }
+    }
     var masterTokenInput by remember { mutableStateOf("") }
     var showAdvancedToken by remember { mutableStateOf(false) }
     var newItemText by remember { mutableStateOf("") }
@@ -354,14 +413,22 @@ private fun RxDevCoreApp(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            val token = result.data?.getStringExtra(GoogleSignInActivity.EXTRA_OAUTH_TOKEN)
+            val token = result.data?.getStringExtra(GoogleSignInActivity.EXTRA_OAUTH_TOKEN)?.trim()
             val returnedEmail = result.data?.getStringExtra(GoogleSignInActivity.EXTRA_EMAIL)
-                ?.ifBlank { emailInput }
-                .orEmpty()
-            if (!token.isNullOrBlank() && returnedEmail.isNotBlank()) {
+                ?.trim()
+                ?.ifBlank { emailInput.trim() }
+                ?: emailInput.trim()
+            if (!token.isNullOrBlank()) {
+                if (returnedEmail.isNotBlank()) {
+                    emailInput = returnedEmail
+                }
                 scope.launch {
                     repository.signInWithOAuthCookie(returnedEmail, token)
                 }
+            } else {
+                repository.reportSignInError(
+                    "Google sign-in finished without an OAuth token. Please try again.",
+                )
             }
         }
     }
@@ -404,8 +471,23 @@ private fun RxDevCoreApp(
     val keepebbleSummary = modules.firstOrNull { it.id == KeepebbleModule.MODULE_ID }
     val shutterSummary = modules.firstOrNull { it.id == ShutterbeamModule.MODULE_ID }
     val launchpadSummary = modules.firstOrNull { it.id == LaunchpadModule.MODULE_ID }
+    val healthLogSummary = modules.firstOrNull { it.id == HealthLogModule.MODULE_ID }
+    val obeliskSummary = modules.firstOrNull { it.id == ObeliskModule.MODULE_ID }
     val clairvoyanceSummary = modules.firstOrNull { it.id == ClairvoyanceModule.MODULE_ID }
     val questLogSummary = modules.firstOrNull { it.id == QuestLogModule.MODULE_ID }
+
+    LaunchedEffect(updateState.developerModeEnabled, currentRoute) {
+        val devOnlyRoute = currentRoute in setOf(
+            CoreRoute.SHUTTERBEAM,
+            CoreRoute.HEALTHLOG,
+            CoreRoute.OBELISK,
+            CoreRoute.CLAIRVOYANCE,
+            CoreRoute.QUESTLOG,
+        )
+        if (!updateState.developerModeEnabled && devOnlyRoute) {
+            currentRoute = CoreRoute.DASHBOARD
+        }
+    }
 
     when (currentRoute) {
         CoreRoute.DASHBOARD -> {
@@ -418,6 +500,8 @@ private fun RxDevCoreApp(
                 updateState = updateState,
                 keepSignedIn = uiState.signedIn,
                 keepEmail = uiState.email,
+                keepSyncing = uiState.syncing,
+                keepLastError = uiState.lastError,
                 questLogState = questLogState,
                 onGoogleSignIn = {
                     val intent = Intent(context, GoogleSignInActivity::class.java).apply {
@@ -439,6 +523,8 @@ private fun RxDevCoreApp(
                         KeepebbleModule.MODULE_ID -> currentRoute = CoreRoute.KEEPEBBLE
                         ShutterbeamModule.MODULE_ID -> currentRoute = CoreRoute.SHUTTERBEAM
                         LaunchpadModule.MODULE_ID -> currentRoute = CoreRoute.LAUNCHPAD
+                        HealthLogModule.MODULE_ID -> currentRoute = CoreRoute.HEALTHLOG
+                        ObeliskModule.MODULE_ID -> currentRoute = CoreRoute.OBELISK
                         ClairvoyanceModule.MODULE_ID -> currentRoute = CoreRoute.CLAIRVOYANCE
                         QuestLogModule.MODULE_ID -> currentRoute = CoreRoute.QUESTLOG
                     }
@@ -446,6 +532,10 @@ private fun RxDevCoreApp(
                 onOpenWatchConnection = { currentRoute = CoreRoute.WATCH_CONNECTION },
                 onOpenBackgroundSettings = { currentRoute = CoreRoute.BACKGROUND_SETTINGS },
                 onOpenUpdates = { currentRoute = CoreRoute.UPDATES },
+                onDisableDeveloperMode = {
+                    updateManager.setDeveloperModeEnabled(false)
+                    scope.launch { updateManager.checkForUpdates(silent = true) }
+                },
             )
         }
 
@@ -558,6 +648,7 @@ private fun RxDevCoreApp(
                         shutterbeamModule.testLaunchCamera()
                         a11y.showCalibrationOverlay(
                             bannerText = "Tap the stock camera's Shutter button to save coordinates",
+                            showShutterReticle = true,
                         ) { isLandscape, xFrac, yFrac ->
                             shutterbeamModule.updateSettings {
                                 if (isLandscape) {
@@ -575,6 +666,7 @@ private fun RxDevCoreApp(
                         shutterbeamModule.testLaunchCamera()
                         a11y.showCalibrationOverlay(
                             bannerText = "Tap the camera's Flip (front/back) button to save coordinates",
+                            showShutterReticle = false,
                         ) { isLandscape, xFrac, yFrac ->
                             shutterbeamModule.updateSettings {
                                 if (isLandscape) {
@@ -645,6 +737,40 @@ private fun RxDevCoreApp(
             )
         }
 
+        CoreRoute.HEALTHLOG -> {
+            HealthLogScreen(
+                summary = healthLogSummary,
+                state = healthLogState,
+                onBack = { currentRoute = CoreRoute.DASHBOARD },
+                onToggleEnabled = { enabled -> healthLogModule.setEnabled(enabled) },
+                onAccentColorChange = { c8 -> healthLogModule.setAccentColor(c8) },
+                onWindowHoursChange = { hrs -> healthLogModule.setDefaultWindowHours(hrs) },
+                onSensitivityChange = { lvl -> healthLogModule.setSensitivity(lvl) },
+                onRestingHrOverrideChange = { bpm -> healthLogModule.setRestingHrOverride(bpm) },
+                onBaselineRmssdOverrideChange = { ms -> healthLogModule.setBaselineRmssdOverride(ms) },
+                onToggleBgWorker = { enabled -> healthLogModule.setBgWorkerEnabled(enabled) },
+                onCooldownChange = { mins -> healthLogModule.setHrvScanCooldownMin(mins) },
+                onPushConfig = { scope.launch { healthLogModule.pushConfigToWatch() } },
+                onLaunchWatchapp = { scope.launch { healthLogModule.launchWatchapp() } },
+            )
+        }
+
+        CoreRoute.OBELISK -> {
+            ObeliskScreen(
+                summary = obeliskSummary,
+                state = obeliskState,
+                onBack = { currentRoute = CoreRoute.DASHBOARD },
+                onUpdateSettings = { tx -> obeliskModule.updateSettings(tx) },
+                onLaunchWatchapp = { scope.launch { obeliskModule.launchWatchapp() } },
+                onPrewarmContext = { obeliskModule.refreshStatusAndPrewarm() },
+                onSubmitPrompt = { q -> obeliskModule.submitPhonePrompt(q) },
+                onClearHistory = { obeliskModule.clearHistory() },
+                onRequestWriteCalendar = { writeCalendarPermLauncher.launch(Manifest.permission.WRITE_CALENDAR) },
+                onRequestSmsPerm = { smsPermLauncher.launch(Manifest.permission.READ_SMS) },
+                onRequestContactsPerm = { contactsPermLauncher.launch(Manifest.permission.READ_CONTACTS) },
+            )
+        }
+
         CoreRoute.WATCH_CONNECTION -> {
             WatchConnectionScreen(
                 watches = connectedWatches,
@@ -706,6 +832,10 @@ private fun RxDevCoreApp(
                 },
                 onSelectBranch = { branch ->
                     scope.launch { updateManager.setBranch(branch) }
+                },
+                onSetDeveloperMode = { enabled ->
+                    updateManager.setDeveloperModeEnabled(enabled)
+                    scope.launch { updateManager.checkForUpdates(silent = false) }
                 },
                 onToggleAutoCheck = { enabled -> updateManager.setAutoCheckEnabled(enabled) },
                 onInstallCoreUpdate = {
@@ -913,6 +1043,7 @@ private fun RxCoreTopBar(
                         Text(
                             text = title,
                             fontWeight = FontWeight.Bold,
+                            style = if (title.length > 18) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -996,6 +1127,8 @@ private fun DashboardScreen(
     updateState: UpdateUiState,
     keepSignedIn: Boolean,
     keepEmail: String?,
+    keepSyncing: Boolean,
+    keepLastError: String?,
     questLogState: QuestLogUiState,
     onGoogleSignIn: () -> Unit,
     onGrantCalendar: () -> Unit,
@@ -1005,13 +1138,19 @@ private fun DashboardScreen(
     onOpenWatchConnection: () -> Unit,
     onOpenBackgroundSettings: () -> Unit,
     onOpenUpdates: () -> Unit,
+    onDisableDeveloperMode: () -> Unit,
 ) {
     val context = LocalContext.current
     var googleHubExpanded by remember { mutableStateOf(false) }
     var geminiInput by remember { mutableStateOf("") }
     var googleTokenInput by remember { mutableStateOf("") }
     var syncStatusNote by remember { mutableStateOf<String?>(null) }
-    val liveModulesCount = modules.count { !it.isPlaceholder && it.isEnabled }
+    val visibleModules = if (updateState.developerModeEnabled) {
+        modules
+    } else {
+        modules.filter { it.id in PUBLIC_MODULE_IDS }
+    }
+    val liveModulesCount = visibleModules.count { !it.isPlaceholder && it.isEnabled }
     val watchSummary = when {
         bridgeWatchName != null -> bridgeWatchName
         connectedWatches.isNotEmpty() -> connectedWatches.joinToString { "${it.name} (${it.platform})" }
@@ -1023,8 +1162,8 @@ private fun DashboardScreen(
         containerColor = RxBgDark,
         topBar = {
             RxCoreTopBar(
-                title = "RxDev Core",
-                subtitle = "Android & Pebble Control Center",
+                title = if (updateState.developerModeEnabled) "RxDev Core Developer Mode" else "RxDev Core",
+                subtitle = if (updateState.developerModeEnabled) "Developer Controls · All Apps & Dev Builds" else "Android & Pebble Control Center",
                 leadingLogo = true,
                 actions = {
                     Box(modifier = Modifier.padding(end = 12.dp)) {
@@ -1046,6 +1185,42 @@ private fun DashboardScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { Spacer(Modifier.height(4.dp)) }
+
+            if (updateState.developerModeEnabled) item {
+                RxCard(borderColor = RxAmber) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Developer Mode Active",
+                                fontWeight = FontWeight.Bold,
+                                color = RxAmber,
+                            )
+                            Text(
+                                text = "Hidden apps & dev branch unlocked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onDisableDeveloperMode,
+                            border = BorderStroke(1.dp, RxAmber),
+                        ) {
+                            Text(
+                                text = "Exit Dev Mode",
+                                color = RxAmber,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
 
             // Core status overview card
             item {
@@ -1093,8 +1268,8 @@ private fun DashboardScreen(
                 }
             }
 
-            // Push saved keys, home location & Maps nav state to standalone apps
-            item {
+            // Push saved keys, home location & Maps nav state to standalone apps (Developer Mode)
+            if (updateState.developerModeEnabled) item {
                 RxCard {
                     Column(
                         modifier = Modifier
@@ -1135,8 +1310,8 @@ private fun DashboardScreen(
                 }
             }
 
-            // Unified Google & Gemini Hub across all RxDev apps
-            item {
+            // Unified Google & Gemini Hub across all RxDev apps (Developer Mode)
+            if (updateState.developerModeEnabled) item {
                 val connectedCount = listOf(
                     keepSignedIn,
                     questLogState.hasCalendarPermission,
@@ -1162,9 +1337,18 @@ private fun DashboardScreen(
                                     color = RxTextPrimary,
                                 )
                                 Text(
-                                    text = "$connectedCount/4 connected (Keep · Calendar · Tasks/Gmail · Gemini)",
+                                    text = when {
+                                        keepSyncing -> "Signing in to Google Keep..."
+                                        !keepLastError.isNullOrBlank() && !googleHubExpanded -> "Keep sign-in error — tap to view"
+                                        else -> "$connectedCount/4 connected (Keep · Calendar · Tasks/Gmail · Gemini)"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (connectedCount == 4) Color(0xFF66BB6A) else RxTextSecondary,
+                                    color = when {
+                                        keepSyncing -> RxAmber
+                                        !keepLastError.isNullOrBlank() && !googleHubExpanded -> RxErrorRed
+                                        connectedCount == 4 -> Color(0xFF66BB6A)
+                                        else -> RxTextSecondary
+                                    },
                                 )
                             }
                             Icon(
@@ -1185,14 +1369,39 @@ private fun DashboardScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Google Keep Account", fontWeight = FontWeight.SemiBold, color = RxTextPrimary)
                                     Text(
-                                        text = if (keepSignedIn) "Signed in: ${keepEmail ?: "Connected"}" else "Not signed in",
+                                        text = when {
+                                            keepSyncing -> "Signing in & syncing..."
+                                            keepSignedIn -> "Signed in: ${keepEmail ?: "Connected"}"
+                                            else -> "Not signed in"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (keepSignedIn) Color(0xFF66BB6A) else RxTextSecondary,
+                                        color = when {
+                                            keepSyncing -> RxAmber
+                                            keepSignedIn -> Color(0xFF66BB6A)
+                                            else -> RxTextSecondary
+                                        },
                                     )
                                 }
-                                OutlinedButton(onClick = onGoogleSignIn) {
-                                    Text(if (keepSignedIn) "Switch" else "Sign In")
+                                OutlinedButton(
+                                    onClick = onGoogleSignIn,
+                                    enabled = !keepSyncing,
+                                ) {
+                                    Text(
+                                        when {
+                                            keepSyncing -> "Signing in..."
+                                            keepSignedIn -> "Switch"
+                                            else -> "Sign In"
+                                        },
+                                    )
                                 }
+                            }
+                            if (!keepLastError.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = keepLastError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxErrorRed,
+                                )
                             }
 
                             Spacer(Modifier.height(8.dp))
@@ -1306,7 +1515,7 @@ private fun DashboardScreen(
 
             item { SectionHeader("PEBBLE APPS") }
 
-            items(modules, key = { it.id }) { summary ->
+            items(visibleModules, key = { it.id }) { summary ->
                 ModuleMenuCard(
                     summary = summary,
                     onClick = { if (!summary.isPlaceholder) onOpenModule(summary) },
@@ -1409,6 +1618,8 @@ private fun ModuleMenuCard(
                     imageVector = when (summary.id) {
                         KeepebbleModule.MODULE_ID -> Icons.Default.Lightbulb
                         ShutterbeamModule.MODULE_ID -> Icons.Default.CameraAlt
+                        HealthLogModule.MODULE_ID -> Icons.Default.Favorite
+                        ObeliskModule.MODULE_ID -> Icons.Default.AutoAwesome
                         ClairvoyanceModule.MODULE_ID -> Icons.Default.Explore
                         QuestLogModule.MODULE_ID -> Icons.Default.FormatListBulleted
                         else -> Icons.Default.Extension
@@ -2440,7 +2651,7 @@ private fun AccountCard(
                 }
             } else {
                 Text(
-                    "Connect directly to Google Keep from your phone (no external server). Enter your Google email, then sign in.",
+                    "Connect directly to Google Keep from your phone (no external server). Tap Sign in with Google below (email is optional to pre-fill).",
                     style = MaterialTheme.typography.bodySmall,
                     color = RxTextSecondary,
                 )
@@ -2448,21 +2659,21 @@ private fun AccountCard(
                 OutlinedTextField(
                     value = emailInput,
                     onValueChange = onEmailChange,
-                    label = { Text("Google email") },
+                    label = { Text("Google email (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onStartWebSignIn,
-                    enabled = emailInput.contains("@") && !uiState.syncing,
+                    enabled = !uiState.syncing,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RxRed,
                         contentColor = Color.White,
                     ),
                 ) {
-                    Text("Sign in with Google", fontWeight = FontWeight.Bold)
+                    Text(if (uiState.syncing) "Signing in..." else "Sign in with Google", fontWeight = FontWeight.Bold)
                 }
 
                 TextButton(onClick = onToggleAdvanced) {
@@ -2820,6 +3031,7 @@ private fun SoftwareUpdatesScreen(
     onBack: () -> Unit,
     onCheckNow: () -> Unit,
     onSelectBranch: (String) -> Unit,
+    onSetDeveloperMode: (Boolean) -> Unit,
     onToggleAutoCheck: (Boolean) -> Unit,
     onInstallCoreUpdate: () -> Unit,
     onOpenUnknownSourcesSettings: () -> Unit,
@@ -2829,13 +3041,39 @@ private fun SoftwareUpdatesScreen(
 ) {
     val activeDownload = state.downloadProgress
     val busy = state.checking || activeDownload != null
+    var devTapCount by remember { mutableStateOf(0) }
+    var lastDevTapMs by remember { mutableStateOf(0L) }
+    var devTapMessage by remember { mutableStateOf<String?>(null) }
+
+    val onVersionTapped: () -> Unit = {
+        if (state.developerModeEnabled) {
+            devTapMessage = "Developer Mode is active. Tap 'Exit Developer Mode' to leave."
+        } else {
+            val now = System.currentTimeMillis()
+            val next = if (now - lastDevTapMs > 2500L) 1 else devTapCount + 1
+            lastDevTapMs = now
+            if (next >= 5) {
+                devTapCount = 0
+                devTapMessage = "Developer Mode enabled!"
+                onSetDeveloperMode(true)
+            } else {
+                devTapCount = next
+                val remaining = 5 - next
+                devTapMessage = if (next >= 2) "$remaining more tap(s) to enable Developer Mode" else null
+            }
+        }
+    }
 
     Scaffold(
         containerColor = RxBgDark,
         topBar = {
             RxCoreTopBar(
                 title = "Software Updates",
-                subtitle = "GitHub · ${state.repo} (${state.branch})",
+                subtitle = if (state.developerModeEnabled) {
+                    "GitHub · ${state.repo} (${state.branch}) · Dev Mode"
+                } else {
+                    "GitHub · Production"
+                },
                 showBack = true,
                 onBack = onBack,
                 actions = {
@@ -2897,41 +3135,56 @@ private fun SoftwareUpdatesScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        if (state.developerModeEnabled) {
+                            Spacer(Modifier.height(10.dp))
 
-                        Text(
-                            text = "Release Channel",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = RxTextSecondary,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val isProd = state.branch != "dev"
-                            Button(
-                                onClick = { if (!isProd) onSelectBranch("main") },
-                                enabled = !busy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isProd) RxRed else RxCharcoalElevated,
-                                    contentColor = Color.White,
-                                ),
-                                modifier = Modifier.weight(1f),
+                            Text(
+                                text = "Release Channel (Developer Mode)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = RxTextSecondary,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("Production (main)", maxLines = 1)
+                                val isProd = state.branch != "dev"
+                                Button(
+                                    onClick = { if (!isProd) onSelectBranch("main") },
+                                    enabled = !busy,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isProd) RxRed else RxCharcoalElevated,
+                                        contentColor = Color.White,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Production (main)", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { if (isProd) onSelectBranch("dev") },
+                                    enabled = !busy,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (!isProd) RxAmber else RxCharcoalElevated,
+                                        contentColor = if (!isProd) Color.Black else Color.White,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Dev (dev)", maxLines = 1)
+                                }
                             }
-                            Button(
-                                onClick = { if (isProd) onSelectBranch("dev") },
-                                enabled = !busy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (!isProd) RxAmber else RxCharcoalElevated,
-                                    contentColor = if (!isProd) Color.Black else Color.White,
-                                ),
-                                modifier = Modifier.weight(1f),
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    devTapCount = 0
+                                    devTapMessage = null
+                                    onSetDeveloperMode(false)
+                                },
+                                enabled = activeDownload == null,
+                                border = BorderStroke(1.dp, RxAmber),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Dev (dev)", maxLines = 1)
+                                Text("Exit Developer Mode", color = RxAmber, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -3016,7 +3269,11 @@ private fun SoftwareUpdatesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onVersionTapped() },
+                            ) {
                                 Text("RxDev Core", fontWeight = FontWeight.Bold, color = RxTextPrimary)
                                 Text(
                                     text = buildString {
@@ -3028,24 +3285,33 @@ private fun SoftwareUpdatesScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = RxTextSecondary,
                                 )
+                                devTapMessage?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (state.developerModeEnabled) RxActiveGreen else RxAmber,
+                                    )
+                                }
                             }
-                            StatusPill(
-                                label = when {
-                                    state.coreUpdateAvailable -> "Update Available"
-                                    remoteCore != null -> "Current"
-                                    else -> "v${state.installedCoreVersionName}"
-                                },
-                                textColor = when {
-                                    state.coreUpdateAvailable -> RxErrorRed
-                                    remoteCore != null -> RxActiveGreen
-                                    else -> RxTextSecondary
-                                },
-                                containerColor = when {
-                                    state.coreUpdateAvailable -> RxRedContainer
-                                    remoteCore != null -> RxActiveGreenBg
-                                    else -> RxCharcoalElevated
-                                },
-                            )
+                            Box(modifier = Modifier.clickable { onVersionTapped() }) {
+                                StatusPill(
+                                    label = when {
+                                        state.coreUpdateAvailable -> "Update Available"
+                                        remoteCore != null -> "Current"
+                                        else -> "v${state.installedCoreVersionName}"
+                                    },
+                                    textColor = when {
+                                        state.coreUpdateAvailable -> RxErrorRed
+                                        remoteCore != null -> RxActiveGreen
+                                        else -> RxTextSecondary
+                                    },
+                                    containerColor = when {
+                                        state.coreUpdateAvailable -> RxRedContainer
+                                        remoteCore != null -> RxActiveGreenBg
+                                        else -> RxCharcoalElevated
+                                    },
+                                )
+                            }
                         }
 
                         if (remoteCore != null) {
@@ -3113,7 +3379,7 @@ private fun SoftwareUpdatesScreen(
                 }
             }
 
-            val companionApps = state.manifest?.companionApps.orEmpty()
+            val companionApps = if (state.developerModeEnabled) state.manifest?.companionApps.orEmpty() else emptyList()
             if (companionApps.isNotEmpty()) {
                 item { SectionHeader("COMPANION APPS (.APK)") }
                 items(companionApps, key = { "comp_${it.id}" }) { appArt ->
@@ -3156,13 +3422,21 @@ private fun SoftwareUpdatesScreen(
 
             item { SectionHeader("PEBBLE WATCHAPPS (.PBW)") }
 
-            val watchapps = state.manifest?.watchapps.orEmpty()
+            val watchapps = if (state.developerModeEnabled) {
+                state.manifest?.watchapps.orEmpty()
+            } else {
+                state.manifest?.watchapps.orEmpty().filter { it.id in UpdateManager.PUBLIC_WATCHAPP_IDS }
+            }
             if (watchapps.isEmpty()) {
                 item {
                     RxCard {
                         Text(
                             text = if (state.manifest == null) {
-                                "Check for updates to load Keepebble and Shutterbeam watchapp releases from GitHub."
+                                if (state.developerModeEnabled) {
+                                    "Check for updates to load all RxDev watchapp releases from GitHub."
+                                } else {
+                                    "Check for updates to load Keepebble and Launchpad watchapp releases from GitHub."
+                                }
                             } else {
                                 "No watchapps listed in Releases/manifest.json."
                             },

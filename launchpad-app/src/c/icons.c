@@ -952,6 +952,46 @@ void launchpad_draw_icon(GContext *ctx, uint8_t icon_id, int16_t cx, int16_t cy,
       break;
     }
 
+    case ICON_OBELISK: {
+      // Bold floating Obelisk monolith diamond with central eye & aura ticks
+      int16_t hover = (mp > 15 && mp < 85) ? (int16_t)(-pop / 4) : 0;
+      int16_t ocy = (int16_t)(cy + hover);
+      GPoint mono[4] = {
+        { 0, (int16_t)-sc(r, 86) },
+        { sc(r, 60), 0 },
+        { 0, sc(r, 86) },
+        { (int16_t)-sc(r, 60), 0 },
+      };
+      draw_poly(ctx, mono, 4, cx, ocy, accent, stroke, sw);
+
+      // Clean bold white eye diamond inside the monolith
+      GPoint eye[4] = {
+        { 0, (int16_t)-sc(r, 24) },
+        { sc(r, 34), 0 },
+        { 0, sc(r, 24) },
+        { (int16_t)-sc(r, 34), 0 },
+      };
+      draw_poly(ctx, eye, 4, cx, ocy, fill, stroke, (r >= 24) ? 2 : 1);
+
+      // Bold solid pupil
+      graphics_context_set_fill_color(ctx, stroke);
+      graphics_fill_circle(ctx, GPoint(cx, ocy), (r >= 24) ? 4 : ((r >= 14) ? 3 : 2));
+
+      // Subtle side aura ticks (echoing Clairvoyance/Obelisk style without clutter)
+      graphics_context_set_stroke_color(ctx, stroke);
+      graphics_context_set_stroke_width(ctx, (r >= 24) ? 2 : 1);
+      int16_t tick_off = (int16_t)(sc(r, 72) + ((mp > 25) ? pop / 4 : 0));
+      graphics_draw_line(ctx, GPoint((int16_t)(cx - tick_off), ocy),
+                         GPoint((int16_t)(cx - tick_off - sc(r, 14)), ocy));
+      graphics_draw_line(ctx, GPoint((int16_t)(cx + tick_off), ocy),
+                         GPoint((int16_t)(cx + tick_off + sc(r, 14)), ocy));
+      if (mp > 35) {
+        draw_spark_cross(ctx, (int16_t)(cx + sc(r, 64)), (int16_t)(ocy - sc(r, 58)),
+                         (int16_t)(2 + pop / 5), accent);
+      }
+      break;
+    }
+
     case ICON_STAR:
     default: {
       GPoint star[10];
@@ -980,14 +1020,15 @@ void launchpad_draw_custom_icon(GContext *ctx, const uint8_t *icon_data,
   if (draw_size > 56) draw_size = 56;
   int16_t x0 = (int16_t)(cx - draw_size / 2);
   int16_t y0 = (int16_t)(cy - draw_size / 2);
+  const uint8_t *palette = &icon_data[2];
+  const uint8_t *packed = &icon_data[2 + CUSTOM_ICON_PALETTE_LEN];
 
+#ifdef PBL_COLOR
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) return;
   GRect fb_b = gbitmap_get_bounds(fb);
   uint8_t *fb_data = gbitmap_get_data(fb);
   uint16_t stride = gbitmap_get_bytes_per_row(fb);
-  const uint8_t *palette = &icon_data[2];
-  const uint8_t *packed = &icon_data[2 + CUSTOM_ICON_PALETTE_LEN];
 
   for (int16_t dy = 0; dy < draw_size; dy++) {
     int16_t py = (int16_t)(y0 + dy);
@@ -1008,4 +1049,25 @@ void launchpad_draw_custom_icon(GContext *ctx, const uint8_t *icon_data,
     }
   }
   graphics_release_frame_buffer(ctx, fb);
+#else
+  for (int16_t dy = 0; dy < draw_size; dy++) {
+    int16_t py = (int16_t)(y0 + dy);
+    int16_t iy = (int16_t)((dy * CUSTOM_ICON_H) / draw_size);
+    int16_t row_off = (int16_t)(iy * CUSTOM_ICON_W);
+    for (int16_t dx = 0; dx < draw_size; dx++) {
+      int16_t px = (int16_t)(x0 + dx);
+      int16_t ix = (int16_t)((dx * CUSTOM_ICON_W) / draw_size);
+      uint8_t byte = packed[(row_off + ix) >> 1];
+      uint8_t idx = (ix & 1) ? (uint8_t)(byte & 0x0F) : (uint8_t)((byte >> 4) & 0x0F);
+      if (idx == 0) continue;
+      uint8_t raw_c = palette[idx];
+      if (raw_c == 0) continue;
+      uint8_t r2 = (uint8_t)((raw_c >> 4) & 0x03);
+      uint8_t g2 = (uint8_t)((raw_c >> 2) & 0x03);
+      uint8_t b2 = (uint8_t)(raw_c & 0x03);
+      graphics_context_set_stroke_color(ctx, (r2 + g2 + b2 <= 5) ? GColorBlack : GColorWhite);
+      graphics_draw_pixel(ctx, GPoint(px, py));
+    }
+  }
+#endif
 }

@@ -4,14 +4,18 @@ import android.app.Application
 import android.util.Log
 import com.keepebble.companion.clairvoyance.ClairvoyancePreferences
 import com.keepebble.companion.core.ClairvoyanceModule
+import com.keepebble.companion.core.HealthLogModule
 import com.keepebble.companion.core.KeepebbleModule
 import com.keepebble.companion.core.LaunchpadModule
+import com.keepebble.companion.core.ObeliskModule
 import com.keepebble.companion.core.PebbleCoreRouter
 import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.ShutterbeamModule
 import com.keepebble.companion.data.CredentialStore
 import com.keepebble.companion.data.KeepRepository
+import com.keepebble.companion.healthlog.HealthLogPreferences
 import com.keepebble.companion.launchpad.LaunchpadPreferences
+import com.keepebble.companion.obelisk.ObeliskPreferences
 import com.keepebble.companion.pebble.EmulatorBridgeClient
 import com.keepebble.companion.pebble.KeepPeriodicSyncWorker
 import com.keepebble.companion.pebble.KeepSyncForegroundService
@@ -45,6 +49,12 @@ class KeepebbleApplication : Application() {
     lateinit var launchpadPreferences: LaunchpadPreferences
         private set
 
+    lateinit var healthLogPreferences: HealthLogPreferences
+        private set
+
+    lateinit var obeliskPreferences: ObeliskPreferences
+        private set
+
     lateinit var clairvoyancePreferences: ClairvoyancePreferences
         private set
 
@@ -69,6 +79,12 @@ class KeepebbleApplication : Application() {
     lateinit var launchpadModule: LaunchpadModule
         private set
 
+    lateinit var healthLogModule: HealthLogModule
+        private set
+
+    lateinit var obeliskModule: ObeliskModule
+        private set
+
     lateinit var clairvoyanceModule: ClairvoyanceModule
         private set
 
@@ -86,6 +102,8 @@ class KeepebbleApplication : Application() {
         credentialStore = CredentialStore(this)
         shutterbeamPreferences = ShutterbeamPreferences(this)
         launchpadPreferences = LaunchpadPreferences(this)
+        healthLogPreferences = HealthLogPreferences(this)
+        obeliskPreferences = ObeliskPreferences(this)
         clairvoyancePreferences = ClairvoyancePreferences(this)
         questLogPreferences = QuestLogPreferences(this)
         keepRepository = KeepRepository(
@@ -141,6 +159,21 @@ class KeepebbleApplication : Application() {
             updateManager = updateManager,
             scope = applicationScope,
         )
+        healthLogModule = HealthLogModule(
+            context = this,
+            prefs = healthLogPreferences,
+            scope = applicationScope,
+        )
+        obeliskModule = ObeliskModule(
+            context = this,
+            prefs = obeliskPreferences,
+            credentialStore = credentialStore,
+            keepRepository = keepRepository,
+            launchpadModule = launchpadModule,
+            healthLogModule = healthLogModule,
+            questLogPrefs = questLogPreferences,
+            scope = applicationScope,
+        )
         clairvoyanceModule = ClairvoyanceModule(
             context = this,
             prefs = clairvoyancePreferences,
@@ -159,6 +192,8 @@ class KeepebbleApplication : Application() {
         pebbleCoreRouter.registerModule(keepebbleModule)
         pebbleCoreRouter.registerModule(shutterbeamModule)
         pebbleCoreRouter.registerModule(launchpadModule)
+        pebbleCoreRouter.registerModule(healthLogModule)
+        pebbleCoreRouter.registerModule(obeliskModule)
 
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)
         emulatorBridgeClient.attachRouter(pebbleCoreRouter)

@@ -336,11 +336,18 @@ class GeminiLocationClient(
             Upcoming Calendar: ${JSONArrayString(calendarTitles.take(20))}
             Contacts with addresses: ${JSONArrayString(contactAddresses.take(20))}
 
+            NOTES / REASON STYLE (RPG QUEST JOURNAL — CRITICAL):
+            - Write "reason" like a natural, warm RPG quest journal entry in second/third person — NEVER copy/quote the raw message verbatim and NEVER prefix with "Text from X:" or "Email from X:".
+            - Bad:  Amy said "Can you go to the store to buy cheese"
+            - Good: Amy asked you to go to the store and get cheese.
+            - Good: Mom mentioned she'd like you to call her later.
+            - Good: Dr. Patel's office confirmed your checkup for Friday afternoon.
+
             Return ONLY a JSON array of up to 8 objects, ordered from MOST obvious/pressing to least:
             [
               {
                 "title": "<short actionable task, e.g. 'Buy cheese'>",
-                "reason": "<short source note, e.g. 'Text from Sarah: grab cheese'>",
+                "reason": "<natural RPG quest journal note, e.g. 'Amy asked you to go to the store and get cheese.'>",
                 "importance": 1..5,
                 "due": "<human label, e.g. 'Today 6:00 PM' or 'Dec 22'>",
                 "dueIso": "<REQUIRED ISO local datetime yyyy-MM-ddTHH:mm>",

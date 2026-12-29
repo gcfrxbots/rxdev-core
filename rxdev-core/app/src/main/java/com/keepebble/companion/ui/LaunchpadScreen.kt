@@ -2008,6 +2008,29 @@ private fun LaunchpadPreviewIcon(
                 drawLine(accent, Offset(cx - r * 0.34f, cy + r * 0.04f), Offset(cx - r * 0.06f, cy + r * 0.34f), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
                 drawLine(accent, Offset(cx - r * 0.06f, cy + r * 0.34f), Offset(cx + r * 0.54f, cy - r * 0.36f), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
             }
+            LaunchpadProtocol.ICON_OBELISK -> {
+                val mono = Path().apply {
+                    moveTo(cx, cy - r * 0.86f)
+                    lineTo(cx + r * 0.60f, cy)
+                    lineTo(cx, cy + r * 0.86f)
+                    lineTo(cx - r * 0.60f, cy)
+                    close()
+                }
+                drawPath(mono, accent)
+                drawPath(mono, stroke, style = sw)
+                val eye = Path().apply {
+                    moveTo(cx, cy - r * 0.24f)
+                    lineTo(cx + r * 0.34f, cy)
+                    lineTo(cx, cy + r * 0.24f)
+                    lineTo(cx - r * 0.34f, cy)
+                    close()
+                }
+                drawPath(eye, Color.White)
+                drawPath(eye, stroke, style = Stroke(width = 1.6.dp.toPx()))
+                drawCircle(stroke, radius = r * 0.13f, center = Offset(cx, cy))
+                drawLine(stroke, Offset(cx - r * 0.72f, cy), Offset(cx - r * 0.88f, cy), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(stroke, Offset(cx + r * 0.72f, cy), Offset(cx + r * 0.88f, cy), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            }
             else -> {
                 val p = Path()
                 for (i in 0 until 10) {

@@ -98,6 +98,38 @@ class GpsOAuthClientTest {
     }
 
     @Test
+    fun `exchangeToken omits empty Email and resolves email from auth response`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    Token=aas_et/AKppINtestMasterToken456
+                    Email=resolved@gmail.com
+                    """.trimIndent(),
+                ),
+        )
+
+        val client = GpsOAuthClient(
+            authUrl = server.url("/auth").toString(),
+            httpClient = OkHttpClient(),
+        )
+
+        val result = client.exchangeToken(
+            email = "   ",
+            oauthCookieToken = "oauth2_4/testCookieToken",
+            androidId = "0123456789abcdef",
+        )
+
+        assertEquals("aas_et/AKppINtestMasterToken456", result.masterToken)
+        assertEquals("resolved@gmail.com", result.email)
+
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(!body.contains("Email="))
+        assertTrue(body.contains("ACCESS_TOKEN=1"))
+    }
+
+    @Test
     fun `BadAuthentication surfaces KeepAuthException`() = runTest {
         server.enqueue(
             MockResponse()
