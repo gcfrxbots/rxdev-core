@@ -1,16 +1,16 @@
 {
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
-    "branch":  "dev",
-    "updatedAtUtc":  "2026-12-28T18:52:26Z",
+    "branch":  "main",
+    "updatedAtUtc":  "2026-12-29T14:58:09Z",
     "core":  {
                  "versionCode":  67,
                  "versionName":  "2.5.2",
                  "file":  "rxdev-core.apk",
-                 "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
+                 "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/rxdev-core.apk",
                  "sha256":  "d548f7809c7c6fec5bcc0b4a55a41ef9e0680ca9ab511faa1c7b6168325e5bda",
                  "sizeBytes":  13299398,
-                 "notes":  "Add Obelisk Launchpad vector icon (v37) with automatic migration, RPG-style Obelisk quest journal reasons"
+                 "notes":  "RxDev Core release"
              },
     "companionApps":  [
 
@@ -30,9 +30,9 @@
                                             "gabbro"
                                         ],
                           "file":  "keepebble.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/keepebble.pbw",
-                          "sha256":  "ec06a61308163c63408db8ef86b1b17351fec7bcab9a76bda28fcd6e2d6a8891",
-                          "sizeBytes":  243545,
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/keepebble.pbw",
+                          "sha256":  "57ce855daa2aca439c3d170ffc200a52e032df0388c655a5231a18f20b1f5c98",
+                          "sizeBytes":  243549,
                           "notes":  "Keepebble watchapp release"
                       },
                       {
@@ -45,8 +45,8 @@
                                             "gabbro"
                                         ],
                           "file":  "shutterbeam.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
-                          "sha256":  "abe770060c2932d2f54be610589fbb72cfcd4ad7649386ea8934fb3d2136c768",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/shutterbeam.pbw",
+                          "sha256":  "521df80f6450fbc282a3eb02a1513ae0db189e5019ac52d4fd997d96045d7974",
                           "sizeBytes":  34013,
                           "notes":  "Shutterbeam watchapp release"
                       },
@@ -64,10 +64,10 @@
                                             "gabbro"
                                         ],
                           "file":  "launchpad.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/launchpad.pbw",
                           "sha256":  "beba60c0429fc5e3b0dc1eca6a4b220e0e6ec401a3975718f01c31795eeafc94",
                           "sizeBytes":  199552,
-                          "notes":  "Launchpad v1.9.0: add dedicated Obelisk floating eye-monolith vector icon"
+                          "notes":  "Launchpad 3-button quick launcher watchapp"
                       },
                       {
                           "id":  "healthlog",
@@ -83,9 +83,9 @@
                                             "gabbro"
                                         ],
                           "file":  "healthlog.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
-                          "sha256":  "4b21dc37cf9c9c13b6975694f2e1deec6651a5f7fcbf095f2199d9e444764d65",
-                          "sizeBytes":  255689,
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/healthlog.pbw",
+                          "sha256":  "65aa8f3d49cce8a92d509403fce91757315c803e524f05897733d98ea8b14b3b",
+                          "sizeBytes":  255693,
                           "notes":  "HealthLog VitalGauge-style stress, heart rate \u0026 activity tracker"
                       },
                       {
@@ -102,7 +102,7 @@
                                             "gabbro"
                                         ],
                           "file":  "obelisk.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/obelisk.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/obelisk.pbw",
                           "sha256":  "c52552fb116e05107a4b731bd1ac0a21158ab00fcebcf6d445c8d00e8c0c02f0",
                           "sizeBytes":  91498,
                           "notes":  "Obelisk voice-first Gemini AI assistant for Pebble"
