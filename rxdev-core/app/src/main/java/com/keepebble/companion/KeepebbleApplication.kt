@@ -19,6 +19,9 @@ import com.keepebble.companion.obelisk.ObeliskPreferences
 import com.keepebble.companion.pebble.EmulatorBridgeClient
 import com.keepebble.companion.pebble.KeepPeriodicSyncWorker
 import com.keepebble.companion.pebble.KeepSyncForegroundService
+import com.keepebble.companion.pebble.PebbleWatchdogManager
+import com.keepebble.companion.pebble.PebbleWatchdogPreferences
+import com.keepebble.companion.pebble.PebbleWatchdogWorker
 import com.keepebble.companion.pebble.WatchMessageProcessor
 import com.keepebble.companion.pebble.WatchSyncDispatcher
 import com.keepebble.companion.questlog.QuestLogPreferences
@@ -95,6 +98,12 @@ class KeepebbleApplication : Application() {
         private set
 
     lateinit var updateManager: UpdateManager
+        private set
+
+    lateinit var pebbleWatchdogPreferences: PebbleWatchdogPreferences
+        private set
+
+    lateinit var pebbleWatchdogManager: PebbleWatchdogManager
         private set
 
     override fun onCreate() {
@@ -198,11 +207,29 @@ class KeepebbleApplication : Application() {
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)
         emulatorBridgeClient.attachRouter(pebbleCoreRouter)
 
+        pebbleWatchdogPreferences = PebbleWatchdogPreferences(this)
+        pebbleWatchdogManager = PebbleWatchdogManager(
+            context = this,
+            prefs = pebbleWatchdogPreferences,
+            scope = applicationScope,
+            onStatusChanged = { text ->
+                if (pebbleWatchdogManager.isEnabled()) {
+                    KeepSyncForegroundService.refreshNotification(this, text)
+                }
+            },
+        )
+
         if (keepRepository.isSignedIn()) {
             KeepPeriodicSyncWorker.schedule(this)
-            if (credentialStore.getWatchPreferences().keepAliveServiceEnabled) {
-                KeepSyncForegroundService.startAlwaysOn(this)
-            }
+        }
+
+        val watchdogEnabled = pebbleWatchdogManager.isEnabled()
+        if (watchdogEnabled) {
+            PebbleWatchdogWorker.schedule(this)
+            KeepSyncForegroundService.startAlwaysOn(this)
+            pebbleWatchdogManager.startMonitoring()
+        } else if (keepRepository.isSignedIn() && credentialStore.getWatchPreferences().keepAliveServiceEnabled) {
+            KeepSyncForegroundService.startAlwaysOn(this)
         }
 
         if (updateManager.uiState.value.autoCheckEnabled) {

@@ -136,6 +136,8 @@ import com.keepebble.companion.pebble.BackgroundReliabilityHelper
 import com.keepebble.companion.pebble.EmulatorBridgeClient
 import com.keepebble.companion.data.RxDevSettingsPusher
 import com.keepebble.companion.pebble.KeepSyncForegroundService
+import com.keepebble.companion.pebble.PebbleWatchdogManager
+import com.keepebble.companion.pebble.PebbleWatchdogUiState
 import com.keepebble.companion.pebble.WatchSyncDispatcher
 import com.keepebble.companion.shutterbeam.RxShutterAccessibilityService
 import com.keepebble.companion.shutterbeam.ShutterbeamMediaProjectionService
@@ -216,6 +218,7 @@ class MainActivity : ComponentActivity() {
                     dispatcher = app.watchSyncDispatcher,
                     bridgeClient = app.emulatorBridgeClient,
                     updateManager = app.updateManager,
+                    watchdogManager = app.pebbleWatchdogManager,
                 )
             }
         }
@@ -257,6 +260,7 @@ private fun RxDevCoreApp(
     dispatcher: WatchSyncDispatcher,
     bridgeClient: EmulatorBridgeClient,
     updateManager: UpdateManager,
+    watchdogManager: PebbleWatchdogManager,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -291,6 +295,7 @@ private fun RxDevCoreApp(
     val bridgeError by bridgeClient.lastBridgeError.collectAsStateWithLifecycle()
     val bleThrottleBps by bridgeClient.bleThrottleBytesPerSec.collectAsStateWithLifecycle()
     val updateState by updateManager.uiState.collectAsStateWithLifecycle()
+    val watchdogState by watchdogManager.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         updateManager.checkIfStale()
@@ -326,6 +331,7 @@ private fun RxDevCoreApp(
                 launchpadModule.refreshTheme()
                 clairvoyanceModule.refreshStateFromPrefs()
                 questLogModule.refreshStateFromPrefs()
+                watchdogManager.refreshEnvironment()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -362,6 +368,7 @@ private fun RxDevCoreApp(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
         clairvoyanceModule.refreshStateFromPrefs()
+        watchdogManager.refreshEnvironment()
     }
 
     val bgLocationPermLauncher = rememberLauncherForActivityResult(
@@ -497,6 +504,7 @@ private fun RxDevCoreApp(
                 connectedWatches = connectedWatches,
                 bridgeWatchName = bridgeWatchName,
                 batteryUnrestricted = batteryUnrestricted,
+                watchdogState = watchdogState,
                 updateState = updateState,
                 keepSignedIn = uiState.signedIn,
                 keepEmail = uiState.email,
@@ -780,6 +788,7 @@ private fun RxDevCoreApp(
                 bridgeWatchName = bridgeWatchName,
                 bridgeError = bridgeError,
                 bleThrottleBps = bleThrottleBps,
+                watchdogState = watchdogState,
                 onBack = { currentRoute = CoreRoute.DASHBOARD },
                 onBridgeUrlChange = {
                     bridgeUrlInput = it
@@ -792,6 +801,34 @@ private fun RxDevCoreApp(
                     shutterbeamModule.updateSettings { it.copy(bleThrottleBytesPerSec = bps) }
                     bridgeClient.setBleThrottleBytesPerSec(bps)
                 },
+                onToggleWatchdog = { enabled ->
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    watchdogManager.updateConfig { it.copy(enabled = enabled) }
+                },
+                onUpdateWatchdogConfig = { transform -> watchdogManager.updateConfig(transform) },
+                onTestSilentWake = { watchdogManager.triggerManualSilentWake() },
+                onWakePebbleNow = { watchdogManager.triggerManualFullWake() },
+                onClearWatchdogHistory = { watchdogManager.clearHistory() },
+                onRequestBluetoothPerm = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        bluetoothPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    }
+                },
+                onRequestCoreBattery = { BackgroundReliabilityHelper.requestIgnoreBatteryOptimizations(context) },
+                onOpenPebbleBattery = { pkg -> BackgroundReliabilityHelper.openXiaomiBatterySettings(context, pkg) },
+                onOpenXiaomiAutostart = { BackgroundReliabilityHelper.openXiaomiAutostartSettings(context) },
+                onOpenXiaomiOtherPerms = { BackgroundReliabilityHelper.openXiaomiOtherPermissions(context) },
+                onOpenOverlayPerm = { BackgroundReliabilityHelper.openOverlayPermissionSettings(context) },
+                onOpenNotificationAccess = { BackgroundReliabilityHelper.openNotificationListenerSettings(context) },
+                onOpenAccessibilitySettings = { BackgroundReliabilityHelper.openAccessibilitySettings(context) },
+                onOpenPebbleAppInfo = { pkg -> BackgroundReliabilityHelper.openAppDetails(context, pkg) },
             )
         }
 
@@ -799,6 +836,7 @@ private fun RxDevCoreApp(
             BackgroundSettingsScreen(
                 batteryUnrestricted = batteryUnrestricted,
                 keepAliveEnabled = uiState.preferences.keepAliveServiceEnabled,
+                watchdogState = watchdogState,
                 onBack = { currentRoute = CoreRoute.DASHBOARD },
                 onToggleKeepAlive = { enabled ->
                     repository.setKeepAliveServiceEnabled(enabled)
@@ -812,13 +850,15 @@ private fun RxDevCoreApp(
                             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                         KeepSyncForegroundService.startAlwaysOn(context)
-                    } else {
+                    } else if (!watchdogState.config.enabled) {
                         KeepSyncForegroundService.stop(context)
                     }
                 },
+                onOpenWatchConnection = { currentRoute = CoreRoute.WATCH_CONNECTION },
                 onRequestBatteryExemption = {
                     BackgroundReliabilityHelper.requestIgnoreBatteryOptimizations(context)
                 },
+                onOpenXiaomiAutostart = { BackgroundReliabilityHelper.openXiaomiAutostartSettings(context) },
                 onOpenAppSettings = { BackgroundReliabilityHelper.openAppDetails(context) },
             )
         }
@@ -1124,6 +1164,7 @@ private fun DashboardScreen(
     connectedWatches: List<ConnectedWatch>,
     bridgeWatchName: String?,
     batteryUnrestricted: Boolean,
+    watchdogState: PebbleWatchdogUiState,
     updateState: UpdateUiState,
     keepSignedIn: Boolean,
     keepEmail: String?,
@@ -1151,10 +1192,15 @@ private fun DashboardScreen(
         modules.filter { it.id in PUBLIC_MODULE_IDS }
     }
     val liveModulesCount = visibleModules.count { !it.isPlaceholder && it.isEnabled }
-    val watchSummary = when {
+    val baseWatchSummary = when {
         bridgeWatchName != null -> bridgeWatchName
         connectedWatches.isNotEmpty() -> connectedWatches.joinToString { "${it.name} (${it.platform})" }
         else -> "No Pebble connected"
+    }
+    val watchSummary = if (watchdogState.config.enabled) {
+        "$baseWatchSummary • Watchdog active"
+    } else {
+        baseWatchSummary
     }
     val watchOnline = bridgeWatchName != null || connectedWatches.isNotEmpty()
 
@@ -2244,10 +2290,25 @@ private fun WatchConnectionScreen(
     bridgeWatchName: String?,
     bridgeError: String?,
     bleThrottleBps: Int,
+    watchdogState: PebbleWatchdogUiState,
     onBack: () -> Unit,
     onBridgeUrlChange: (String) -> Unit,
     onToggleBridge: (Boolean) -> Unit,
     onBleThrottleChange: (Int) -> Unit,
+    onToggleWatchdog: (Boolean) -> Unit,
+    onUpdateWatchdogConfig: ((com.keepebble.core.watchdog.WatchdogConfig) -> com.keepebble.core.watchdog.WatchdogConfig) -> Unit,
+    onTestSilentWake: () -> Unit,
+    onWakePebbleNow: () -> Unit,
+    onClearWatchdogHistory: () -> Unit,
+    onRequestBluetoothPerm: () -> Unit,
+    onRequestCoreBattery: () -> Unit,
+    onOpenPebbleBattery: (String) -> Unit,
+    onOpenXiaomiAutostart: () -> Unit,
+    onOpenXiaomiOtherPerms: () -> Unit,
+    onOpenOverlayPerm: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenPebbleAppInfo: (String) -> Unit,
 ) {
     val bleOptions = remember {
         listOf(
@@ -2379,6 +2440,26 @@ private fun WatchConnectionScreen(
             }
 
             item {
+                PebbleWatchdogSection(
+                    state = watchdogState,
+                    onToggleEnabled = onToggleWatchdog,
+                    onUpdateConfig = onUpdateWatchdogConfig,
+                    onTestSilentWake = onTestSilentWake,
+                    onWakePebbleNow = onWakePebbleNow,
+                    onClearHistory = onClearWatchdogHistory,
+                    onRequestBluetoothPerm = onRequestBluetoothPerm,
+                    onRequestCoreBattery = onRequestCoreBattery,
+                    onOpenPebbleBattery = onOpenPebbleBattery,
+                    onOpenXiaomiAutostart = onOpenXiaomiAutostart,
+                    onOpenXiaomiOtherPerms = onOpenXiaomiOtherPerms,
+                    onOpenOverlayPerm = onOpenOverlayPerm,
+                    onOpenNotificationAccess = onOpenNotificationAccess,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenPebbleAppInfo = onOpenPebbleAppInfo,
+                )
+            }
+
+            item {
                 RxCard {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Registered Watchapp Routes", fontWeight = FontWeight.Bold, color = RxTextPrimary)
@@ -2424,9 +2505,12 @@ private fun WatchConnectionScreen(
 private fun BackgroundSettingsScreen(
     batteryUnrestricted: Boolean,
     keepAliveEnabled: Boolean,
+    watchdogState: PebbleWatchdogUiState,
     onBack: () -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
+    onOpenWatchConnection: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
+    onOpenXiaomiAutostart: () -> Unit,
     onOpenAppSettings: () -> Unit,
 ) {
     Scaffold(
@@ -2520,6 +2604,40 @@ private fun BackgroundSettingsScreen(
                                 modifier = if (batteryUnrestricted) Modifier.fillMaxWidth() else Modifier.weight(1f),
                             ) {
                                 Text("App Battery Settings")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                RxCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Pebble Auto-Reconnect Watchdog", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                                Text(
+                                    watchdogState.statusHeadline,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (watchdogState.config.enabled) RxActiveGreen else RxTextSecondary,
+                                )
+                            }
+                            TextButton(onClick = onOpenWatchConnection) {
+                                Text("Configure", color = RxRedBright)
+                            }
+                        }
+                        if (watchdogState.env.isXiaomiHyperOs) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = onOpenXiaomiAutostart,
+                                border = BorderStroke(1.dp, RxBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Open HyperOS Autostart Settings")
                             }
                         }
                     }
