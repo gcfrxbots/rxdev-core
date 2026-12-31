@@ -1,13 +1,13 @@
 {
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
-    "branch":  "dev",
-    "updatedAtUtc":  "2026-12-31T19:12:37Z",
+    "branch":  "main",
+    "updatedAtUtc":  "2026-12-31T19:12:52Z",
     "core":  {
                  "versionCode":  70,
                  "versionName":  "2.6.2",
                  "file":  "rxdev-core.apk",
-                 "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
+                 "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/rxdev-core.apk",
                  "sha256":  "2f6039a109f2c2389db2d451751844bf7d226074ead46c6ec2b301ed0319f204",
                  "sizeBytes":  13381562,
                  "notes":  "RxDev Core release"
@@ -30,7 +30,7 @@
                                             "gabbro"
                                         ],
                           "file":  "keepebble.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/keepebble.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/keepebble.pbw",
                           "sha256":  "57ce855daa2aca439c3d170ffc200a52e032df0388c655a5231a18f20b1f5c98",
                           "sizeBytes":  243549,
                           "notes":  "Keepebble watchapp release"
@@ -45,7 +45,7 @@
                                             "gabbro"
                                         ],
                           "file":  "shutterbeam.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/shutterbeam.pbw",
                           "sha256":  "b5989eb9331adb9fbd1f04f4fe6fafa8ffbc12949e0a0982ba9949fb1d8ec0f4",
                           "sizeBytes":  34509,
                           "notes":  "Shutterbeam watchapp release"
@@ -83,7 +83,7 @@
                                             "gabbro"
                                         ],
                           "file":  "healthlog.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/healthlog.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/healthlog.pbw",
                           "sha256":  "65aa8f3d49cce8a92d509403fce91757315c803e524f05897733d98ea8b14b3b",
                           "sizeBytes":  255693,
                           "notes":  "HealthLog VitalGauge-style stress, heart rate \u0026 activity tracker"
