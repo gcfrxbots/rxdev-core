@@ -213,7 +213,7 @@ class KeepebbleApplication : Application() {
             prefs = pebbleWatchdogPreferences,
             scope = applicationScope,
             onStatusChanged = { text ->
-                if (pebbleWatchdogManager.isEnabled()) {
+                if (pebbleWatchdogPreferences.loadConfig().enabled) {
                     KeepSyncForegroundService.refreshNotification(this, text)
                 }
             },

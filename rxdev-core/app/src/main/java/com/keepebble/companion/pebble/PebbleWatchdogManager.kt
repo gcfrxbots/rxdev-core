@@ -106,7 +106,7 @@ class PebbleWatchdogManager(
     val uiState: StateFlow<PebbleWatchdogUiState> = _uiState.asStateFlow()
 
     init {
-        refreshEnvironment()
+        refreshEnvironment(notifyListener = false)
     }
 
     fun isEnabled(): Boolean = prefs.loadConfig().enabled
@@ -167,7 +167,7 @@ class PebbleWatchdogManager(
         return next
     }
 
-    fun refreshEnvironment() {
+    fun refreshEnvironment(notifyListener: Boolean = true) {
         val cfg = _uiState.value.config
         val installed = PebbleAppWakeHelper.detectInstalledPebbleApps(appContext)
         val resolvedPkg = PebbleAppWakeHelper.resolveTargetPackage(appContext, cfg.targetPebblePackage)
@@ -200,7 +200,7 @@ class PebbleWatchdogManager(
                 ),
             )
         }
-        publishHeadline()
+        publishHeadline(notifyListener = notifyListener)
     }
 
     fun startMonitoring() {
@@ -688,7 +688,7 @@ class PebbleWatchdogManager(
         _uiState.update { it.copy(stats = updated) }
     }
 
-    private fun publishHeadline() {
+    private fun publishHeadline(notifyListener: Boolean = true) {
         val st = _uiState.value
         val headline = when {
             !st.config.enabled -> "Disabled"
@@ -702,7 +702,9 @@ class PebbleWatchdogManager(
             else -> "Waiting for first watch connection"
         }
         _uiState.update { it.copy(statusHeadline = headline) }
-        onStatusChanged(notificationSummary())
+        if (notifyListener) {
+            onStatusChanged(notificationSummary())
+        }
     }
 
     private fun resolveTargetPackage(): String? =
