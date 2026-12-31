@@ -938,5 +938,25 @@ class RxShutterAccessibilityService : AccessibilityService() {
                 service.performGlobalAction(action)
             }.getOrDefault(false)
         }
+
+        /**
+         * Exits the camera app if it is currently the foreground window so HyperOS does not
+         * keep it sitting over the lockscreen or burning camera sensor/ISP power after Shutterbeam closes.
+         */
+        fun exitCameraIfForeground(context: Context, configuredPackage: String): Boolean {
+            val service = instance ?: return false
+            val windowPkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+            val pkg = (windowPkg ?: service.activeForegroundPackage).orEmpty().trim()
+            if (pkg.isEmpty() || !matchesCameraPackage(pkg, configuredPackage)) {
+                return false
+            }
+            val km = context.applicationContext.getSystemService(KeyguardManager::class.java)
+            val action = if (km?.isKeyguardLocked == true) GLOBAL_ACTION_BACK else GLOBAL_ACTION_HOME
+            return runCatching {
+                service.performGlobalAction(action)
+            }.getOrDefault(false)
+        }
     }
 }

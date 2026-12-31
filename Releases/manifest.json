@@ -2,13 +2,13 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2026-12-31T05:09:08Z",
+    "updatedAtUtc":  "2026-12-31T19:12:37Z",
     "core":  {
-                 "versionCode":  69,
-                 "versionName":  "2.6.1",
+                 "versionCode":  70,
+                 "versionName":  "2.6.2",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "28dd967bb818b6d4c97af918fa63dc189c06c5d9159d8bf225664ce5bc72a132",
+                 "sha256":  "2f6039a109f2c2389db2d451751844bf7d226074ead46c6ec2b301ed0319f204",
                  "sizeBytes":  13381562,
                  "notes":  "RxDev Core release"
              },
@@ -39,15 +39,15 @@
                           "id":  "shutterbeam",
                           "name":  "Shutterbeam",
                           "watchappUuid":  "9d5b3f21-8c4e-4a7b-8d6f-2e9b4a8c3f02",
-                          "version":  "1.5.0",
+                          "version":  "1.5.1",
                           "platforms":  [
                                             "emery",
                                             "gabbro"
                                         ],
                           "file":  "shutterbeam.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/shutterbeam.pbw",
-                          "sha256":  "521df80f6450fbc282a3eb02a1513ae0db189e5019ac52d4fd997d96045d7974",
-                          "sizeBytes":  34013,
+                          "sha256":  "b5989eb9331adb9fbd1f04f4fe6fafa8ffbc12949e0a0982ba9949fb1d8ec0f4",
+                          "sizeBytes":  34509,
                           "notes":  "Shutterbeam watchapp release"
                       },
                       {

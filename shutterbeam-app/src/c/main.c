@@ -40,6 +40,22 @@ static AppTimer *s_guide_timer = NULL;
 static AppTimer *s_backlight_timer = NULL;
 static AppTimer *s_anim_timer = NULL;
 static AppTimer *s_connect_timer = NULL;
+static AppTimer *s_exit_timer = NULL;
+static bool s_exiting = false;
+
+static void finish_exit_cb(void) {
+  if (s_exit_timer) {
+    app_timer_cancel(s_exit_timer);
+    s_exit_timer = NULL;
+  }
+  window_stack_pop_all(true);
+}
+
+static void exit_timer_cb(void *ctx) {
+  (void)ctx;
+  s_exit_timer = NULL;
+  finish_exit_cb();
+}
 
 static void connect_timer_cb(void *ctx) {
   (void)ctx;
@@ -724,8 +740,15 @@ static void back_click_cb(ClickRecognizerRef recognizer, void *context) {
     if (s_view_layer) layer_mark_dirty(s_view_layer);
     return;
   }
-  comm_send_stop();
-  window_stack_pop_all(true);
+  if (s_exiting) {
+    finish_exit_cb();
+    return;
+  }
+  s_exiting = true;
+  comm_send_stop_and_notify(finish_exit_cb);
+  if (!s_exit_timer) {
+    s_exit_timer = app_timer_register(250, exit_timer_cb, NULL);
+  }
 }
 
 static void click_config_provider(void *context) {
@@ -816,6 +839,10 @@ static void window_unload(Window *window) {
   if (s_connect_timer) {
     app_timer_cancel(s_connect_timer);
     s_connect_timer = NULL;
+  }
+  if (s_exit_timer) {
+    app_timer_cancel(s_exit_timer);
+    s_exit_timer = NULL;
   }
   s_rot_anim_active = false;
   set_backlight_hold(false);

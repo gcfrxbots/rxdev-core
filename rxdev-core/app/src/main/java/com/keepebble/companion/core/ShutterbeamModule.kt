@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.OrientationEventListener
 import com.keepebble.companion.pebble.EmulatorBridgeClient
@@ -16,7 +17,10 @@ import com.keepebble.companion.shutterbeam.ShutterbeamSettings
 import com.keepebble.core.shutterbeam.OrientationHysteresis
 import com.keepebble.core.shutterbeam.PhoneOrientation
 import com.keepebble.core.shutterbeam.ShutterbeamFrameEncoder
+import com.keepebble.core.shutterbeam.ShutterbeamLifecyclePolicy
 import com.keepebble.core.shutterbeam.ShutterbeamProtocol
+import com.keepebble.core.shutterbeam.ShutterbeamStopDecision
+import io.rebble.pebblekit2.client.DefaultPebbleInfoRetriever
 import io.rebble.pebblekit2.client.DefaultPebbleSender
 import io.rebble.pebblekit2.common.model.PebbleDictionary
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
@@ -31,11 +35,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 data class ShutterbeamUiState(
@@ -86,6 +92,8 @@ class ShutterbeamModule(
     private var projectionPromptDismissedForCameraSession: Boolean = false
     @Volatile
     private var projectionPromptRequestedForCameraSession: Boolean = false
+    @Volatile
+    private var launchedCameraForSession: Boolean = false
 
     override val id: String = MODULE_ID
     override val watchappUuid: UUID = ShutterbeamProtocol.WATCHAPP_UUID
@@ -120,12 +128,13 @@ class ShutterbeamModule(
         cameraClosedNotified = false
         projectionPromptDismissedForCameraSession = false
         projectionPromptRequestedForCameraSession = false
+        launchedCameraForSession = true
         RxShutterAccessibilityService.wakeScreenAndLaunchCamera(appContext, st.cameraPackage)
         startStreamingLoop(watch)
     }
 
     override suspend fun onWatchAppClosed(watch: WatchIdentifier) {
-        stopStreamingLoop()
+        stopStreamingLoop(exitCameraIfLaunched = true)
     }
 
     override suspend fun onWatchMessage(data: PebbleDictionary, watch: WatchIdentifier?) {
@@ -146,6 +155,7 @@ class ShutterbeamModule(
                 cameraClosedNotified = false
                 projectionPromptDismissedForCameraSession = false
                 projectionPromptRequestedForCameraSession = false
+                launchedCameraForSession = true
                 RxShutterAccessibilityService.wakeScreenAndLaunchCamera(appContext, latest.cameraPackage)
                 encoder.reset()
                 startStreamingLoop(watch ?: activeWatch)
@@ -167,7 +177,7 @@ class ShutterbeamModule(
             }
 
             ShutterbeamProtocol.MSG_W2P_STOP -> {
-                stopStreamingLoop()
+                stopStreamingLoop(exitCameraIfLaunched = true)
             }
         }
     }
@@ -176,6 +186,9 @@ class ShutterbeamModule(
         val next = prefs.update(transform)
         encoder.reset()
         _uiState.update { it.copy(settings = next) }
+        if (!next.enabled) {
+            stopStreamingLoop(exitCameraIfLaunched = false)
+        }
         if (next.bleThrottleBytesPerSec != emulatorBridgeClient?.bleThrottleBytesPerSec?.value) {
             emulatorBridgeClient?.setBleThrottleBytesPerSec(next.bleThrottleBytesPerSec)
         }
@@ -209,6 +222,10 @@ class ShutterbeamModule(
     }
 
     private fun isCameraOpen(settings: ShutterbeamSettings): Boolean {
+        val pm = appContext.getSystemService(PowerManager::class.java)
+        if (pm != null && !pm.isInteractive) {
+            return false
+        }
         if (MediaProjectionPromptActivity.isShowing.value ||
             System.currentTimeMillis() - MediaProjectionPromptActivity.lastPromptClosedMs < PROMPT_GRACE_MS
         ) {
@@ -217,7 +234,8 @@ class ShutterbeamModule(
         if (System.currentTimeMillis() < cameraLaunchGraceUntilMs) {
             return true
         }
-        val a11y = RxShutterAccessibilityService.instance ?: return true
+        val a11y = RxShutterAccessibilityService.instance
+            ?: return ShutterbeamMediaProjectionService.isRunning.value
         return a11y.isCameraInForeground(settings.cameraPackage)
     }
 
@@ -274,6 +292,11 @@ class ShutterbeamModule(
                 else -> 9_500f
             }
             var persistentSender: DefaultPebbleSender? = null
+            var cameraClosedSinceMs = 0L
+            var consecutiveSendFailures = 0
+            var firstFailureAtMs = 0L
+            var lastWatchVerifyAtMs = System.currentTimeMillis()
+            var autoStoppedExitCamera = false
 
             try {
                 while (isActive && prefs.load().enabled) {
@@ -283,9 +306,31 @@ class ShutterbeamModule(
                         continue
                     }
 
+                    // Periodic ground-truth watch & active-app check to stop orphaned streams even if
+                    // MSG_W2P_STOP and onAppClosed were both missed over Bluetooth.
+                    if (emulatorBridgeClient?.isEnabled != true && now - lastWatchVerifyAtMs >= WATCH_VERIFY_INTERVAL_MS) {
+                        lastWatchVerifyAtMs = now
+                        val (watchConnected, appMatches) = verifyWatchAndAppActive(targetWatch ?: activeWatch)
+                        val verifyDecision = ShutterbeamLifecyclePolicy.evaluate(
+                            cameraClosedDurationMs = if (cameraClosedSinceMs > 0L) now - cameraClosedSinceMs else 0L,
+                            consecutiveSendFailures = consecutiveSendFailures,
+                            sendFailureDurationMs = if (firstFailureAtMs > 0L) now - firstFailureAtMs else 0L,
+                            watchConnected = watchConnected,
+                            activeWatchappMatches = appMatches,
+                        )
+                        if (verifyDecision is ShutterbeamStopDecision.StopSession) {
+                            Log.i(TAG, "Auto-stopping Shutterbeam session: ${verifyDecision.reason}")
+                            autoStoppedExitCamera = true
+                            break
+                        }
+                    }
+
                     val settings = prefs.load()
 
                     if (!isCameraOpen(settings)) {
+                        if (cameraClosedSinceMs == 0L) {
+                            cameraClosedSinceMs = now
+                        }
                         if (!cameraClosedNotified) {
                             cameraClosedNotified = true
                             projectionPromptDismissedForCameraSession = false
@@ -305,10 +350,29 @@ class ShutterbeamModule(
                                 )
                             }
                         }
+                        val closedDurationMs = now - cameraClosedSinceMs
+                        when (val decision = ShutterbeamLifecyclePolicy.evaluate(
+                            cameraClosedDurationMs = closedDurationMs,
+                            consecutiveSendFailures = consecutiveSendFailures,
+                            sendFailureDurationMs = if (firstFailureAtMs > 0L) now - firstFailureAtMs else 0L,
+                        )) {
+                            ShutterbeamStopDecision.StopProjectionOnly -> {
+                                if (ShutterbeamMediaProjectionService.isRunning.value) {
+                                    Log.i(TAG, "Stopping idle MediaProjection after ${closedDurationMs}ms camera closed")
+                                    ShutterbeamMediaProjectionService.stop(appContext)
+                                }
+                            }
+                            is ShutterbeamStopDecision.StopSession -> {
+                                Log.i(TAG, "Auto-stopping Shutterbeam stream: ${decision.reason}")
+                                break
+                            }
+                            ShutterbeamStopDecision.KeepRunning -> Unit
+                        }
                         delay(250L)
                         continue
                     }
 
+                    cameraClosedSinceMs = 0L
                     if (cameraClosedNotified) {
                         cameraClosedNotified = false
                         projectionPromptDismissedForCameraSession = false
@@ -494,6 +558,8 @@ class ShutterbeamModule(
                     }
 
                     if (sentOk) {
+                        consecutiveSendFailures = 0
+                        firstFailureAtMs = 0L
                         val afterMs = System.currentTimeMillis()
                         val txDt = (afterMs - txStartMs).coerceAtLeast(10L)
                         if (encoded.totalBytes >= 400) {
@@ -514,6 +580,21 @@ class ShutterbeamModule(
                             )
                         }
                     } else {
+                        if (abortSnapshot == pendingShutterAbortId) {
+                            val failNow = System.currentTimeMillis()
+                            if (firstFailureAtMs == 0L) firstFailureAtMs = failNow
+                            consecutiveSendFailures++
+                            val failDecision = ShutterbeamLifecyclePolicy.evaluate(
+                                cameraClosedDurationMs = 0L,
+                                consecutiveSendFailures = consecutiveSendFailures,
+                                sendFailureDurationMs = failNow - firstFailureAtMs,
+                            )
+                            if (failDecision is ShutterbeamStopDecision.StopSession) {
+                                Log.i(TAG, "Auto-stopping Shutterbeam stream: ${failDecision.reason}")
+                                autoStoppedExitCamera = true
+                                break
+                            }
+                        }
                         delay(80L)
                     }
                 }
@@ -526,18 +607,58 @@ class ShutterbeamModule(
                 stopOrientationListener()
                 runCatching { persistentSender?.close() }
                 persistentSender = null
+                if (ShutterbeamMediaProjectionService.isRunning.value) {
+                    ShutterbeamMediaProjectionService.stop(appContext)
+                }
+                if (autoStoppedExitCamera && launchedCameraForSession) {
+                    launchedCameraForSession = false
+                    RxShutterAccessibilityService.exitCameraIfForeground(appContext, prefs.load().cameraPackage)
+                } else {
+                    launchedCameraForSession = false
+                }
                 _uiState.update { it.copy(streaming = false, fps = 0f, captureSourceLabel = "Standby") }
             }
         }
     }
 
-    private fun stopStreamingLoop() {
+    private suspend fun verifyWatchAndAppActive(targetWatch: WatchIdentifier?): Pair<Boolean, Boolean> {
+        return runCatching {
+            val retriever = DefaultPebbleInfoRetriever(appContext)
+            val watches = withTimeoutOrNull(1_500L) {
+                retriever.getConnectedWatches().firstOrNull()
+            } ?: return true to true // Provider briefly busy/unknown -> don't false-kill
+            if (watches.isEmpty()) {
+                return false to false
+            }
+            val watch = watches.firstOrNull { targetWatch == null || it.id == targetWatch } ?: watches.first()
+            val activeApp = withTimeoutOrNull(1_500L) {
+                retriever.getActiveApp(watch.id).firstOrNull()
+            }
+            if (activeApp != null && activeApp.id != watchappUuid) {
+                return true to false
+            }
+            true to true
+        }.getOrDefault(true to true)
+    }
+
+    private fun stopStreamingLoop(exitCameraIfLaunched: Boolean = false) {
+        val shouldExitCamera = exitCameraIfLaunched && launchedCameraForSession
+        launchedCameraForSession = false
         stopOrientationListener()
         streamJob?.cancel()
         streamJob = null
         cameraClosedNotified = false
         projectionPromptDismissedForCameraSession = false
         projectionPromptRequestedForCameraSession = false
+        if (MediaProjectionPromptActivity.isShowing.value) {
+            MediaProjectionPromptActivity.dismissIfShowing(RxShutterAccessibilityService.instance)
+        }
+        if (ShutterbeamMediaProjectionService.isRunning.value) {
+            ShutterbeamMediaProjectionService.stop(appContext)
+        }
+        if (shouldExitCamera) {
+            RxShutterAccessibilityService.exitCameraIfForeground(appContext, prefs.load().cameraPackage)
+        }
         _uiState.update { it.copy(streaming = false, fps = 0f, captureSourceLabel = "Standby") }
     }
 
@@ -742,5 +863,6 @@ class ShutterbeamModule(
         private const val TAG = "ShutterbeamModule"
         private const val CAMERA_LAUNCH_GRACE_MS = 3000L
         private const val PROMPT_GRACE_MS = 1500L
+        private const val WATCH_VERIFY_INTERVAL_MS = 10_000L
     }
 }

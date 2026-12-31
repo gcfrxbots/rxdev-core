@@ -16,6 +16,7 @@ typedef struct {
 static ShutterUpdateCb s_frame_cb = NULL;
 static ShutterStatusCb s_status_cb = NULL;
 static ShutterOrientationCb s_orient_cb = NULL;
+static ShutterStopDoneCb s_stop_done_cb = NULL;
 static OutboxItem s_queue[OUTBOX_CAP];
 static uint8_t s_q_count = 0;
 static bool s_in_flight = false;
@@ -181,7 +182,14 @@ static void inbox_dropped_cb(AppMessageResult reason, void *context) {
 static void outbox_sent_cb(DictionaryIterator *iter, void *context) {
   (void)iter;
   (void)context;
+  bool was_stop = (s_q_count > 0 && s_queue[0].msg_type == MSG_W2P_STOP);
   pop_head();
+  if (was_stop && s_stop_done_cb) {
+    ShutterStopDoneCb cb = s_stop_done_cb;
+    s_stop_done_cb = NULL;
+    cb();
+    return;
+  }
   dispatch_next();
 }
 
@@ -196,7 +204,14 @@ static void outbox_failed_cb(DictionaryIterator *iter, AppMessageResult reason, 
       s_retry_timer = app_timer_register(60, retry_cb, NULL);
     }
   } else {
+    bool was_stop = (s_q_count > 0 && s_queue[0].msg_type == MSG_W2P_STOP);
     pop_head();
+    if (was_stop && s_stop_done_cb) {
+      ShutterStopDoneCb cb = s_stop_done_cb;
+      s_stop_done_cb = NULL;
+      cb();
+      return;
+    }
     dispatch_next();
   }
 }
@@ -222,6 +237,7 @@ void comm_deinit(void) {
   s_frame_cb = NULL;
   s_status_cb = NULL;
   s_orient_cb = NULL;
+  s_stop_done_cb = NULL;
 }
 
 void comm_set_callbacks(ShutterUpdateCb frame_cb,
@@ -258,6 +274,12 @@ void comm_send_switch_camera(void) {
 }
 
 void comm_send_stop(void) {
+  OutboxItem item = { .msg_type = MSG_W2P_STOP, .arg8 = 0, .frame_id = 0, .retries_left = 1 };
+  enqueue_msg(&item, true);
+}
+
+void comm_send_stop_and_notify(ShutterStopDoneCb on_done) {
+  s_stop_done_cb = on_done;
   OutboxItem item = { .msg_type = MSG_W2P_STOP, .arg8 = 0, .frame_id = 0, .retries_left = 1 };
   enqueue_msg(&item, true);
 }
