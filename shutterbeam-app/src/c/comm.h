@@ -6,6 +6,7 @@
 typedef void (*ShutterUpdateCb)(bool frame_ready, bool keep_backlight, bool is_landscape);
 typedef void (*ShutterStatusCb)(uint8_t status, const char *text, bool is_shutter_ack);
 typedef void (*ShutterOrientationCb)(uint8_t orientation);
+typedef void (*ShutterStopDoneCb)(void);
 
 void comm_init(void);
 void comm_deinit(void);
@@ -19,3 +20,4 @@ void comm_send_set_preset(uint8_t preset);
 void comm_send_frame_ack(uint16_t frame_id);
 void comm_send_switch_camera(void);
 void comm_send_stop(void);
+void comm_send_stop_and_notify(ShutterStopDoneCb on_done);

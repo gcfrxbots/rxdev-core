@@ -13,15 +13,21 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
-        val app = context.applicationContext as? KeepebbleApplication
-        val store = app?.credentialStore ?: CredentialStore(context.applicationContext)
+        val appCtx = context.applicationContext
+        val app = appCtx as? KeepebbleApplication
+        val store = app?.credentialStore ?: CredentialStore(appCtx)
         val prefs = store.getWatchPreferences()
         val hasCreds = app?.keepRepository?.isSignedIn() ?: (store.getCredentials() != null)
+        val watchdogEnabled = PebbleWatchdogPreferences(appCtx).loadConfig().enabled
+
         if (hasCreds) {
-            KeepPeriodicSyncWorker.schedule(context.applicationContext)
-            if (prefs.keepAliveServiceEnabled) {
-                KeepSyncForegroundService.startAlwaysOn(context.applicationContext)
-            }
+            KeepPeriodicSyncWorker.schedule(appCtx)
+        }
+        if (watchdogEnabled) {
+            PebbleWatchdogWorker.schedule(appCtx)
+        }
+        if (watchdogEnabled || (hasCreds && prefs.keepAliveServiceEnabled)) {
+            KeepSyncForegroundService.startAlwaysOn(appCtx)
         }
     }
 }

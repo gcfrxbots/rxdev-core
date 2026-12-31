@@ -11,8 +11,11 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
+import com.keepebble.companion.pebble.PebbleAppWakeHelper
 import com.keepebble.core.clairvoyance.MapsNavigationParser
 import com.keepebble.core.clairvoyance.ParsedMapsNotification
+import com.keepebble.core.watchdog.PebbleNotificationStatus
+import com.keepebble.core.watchdog.PebbleWatchdogEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +37,7 @@ class ClairvoyanceNavNotificationService : NotificationListenerService() {
         super.onListenerConnected()
         activeInstance = this
         syncFromActiveNotifications()
+        syncPebbleNotificationState()
     }
 
     override fun onListenerDisconnected() {
@@ -56,7 +60,11 @@ class ClairvoyanceNavNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn?.packageName != MAPS_PACKAGE) return
+        val pkg = sbn?.packageName ?: return
+        if (pkg in PebbleAppWakeHelper.KNOWN_PEBBLE_PACKAGES) {
+            syncPebbleNotificationState(changedPackage = pkg)
+        }
+        if (pkg != MAPS_PACKAGE) return
         val n = sbn.notification ?: return
         val ongoing = (n.flags and Notification.FLAG_ONGOING_EVENT) != 0 || sbn.isOngoing
         if (!ongoing) return
@@ -77,8 +85,44 @@ class ClairvoyanceNavNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (sbn?.packageName != MAPS_PACKAGE) return
+        val pkg = sbn?.packageName ?: return
+        if (pkg in PebbleAppWakeHelper.KNOWN_PEBBLE_PACKAGES) {
+            syncPebbleNotificationState(changedPackage = pkg)
+        }
+        if (pkg != MAPS_PACKAGE) return
         syncFromActiveNotifications()
+    }
+
+    private fun syncPebbleNotificationState(changedPackage: String? = null) {
+        val active = runCatching { activeNotifications }.getOrNull().orEmpty()
+        val pebbleSbns = active.filter { sbn ->
+            sbn.packageName in PebbleAppWakeHelper.KNOWN_PEBBLE_PACKAGES &&
+                ((sbn.notification?.flags ?: 0) and Notification.FLAG_ONGOING_EVENT != 0 || sbn.isOngoing)
+        }
+        if (pebbleSbns.isEmpty()) {
+            val pkg = changedPackage ?: _pebbleNotificationState.value?.packageName ?: return
+            _pebbleNotificationState.value = PebbleNotificationSignal(
+                packageName = pkg,
+                hasOngoing = false,
+                status = PebbleNotificationStatus.REMOVED,
+                summary = "Ongoing notification removed",
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            return
+        }
+
+        val target = pebbleSbns.firstOrNull { changedPackage != null && it.packageName == changedPackage }
+            ?: pebbleSbns.first()
+        val texts = target.notification?.let { extractNotificationTexts(this, it) }.orEmpty()
+        val status = PebbleWatchdogEngine.classifyNotificationTexts(texts = texts, hasOngoing = true)
+        val summary = texts.firstOrNull { it.isNotBlank() }?.take(64)
+        _pebbleNotificationState.value = PebbleNotificationSignal(
+            packageName = target.packageName,
+            hasOngoing = true,
+            status = status,
+            summary = summary,
+            updatedAtMs = System.currentTimeMillis(),
+        )
     }
 
     private fun syncFromActiveNotifications() {
@@ -121,6 +165,14 @@ class ClairvoyanceNavNotificationService : NotificationListenerService() {
         }
     }
 
+    data class PebbleNotificationSignal(
+        val packageName: String,
+        val hasOngoing: Boolean,
+        val status: PebbleNotificationStatus,
+        val summary: String? = null,
+        val updatedAtMs: Long = 0L,
+    )
+
     companion object {
         const val MAPS_PACKAGE = "com.google.android.apps.maps"
 
@@ -129,6 +181,9 @@ class ClairvoyanceNavNotificationService : NotificationListenerService() {
 
         private val _navState = MutableStateFlow(MapsNavigationSignal())
         val navState: StateFlow<MapsNavigationSignal> = _navState.asStateFlow()
+
+        private val _pebbleNotificationState = MutableStateFlow<PebbleNotificationSignal?>(null)
+        val pebbleNotificationState: StateFlow<PebbleNotificationSignal?> = _pebbleNotificationState.asStateFlow()
 
         fun isListenerConnected(): Boolean = activeInstance != null
 

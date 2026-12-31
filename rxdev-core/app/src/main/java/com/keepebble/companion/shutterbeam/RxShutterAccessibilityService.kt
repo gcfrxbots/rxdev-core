@@ -897,5 +897,66 @@ class RxShutterAccessibilityService : AccessibilityService() {
                 true
             }.getOrDefault(false)
         }
+
+        /**
+         * Starts a target app using the connected AccessibilityService context when available
+         * (exempt from Android 15/16 background activity launch restrictions).
+         */
+        fun launchAppFromBackground(
+            context: Context,
+            packageName: String,
+            noAnimation: Boolean = true,
+        ): Boolean {
+            val service = instance ?: return false
+            val intent = service.packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (noAnimation) {
+                    addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                }
+            } ?: return false
+            return runCatching {
+                service.startActivity(intent)
+                true
+            }.onFailure { err ->
+                Log.w(TAG, "Accessibility background launch failed for $packageName: ${err.message}")
+            }.getOrDefault(false)
+        }
+
+        /**
+         * Returns Home (if screen was off) or Back (if screen was on) only if the specified
+         * package is currently the active foreground window.
+         */
+        fun returnFromPackage(targetPackage: String, useHome: Boolean): Boolean {
+            val service = instance ?: return false
+            val curPkg = service.activeForegroundPackage
+                ?: runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+            if (!curPkg.equals(targetPackage, ignoreCase = true)) {
+                return false
+            }
+            val action = if (useHome) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK
+            return runCatching {
+                service.performGlobalAction(action)
+            }.getOrDefault(false)
+        }
+
+        /**
+         * Exits the camera app if it is currently the foreground window so HyperOS does not
+         * keep it sitting over the lockscreen or burning camera sensor/ISP power after Shutterbeam closes.
+         */
+        fun exitCameraIfForeground(context: Context, configuredPackage: String): Boolean {
+            val service = instance ?: return false
+            val windowPkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+            val pkg = (windowPkg ?: service.activeForegroundPackage).orEmpty().trim()
+            if (pkg.isEmpty() || !matchesCameraPackage(pkg, configuredPackage)) {
+                return false
+            }
+            val km = context.applicationContext.getSystemService(KeyguardManager::class.java)
+            val action = if (km?.isKeyguardLocked == true) GLOBAL_ACTION_BACK else GLOBAL_ACTION_HOME
+            return runCatching {
+                service.performGlobalAction(action)
+            }.getOrDefault(false)
+        }
     }
 }
