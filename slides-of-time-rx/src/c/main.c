@@ -413,6 +413,52 @@ static void mode_timer_cb(void *ctx) {
   }
 }
 
+static int16_t lerp_i16(int16_t a, int16_t b, int16_t t_1000) {
+  return (int16_t)(a + ((int32_t)(b - a) * t_1000 + 500) / 1000);
+}
+
+static void interp_glyph_size(const SotGlyphSize *a, const SotGlyphSize *b, int16_t t_1000, SotGlyphSize *out) {
+  if (t_1000 <= 0) { *out = *a; return; }
+  if (t_1000 >= 1000) { *out = *b; return; }
+  out->glyph_w = lerp_i16(a->glyph_w, b->glyph_w, t_1000);
+  out->glyph_h = lerp_i16(a->glyph_h, b->glyph_h, t_1000);
+  out->stroke  = lerp_i16(a->stroke,  b->stroke,  t_1000);
+  out->top_bar = lerp_i16(a->top_bar, b->top_bar, t_1000);
+  out->mid_bar = lerp_i16(a->mid_bar, b->mid_bar, t_1000);
+  out->bot_bar = lerp_i16(a->bot_bar, b->bot_bar, t_1000);
+  out->mid_y   = lerp_i16(a->mid_y,   b->mid_y,   t_1000);
+  if (out->stroke < 2) out->stroke = 2;
+  if (out->top_bar < 2) out->top_bar = 2;
+  if (out->mid_bar < 2) out->mid_bar = 2;
+  if (out->bot_bar < 2) out->bot_bar = 2;
+}
+
+static int16_t pos_to_cy(const SotMetrics *m, int32_t pos_1000) {
+  int16_t step_outer = (int16_t)(m->row_cy[1] - m->row_cy[0]);
+  if (pos_1000 < 0) {
+    return (int16_t)(m->row_cy[0] + (pos_1000 * step_outer) / 1000);
+  }
+  if (pos_1000 >= 4000) {
+    int16_t step_bot = (int16_t)(m->row_cy[4] - m->row_cy[3]);
+    return (int16_t)(m->row_cy[4] + ((pos_1000 - 4000) * step_bot) / 1000);
+  }
+  int seg = (int)(pos_1000 / 1000);
+  int16_t frac = (int16_t)(pos_1000 - seg * 1000);
+  return lerp_i16(m->row_cy[seg], m->row_cy[seg + 1], frac);
+}
+
+static void pos_to_glyph_size(const SotMetrics *m, int32_t pos_1000, SotGlyphSize *out) {
+  int32_t dist = pos_1000 - 2000;
+  if (dist < 0) dist = -dist;
+  if (dist <= 1000) {
+    interp_glyph_size(&m->tier[0], &m->tier[1], (int16_t)dist, out);
+  } else if (dist <= 2000) {
+    interp_glyph_size(&m->tier[1], &m->tier[2], (int16_t)(dist - 1000), out);
+  } else {
+    *out = m->tier[2];
+  }
+}
+
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
   GRect full_bounds = layer_get_bounds(layer);
   GRect ub = layer_get_unobstructed_bounds(layer);
@@ -424,7 +470,10 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   // Shift vertically upward by half the obstructed height so rows 1-3 sit cleanly centered above Quick View.
   if (ub.size.h > 0 && ub.size.h < full_bounds.size.h) {
     int16_t shift_y = (int16_t)((full_bounds.size.h - ub.size.h) / 2);
-    for (int r = 0; r < 5; r++) m.row_y[r] = (int16_t)(m.row_y[r] - shift_y);
+    for (int r = 0; r < 5; r++) {
+      m.row_y[r] = (int16_t)(m.row_y[r] - shift_y);
+      m.row_cy[r] = (int16_t)(m.row_cy[r] - shift_y);
+    }
     m.hl_y = (int16_t)(m.hl_y - shift_y);
     m.top_cut = (int16_t)(m.top_cut - shift_y);
     m.bot_cut = (int16_t)(m.bot_cut - shift_y);
@@ -445,51 +494,57 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
 #if defined(PBL_ROUND)
   if (s_cfg.display_side_cols != SIDECOLS_OFF) {
     GColor side_fg = (s_cfg.display_side_cols == SIDECOLS_WHITE) ? pal.fg_main : pal.fg_dim;
-    int16_t lx = (int16_t)(m.col_x[0] - m.col_pitch);
-    int16_t rx = (int16_t)(m.col_x[3] + m.col_pitch);
+    int16_t lcx = (int16_t)(m.col_cx[0] - m.col_pitch);
+    int16_t rcx = (int16_t)(m.col_cx[3] + m.col_pitch);
     for (int r = 0; r < 5; r++) {
+      const SotGlyphSize *gs = &m.tier[m.row_tier[r]];
       char c1 = (char)('0' + ((r * 3 + 7 + (s_seed & 0xF)) % 10));
       char c2 = (char)('0' + ((r * 5 + 2 + ((s_seed >> 4) & 0xF)) % 10));
-      sot_draw_glyph_banded(ctx, &m, c1, lx, m.row_y[r], side_fg, pal.fg_dim, pal.fg_center,
-                            s_cfg.sans_serif != 0, false, pal.center_outline, pal.center_outline_color);
-      sot_draw_glyph_banded(ctx, &m, c2, rx, m.row_y[r], side_fg, pal.fg_dim, pal.fg_center,
-                            s_cfg.sans_serif != 0, false, pal.center_outline, pal.center_outline_color);
+      sot_draw_glyph_sized_banded(ctx, &m, gs, c1, lcx, m.row_cy[r],
+                                  side_fg, pal.fg_dim, pal.fg_center,
+                                  s_cfg.sans_serif != 0, false,
+                                  pal.center_outline, pal.center_outline_color);
+      sot_draw_glyph_sized_banded(ctx, &m, gs, c2, rcx, m.row_cy[r],
+                                  side_fg, pal.fg_dim, pal.fg_center,
+                                  s_cfg.sans_serif != 0, false,
+                                  pal.center_outline, pal.center_outline_color);
     }
   }
 #endif
 
   bool any_anim = is_any_col_animating();
 
-  // Draw each column using per-pixel banded shading so sliding glyphs smoothly
-  // transition into/out of top gray (y < top_cut), bottom gray (y >= bot_cut),
-  // and center highlight band!
+  // Draw each column with perspective-tiered scaling (center=100% original,
+  // bordering rows slightly smaller, outer rows smaller still with ~8% edge crop)
+  // and per-pixel banded shading across top/bottom gray & highlight cuts!
   for (int c = 0; c < 4; c++) {
     ColAnim *ca = &s_col_anim[c];
     if (ca->animating && ca->progress < 1000) {
-      int16_t total_px = (int16_t)(ca->steps * m.row_pitch);
-      int16_t shift_px = (int16_t)(((int32_t)total_px * ca->progress) / 1000);
+      int32_t shift_1000 = (int32_t)ca->steps * (int32_t)ca->progress;
       int tape_len = ca->steps + 5;
       for (int s = 0; s < tape_len; s++) {
-        int16_t gy;
+        int32_t pos_1000;
         if (ca->dir > 0) {
-          gy = (int16_t)(m.row_y[0] + (s - (int)ca->steps) * m.row_pitch + shift_px);
+          pos_1000 = ((int32_t)s - (int32_t)ca->steps) * 1000 + shift_1000;
         } else {
-          gy = (int16_t)(m.row_y[0] + s * m.row_pitch - shift_px);
+          pos_1000 = (int32_t)s * 1000 - shift_1000;
         }
-        if ((int16_t)(gy + m.glyph_h) <= 0 || gy >= m.screen_h) continue;
-        sot_draw_glyph_banded(ctx, &m, ca->tape[s], m.col_x[c], gy,
-                              pal.fg_main, pal.fg_dim, pal.fg_center,
-                              s_cfg.sans_serif != 0, pal.dim_dither_50,
-                              pal.center_outline, pal.center_outline_color);
+        if (pos_1000 < -1000 || pos_1000 > 5000) continue;
+        int16_t cy = pos_to_cy(&m, pos_1000);
+        SotGlyphSize gs;
+        pos_to_glyph_size(&m, pos_1000, &gs);
+        sot_draw_glyph_sized_banded(ctx, &m, &gs, ca->tape[s], m.col_cx[c], cy,
+                                    pal.fg_main, pal.fg_dim, pal.fg_center,
+                                    s_cfg.sans_serif != 0, pal.dim_dither_50,
+                                    pal.center_outline, pal.center_outline_color);
       }
     } else {
       for (int r = 0; r < 5; r++) {
-        int16_t gy = m.row_y[r];
-        if ((int16_t)(gy + m.glyph_h) <= 0 || gy >= m.screen_h) continue;
-        sot_draw_glyph_banded(ctx, &m, s_target_rows[r].chars[c], m.col_x[c], gy,
-                              pal.fg_main, pal.fg_dim, pal.fg_center,
-                              s_cfg.sans_serif != 0, pal.dim_dither_50,
-                              pal.center_outline, pal.center_outline_color);
+        const SotGlyphSize *gs = &m.tier[m.row_tier[r]];
+        sot_draw_glyph_sized_banded(ctx, &m, gs, s_target_rows[r].chars[c], m.col_cx[c], m.row_cy[r],
+                                    pal.fg_main, pal.fg_dim, pal.fg_center,
+                                    s_cfg.sans_serif != 0, pal.dim_dither_50,
+                                    pal.center_outline, pal.center_outline_color);
       }
     }
   }
@@ -498,14 +553,15 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   if ((s_cfg.permanent_hints || s_showing_hints) && !s_showing_splash && !s_scrambled && !any_anim) {
     for (int r = 0; r < 5; r++) {
       int16_t ry = m.row_y[r];
-      if ((int16_t)(ry + m.glyph_h) <= 0 || ry >= m.screen_h) continue;
+      int16_t rh = m.tier[m.row_tier[r]].glyph_h;
+      if ((int16_t)(ry + rh) <= 0 || ry >= m.screen_h) continue;
       bool is_dim = (r == 0 || r == 4);
       bool is_center = (r == 2);
       GColor fg = is_center ? pal.fg_center : (is_dim ? pal.fg_dim : pal.fg_main);
       for (int slot = 0; slot < 4; slot++) {
         uint8_t h = s_target_rows[r].hints[slot];
         if (h != HINT_NONE) {
-          sot_draw_hint(ctx, &m, h, slot, ry, fg);
+          sot_draw_hint(ctx, &m, h, slot, ry, rh, fg);
         }
       }
     }

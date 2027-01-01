@@ -5,6 +5,16 @@
 #include <stdint.h>
 
 typedef struct {
+  int16_t glyph_w;
+  int16_t glyph_h;
+  int16_t stroke;
+  int16_t top_bar;
+  int16_t mid_bar;
+  int16_t bot_bar;
+  int16_t mid_y;
+} SotGlyphSize;
+
+typedef struct {
   int16_t screen_w;
   int16_t screen_h;
   int16_t glyph_w;
@@ -17,7 +27,11 @@ typedef struct {
   int16_t row_pitch;
   int16_t col_pitch;
   int16_t col_x[4];
+  int16_t col_cx[4];
   int16_t row_y[5];
+  int16_t row_cy[5];
+  uint8_t row_tier[5]; // {2, 1, 0, 1, 2}
+  SotGlyphSize tier[3]; // [0]=center (100% original), [1]=bordering, [2]=outer
   int16_t hl_y;
   int16_t hl_h;
   int16_t top_cut;
@@ -58,8 +72,14 @@ void sot_draw_glyph_banded(GContext *ctx, const SotMetrics *m, char ch, int16_t 
                            bool sans_serif_5, bool dim_dither_50,
                            bool center_outline, GColor center_outline_color);
 
+void sot_draw_glyph_sized_banded(GContext *ctx, const SotMetrics *m, const SotGlyphSize *gs,
+                                 char ch, int16_t cx, int16_t cy,
+                                 GColor fg_main, GColor fg_dim, GColor fg_center,
+                                 bool sans_serif_5, bool dim_dither_50,
+                                 bool center_outline, GColor center_outline_color);
+
 void sot_draw_hint(GContext *ctx, const SotMetrics *m, uint8_t hint,
-                   int16_t slot, int16_t row_y, GColor fg);
+                   int16_t slot, int16_t row_y, int16_t row_h, GColor fg);
 
 void sot_draw_bt_icon(GContext *ctx, int16_t x, int16_t y, GColor fg, GColor bg);
 void sot_draw_low_bat_icon(GContext *ctx, int16_t x, int16_t y, GColor fg, GColor bg);

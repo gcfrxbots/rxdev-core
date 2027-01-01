@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-01T21:53:56Z",
+    "updatedAtUtc":  "2027-01-01T21:58:55Z",
     "core":  {
                  "versionCode":  73,
                  "versionName":  "2.7.0",
@@ -130,7 +130,7 @@
                           "id":  "slides-of-time-rx",
                           "name":  "Slides of Time RX",
                           "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
-                          "version":  "1.2.1",
+                          "version":  "1.3.0",
                           "platforms":  [
                                             "basalt",
                                             "chalk",
@@ -141,9 +141,9 @@
                                         ],
                           "file":  "slides-of-time-rx.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
-                          "sha256":  "904b2bfa3827d2793755ac1a598a0278f8337377585216a98d3f68fed87a559c",
-                          "sizeBytes":  426795,
-                          "notes":  "Scale watchface vertically so only ~15% of top and bottom rows are cut off"
+                          "sha256":  "c46baade589ea2e438748c434bf1810328ff15f32ce4b17da91043da52cfaf16",
+                          "sizeBytes":  433619,
+                          "notes":  "Perspective-tiered row scaling (full-size center time, scaled bordering \u0026 outer rows, ~8% edge crop)"
                       }
                   ]
 }

@@ -5,12 +5,28 @@ static int16_t scale_px(int16_t base, int16_t num, int16_t den) {
   return (int16_t)((base * num + den / 2) / den);
 }
 
+static void fill_glyph_size(SotGlyphSize *gs,
+                            int16_t w, int16_t h, int16_t sw,
+                            int16_t tb, int16_t mb, int16_t bb, int16_t my,
+                            int16_t wn, int16_t wd, int16_t hn, int16_t hd) {
+  gs->glyph_w = scale_px(w, wn, wd);
+  gs->glyph_h = scale_px(h, hn, hd);
+  gs->stroke = scale_px(sw, wn, wd);
+  gs->top_bar = scale_px(tb, hn, hd);
+  gs->mid_bar = scale_px(mb, hn, hd);
+  gs->bot_bar = scale_px(bb, hn, hd);
+  gs->mid_y = scale_px(my, hn, hd);
+  if (gs->stroke < 2) gs->stroke = 2;
+  if (gs->top_bar < 2) gs->top_bar = 2;
+  if (gs->mid_bar < 2) gs->mid_bar = 2;
+  if (gs->bot_bar < 2) gs->bot_bar = 2;
+}
+
 void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
   memset(m, 0, sizeof(*m));
   m->screen_w = w;
   m->screen_h = h;
 
-  // Match shot_1..shot_5 EXACTLY on 144x168; scale proportionally on chalk/emery/gabbro.
   int16_t ref_w = 144;
   int16_t ref_h = 168;
   // On round watches (180x180 chalk, 260x260 gabbro), keep square aspect based on height so glyphs stay crisp.
@@ -18,52 +34,65 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
   int16_t use_w_den = (w == h) ? ref_h : ref_w;
 
   if (!large_skin) {
-    // Normal: scaled slightly vertically so only ~15% of rows 0 & 4 clip off top/bottom
-    m->glyph_w = scale_px(16, use_w_num, use_w_den);
-    m->glyph_h = scale_px(23, h, ref_h);
-    m->stroke = scale_px(5, use_w_num, use_w_den);
-    m->top_bar = scale_px(4, h, ref_h);
-    m->mid_bar = scale_px(5, h, ref_h);
-    m->bot_bar = scale_px(4, h, ref_h);
-    m->mid_y = scale_px(9, h, ref_h);
-    m->row_pitch = scale_px(38, h, ref_h);
+    // Perspective tiers: center=100% original (16x25), bordering=(15x21), outer=(14x18)
+    fill_glyph_size(&m->tier[0], 16, 25, 5, 5, 5, 5, 10, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[1], 15, 21, 4, 4, 4, 4,  8, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[2], 14, 18, 4, 3, 4, 3,  7, use_w_num, use_w_den, h, ref_h);
     m->col_pitch = scale_px(34, use_w_num, use_w_den);
-    m->hl_h = scale_px(37, h, ref_h);
+    m->hl_h = scale_px(39, h, ref_h);
   } else {
-    // Large (Enigma): scaled slightly vertically so only ~15% of rows 0 & 4 clip off top/bottom
-    m->glyph_w = scale_px(21, use_w_num, use_w_den);
-    m->glyph_h = scale_px(27, h, ref_h);
-    m->stroke = scale_px(6, use_w_num, use_w_den);
-    m->top_bar = scale_px(5, h, ref_h);
-    m->mid_bar = scale_px(5, h, ref_h);
-    m->bot_bar = scale_px(5, h, ref_h);
-    m->mid_y = scale_px(11, h, ref_h);
-    m->row_pitch = scale_px(37, h, ref_h);
+    // Large (Enigma) perspective tiers: center=100% original (21x29), bordering=(19x23), outer=(17x19)
+    fill_glyph_size(&m->tier[0], 21, 29, 6, 6, 6, 6, 11, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[1], 19, 23, 5, 4, 5, 4,  9, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[2], 17, 19, 4, 4, 4, 4,  7, use_w_num, use_w_den, h, ref_h);
     m->col_pitch = scale_px(36, use_w_num, use_w_den);
-    m->hl_h = scale_px(36, h, ref_h);
+    m->hl_h = scale_px(43, h, ref_h);
   }
 
-  if (m->stroke < 3) m->stroke = 3;
-  if (m->top_bar < 3) m->top_bar = 3;
-  if (m->mid_bar < 3) m->mid_bar = 3;
-  if (m->bot_bar < 3) m->bot_bar = 3;
+  // Keep primary fields mirroring tier[0] for backwards compatibility.
+  m->glyph_w = m->tier[0].glyph_w;
+  m->glyph_h = m->tier[0].glyph_h;
+  m->stroke  = m->tier[0].stroke;
+  m->top_bar = m->tier[0].top_bar;
+  m->mid_bar = m->tier[0].mid_bar;
+  m->bot_bar = m->tier[0].bot_bar;
+  m->mid_y   = m->tier[0].mid_y;
+
+  m->row_tier[0] = 2;
+  m->row_tier[1] = 1;
+  m->row_tier[2] = 0;
+  m->row_tier[3] = 1;
+  m->row_tier[4] = 2;
 
   int16_t grid_w = (int16_t)(m->col_pitch * 3 + m->glyph_w);
   int16_t left_x = (int16_t)((w - grid_w) / 2);
   for (int c = 0; c < 4; c++) {
     m->col_x[c] = (int16_t)(left_x + c * m->col_pitch);
+    m->col_cx[c] = (int16_t)(m->col_x[c] + m->glyph_w / 2);
   }
 
-  int16_t center_row_y = (int16_t)((h - m->glyph_h) / 2);
-  m->row_y[2] = center_row_y;
-  m->row_y[1] = (int16_t)(center_row_y - m->row_pitch);
-  m->row_y[0] = (int16_t)(center_row_y - 2 * m->row_pitch);
-  m->row_y[3] = (int16_t)(center_row_y + m->row_pitch);
-  m->row_y[4] = (int16_t)(center_row_y + 2 * m->row_pitch);
-
+  // Exact ~8% crop on top/bottom outer rows (rows 0 & 4)
+  int16_t outer_cut = (int16_t)((m->tier[2].glyph_h * 8 + 50) / 100);
+  m->row_y[0] = (int16_t)(-outer_cut);
+  m->row_y[4] = (int16_t)(h - m->tier[2].glyph_h + outer_cut);
+  m->row_y[2] = (int16_t)((h - m->tier[0].glyph_h) / 2);
   m->hl_y = (int16_t)((h - m->hl_h) / 2);
-  m->top_cut = (int16_t)(m->row_y[0] + m->glyph_h + (m->row_y[1] - (m->row_y[0] + m->glyph_h)) / 2);
-  m->bot_cut = (int16_t)(m->row_y[3] + m->glyph_h + (m->row_y[4] - (m->row_y[3] + m->glyph_h)) / 2);
+
+  int16_t r0_bot = (int16_t)(m->row_y[0] + m->tier[2].glyph_h);
+  m->row_y[1] = (int16_t)(r0_bot + (m->hl_y - r0_bot - m->tier[1].glyph_h) / 2);
+
+  int16_t hl_bot = (int16_t)(m->hl_y + m->hl_h);
+  m->row_y[3] = (int16_t)(hl_bot + (m->row_y[4] - hl_bot - m->tier[1].glyph_h) / 2);
+
+  for (int r = 0; r < 5; r++) {
+    m->row_cy[r] = (int16_t)(m->row_y[r] + m->tier[m->row_tier[r]].glyph_h / 2);
+  }
+
+  m->top_cut = (int16_t)(r0_bot + (m->row_y[1] - r0_bot) / 2);
+  int16_t r3_bot = (int16_t)(m->row_y[3] + m->tier[1].glyph_h);
+  m->bot_cut = (int16_t)(r3_bot + (m->row_y[4] - r3_bot) / 2);
+  m->row_pitch = (int16_t)(m->row_cy[2] - m->row_cy[1]);
+
   m->scale_x_100 = scale_px(100, use_w_num, use_w_den);
   m->scale_y_100 = scale_px(100, h, ref_h);
 }
@@ -149,20 +178,20 @@ static void draw_diag_opt(GContext *ctx, int16_t x0, int16_t y0, int16_t x1, int
 }
 
 // Draws one geometric block glyph (pass is_outline=true first for B&W highlight 1px black border).
-static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
+static void draw_glyph_pass(GContext *ctx, const SotGlyphSize *gs, char raw_ch,
                             int16_t x, int16_t y, GColor fg,
                             bool sans_serif_5, bool dither_50, bool is_outline,
                             const SotBandStyle *bs) {
   char ch = raw_ch;
   if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
 
-  const int16_t gw = m->glyph_w;
-  const int16_t gh = m->glyph_h;
-  const int16_t sw = m->stroke;
-  const int16_t tb = m->top_bar;
-  const int16_t mb = m->mid_bar;
-  const int16_t bb = m->bot_bar;
-  const int16_t my = m->mid_y;
+  const int16_t gw = gs->glyph_w;
+  const int16_t gh = gs->glyph_h;
+  const int16_t sw = gs->stroke;
+  const int16_t tb = gs->top_bar;
+  const int16_t mb = gs->mid_bar;
+  const int16_t bb = gs->bot_bar;
+  const int16_t my = gs->mid_y;
   const int16_t rx = (int16_t)(x + gw - sw);
   const int16_t by = (int16_t)(y + gh - bb);
   const int16_t cx = (int16_t)(x + (gw - sw) / 2);
@@ -453,9 +482,9 @@ void sot_draw_glyph(GContext *ctx, const SotMetrics *m, char ch, int16_t x, int1
                     GColor fg, bool sans_serif_5, bool dither_50,
                     bool outline, GColor outline_color) {
   if (outline && ch != ' ' && ch != '\0') {
-    draw_glyph_pass(ctx, m, ch, x, y, outline_color, sans_serif_5, false, true, NULL);
+    draw_glyph_pass(ctx, &m->tier[0], ch, x, y, outline_color, sans_serif_5, false, true, NULL);
   }
-  draw_glyph_pass(ctx, m, ch, x, y, fg, sans_serif_5, dither_50, false, NULL);
+  draw_glyph_pass(ctx, &m->tier[0], ch, x, y, fg, sans_serif_5, dither_50, false, NULL);
 }
 
 void sot_draw_glyph_banded(GContext *ctx, const SotMetrics *m, char ch, int16_t x, int16_t y,
@@ -472,14 +501,39 @@ void sot_draw_glyph_banded(GContext *ctx, const SotMetrics *m, char ch, int16_t 
     .center_outline = center_outline,
     .center_outline_color = center_outline_color,
   };
-  if (center_outline && y < (int16_t)(m->hl_y + m->hl_h) && (int16_t)(y + m->glyph_h) > m->hl_y) {
-    draw_glyph_pass(ctx, m, ch, x, y, center_outline_color, sans_serif_5, false, true, &bs);
+  if (center_outline && y < (int16_t)(m->hl_y + m->hl_h) && (int16_t)(y + m->tier[0].glyph_h) > m->hl_y) {
+    draw_glyph_pass(ctx, &m->tier[0], ch, x, y, center_outline_color, sans_serif_5, false, true, &bs);
   }
-  draw_glyph_pass(ctx, m, ch, x, y, fg_main, sans_serif_5, false, false, &bs);
+  draw_glyph_pass(ctx, &m->tier[0], ch, x, y, fg_main, sans_serif_5, false, false, &bs);
+}
+
+void sot_draw_glyph_sized_banded(GContext *ctx, const SotMetrics *m, const SotGlyphSize *gs,
+                                 char ch, int16_t cx, int16_t cy,
+                                 GColor fg_main, GColor fg_dim, GColor fg_center,
+                                 bool sans_serif_5, bool dim_dither_50,
+                                 bool center_outline, GColor center_outline_color) {
+  if (ch == ' ' || ch == '\0' || !gs) return;
+  int16_t x = (int16_t)(cx - gs->glyph_w / 2);
+  int16_t y = (int16_t)(cy - gs->glyph_h / 2);
+  if ((int16_t)(y + gs->glyph_h) <= 0 || y >= m->screen_h) return;
+
+  SotBandStyle bs = {
+    .m = m,
+    .fg_main = fg_main,
+    .fg_dim = fg_dim,
+    .fg_center = fg_center,
+    .dim_dither_50 = dim_dither_50,
+    .center_outline = center_outline,
+    .center_outline_color = center_outline_color,
+  };
+  if (center_outline && y < (int16_t)(m->hl_y + m->hl_h) && (int16_t)(y + gs->glyph_h) > m->hl_y) {
+    draw_glyph_pass(ctx, gs, ch, x, y, center_outline_color, sans_serif_5, false, true, &bs);
+  }
+  draw_glyph_pass(ctx, gs, ch, x, y, fg_main, sans_serif_5, false, false, &bs);
 }
 
 void sot_draw_hint(GContext *ctx, const SotMetrics *m, uint8_t hint,
-                   int16_t slot, int16_t row_y, GColor fg) {
+                   int16_t slot, int16_t row_y, int16_t row_h, GColor fg) {
   if (hint == HINT_NONE) return;
   // slot: 0 = between col 0&1, 1 = between col 1&2, 2 = between col 2&3, 3 = right of col 3
   int16_t hx;
@@ -488,7 +542,7 @@ void sot_draw_hint(GContext *ctx, const SotMetrics *m, uint8_t hint,
   } else {
     hx = (int16_t)(m->col_x[3] + m->glyph_w + 5);
   }
-  int16_t gh = m->glyph_h;
+  int16_t gh = row_h > 0 ? row_h : m->glyph_h;
   int16_t st = (gh >= 32) ? 5 : 4;
 
   graphics_context_set_fill_color(ctx, fg);
