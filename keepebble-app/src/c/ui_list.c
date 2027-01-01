@@ -30,6 +30,53 @@ static Layer *s_pusheen_layer = NULL;
 #define TOUCH_HOLD_FEEDBACK_DELAY_MS 110
 #define TOUCH_HOLD_ANIM_DURATION_MS 340
 
+#define BACKLIGHT_EST_WINDOW_MS 4500
+#define SHAKE_DEBOUNCE_MS 700
+#define AS_SCROLL_TICK_MS 23
+#define AS_SCROLL_STEP_PX 1
+#define AS_PAUSE_MS 380
+#define AS_LOOP_TICK_MS 24
+#define AS_LOOP_DURATION_MS 860
+#define AS_LIGHT_PING_MS 2500
+
+typedef enum {
+  AS_IDLE = 0,
+  AS_SCROLL_DOWN_TO_BOTTOM,
+  AS_PAUSE_AT_BOTTOM,
+  AS_LOOP_TO_TOP,
+  AS_PAUSE_AT_TOP,
+  AS_SCROLL_BACK_TO_SAVED,
+} AutoScrollPhase;
+
+static AutoScrollPhase s_as_phase = AS_IDLE;
+static AppTimer *s_as_timer = NULL;
+static int16_t s_as_saved_offset_y = 0;
+static int16_t s_as_top_offset_y = 0;
+static int16_t s_as_bottom_offset_y = 0;
+static int16_t s_as_loop_start_offset_y = 0;
+static int16_t s_as_loop_progress = 0; // 0..1000
+static int32_t s_as_loop_start_ms = 0;
+static int32_t s_as_last_light_ms = 0;
+static int32_t s_backlight_est_until_ms = 0;
+static int32_t s_last_tap_ms = 0;
+#if PBL_API_EXISTS(touch_service_subscribe)
+static bool s_as_swallow_touch = false;
+#endif
+
+static int32_t list_now_ms(void) {
+  time_t s = 0;
+  uint16_t ms = 0;
+  time_ms(&s, &ms);
+  return ((int32_t)(s & 0xFFFFF) * 1000) + (int32_t)ms;
+}
+
+static void mark_backlight_active(int32_t duration_ms) {
+  int32_t until = list_now_ms() + duration_ms;
+  if (until > s_backlight_est_until_ms) {
+    s_backlight_est_until_ms = until;
+  }
+}
+
 static uint8_t s_item_heights[MAX_ITEMS];
 static int16_t s_cached_menu_w = 0;
 
@@ -104,6 +151,222 @@ static const VibePattern s_pop_vibe_pattern = {
   .durations = s_pop_vibe_segments,
   .num_segments = ARRAY_LENGTH(s_pop_vibe_segments),
 };
+
+static const uint32_t s_as_done_vibe_segments[] = { 14, 40, 14 };
+static const VibePattern s_as_done_vibe_pattern = {
+  .durations = s_as_done_vibe_segments,
+  .num_segments = ARRAY_LENGTH(s_as_done_vibe_segments),
+};
+
+static const uint32_t s_as_start_vibe_segments[] = { 18 };
+static const VibePattern s_as_start_vibe_pattern = {
+  .durations = s_as_start_vibe_segments,
+  .num_segments = ARRAY_LENGTH(s_as_start_vibe_segments),
+};
+
+static void stop_autoscroll(bool haptic) {
+  bool was_active = (s_as_phase != AS_IDLE || s_as_timer != NULL);
+  if (s_as_timer) {
+    app_timer_cancel(s_as_timer);
+    s_as_timer = NULL;
+  }
+  s_as_phase = AS_IDLE;
+  s_as_loop_progress = 0;
+  if (was_active) {
+    if (haptic) {
+      vibes_enqueue_custom_pattern(s_pop_vibe_pattern);
+    }
+    if (s_pusheen_layer) {
+      layer_mark_dirty(s_pusheen_layer);
+    }
+  }
+}
+
+static bool is_auth_or_empty_error_state(void);
+static int16_t menu_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index, void *context);
+
+static bool compute_unchecked_scroll_bounds(int16_t *out_top_off, int16_t *out_bottom_off) {
+  if (!s_menu_layer || !out_top_off || !out_bottom_off) return false;
+  uint8_t unchecked = store_count_items(false);
+  if (unchecked == 0) return false;
+
+  MenuIndex act_idx = MenuIndex(SECTION_ACTIONS, 0);
+  int16_t top_y = menu_cell_height(s_menu_layer, &act_idx, NULL);
+  int16_t end_y = top_y;
+  for (uint8_t r = 0; r < unchecked; r++) {
+    MenuIndex idx = MenuIndex(SECTION_UNCHECKED, r);
+    end_y = (int16_t)(end_y + menu_cell_height(s_menu_layer, &idx, NULL));
+  }
+  int16_t view_h = layer_get_bounds(menu_layer_get_layer(s_menu_layer)).size.h;
+  int16_t top_off = (int16_t)(-top_y);
+  int16_t bottom_off = (end_y > view_h) ? (int16_t)(view_h - end_y) : top_off;
+  if (bottom_off > top_off) bottom_off = top_off;
+
+  *out_top_off = top_off;
+  *out_bottom_off = bottom_off;
+  return (bottom_off < top_off - 4);
+}
+
+static int16_t as_ease_in_out(int16_t t) {
+  if (t <= 0) return 0;
+  if (t >= 1000) return 1000;
+  if (t < 500) {
+    return (int16_t)(((int32_t)2 * t * t) / 1000);
+  }
+  int32_t inv = 1000 - t;
+  return (int16_t)(1000 - ((2 * inv * inv) / 1000));
+}
+
+static void autoscroll_tick_cb(void *ctx) {
+  (void)ctx;
+  s_as_timer = NULL;
+  if (!s_window_alive || !s_menu_layer || ui_loading_is_visible() || s_as_phase == AS_IDLE) {
+    stop_autoscroll(false);
+    return;
+  }
+
+  int32_t now_ms = list_now_ms();
+  if (now_ms - s_as_last_light_ms >= AS_LIGHT_PING_MS) {
+    s_as_last_light_ms = now_ms;
+    light_enable_interaction();
+    mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  }
+
+  ScrollLayer *sl = menu_layer_get_scroll_layer(s_menu_layer);
+  int16_t cur_y = scroll_layer_get_content_offset(sl).y;
+
+  switch (s_as_phase) {
+    case AS_SCROLL_DOWN_TO_BOTTOM: {
+      int16_t next_y = (int16_t)(cur_y - AS_SCROLL_STEP_PX);
+      if (next_y <= s_as_bottom_offset_y) {
+        next_y = s_as_bottom_offset_y;
+        scroll_layer_set_content_offset(sl, GPoint(0, next_y), false);
+        s_as_phase = AS_PAUSE_AT_BOTTOM;
+        s_as_timer = app_timer_register(AS_PAUSE_MS, autoscroll_tick_cb, NULL);
+      } else {
+        scroll_layer_set_content_offset(sl, GPoint(0, next_y), false);
+        s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+      }
+      break;
+    }
+
+    case AS_PAUSE_AT_BOTTOM: {
+      s_as_phase = AS_LOOP_TO_TOP;
+      s_as_loop_start_offset_y = cur_y;
+      s_as_loop_start_ms = now_ms;
+      s_as_loop_progress = 0;
+      if (s_pusheen_layer) layer_mark_dirty(s_pusheen_layer);
+      s_as_timer = app_timer_register(AS_LOOP_TICK_MS, autoscroll_tick_cb, NULL);
+      break;
+    }
+
+    case AS_LOOP_TO_TOP: {
+      int32_t elapsed = now_ms - s_as_loop_start_ms;
+      int16_t t = (elapsed >= AS_LOOP_DURATION_MS)
+                      ? 1000
+                      : (int16_t)((elapsed * 1000) / AS_LOOP_DURATION_MS);
+      if (t < 0) t = 0;
+      s_as_loop_progress = t;
+      int16_t e = as_ease_in_out(t);
+      int16_t ny = (int16_t)(s_as_loop_start_offset_y +
+                             (((int32_t)(s_as_top_offset_y - s_as_loop_start_offset_y) * e) / 1000));
+      scroll_layer_set_content_offset(sl, GPoint(0, ny), false);
+      if (s_pusheen_layer) layer_mark_dirty(s_pusheen_layer);
+
+      if (t >= 1000) {
+        s_as_phase = AS_PAUSE_AT_TOP;
+        s_as_loop_progress = 0;
+        if (s_pusheen_layer) layer_mark_dirty(s_pusheen_layer);
+        s_as_timer = app_timer_register(AS_PAUSE_MS, autoscroll_tick_cb, NULL);
+      } else {
+        s_as_timer = app_timer_register(AS_LOOP_TICK_MS, autoscroll_tick_cb, NULL);
+      }
+      break;
+    }
+
+    case AS_PAUSE_AT_TOP: {
+      if (s_as_saved_offset_y < s_as_top_offset_y - 4) {
+        s_as_phase = AS_SCROLL_BACK_TO_SAVED;
+        s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+      } else {
+        vibes_enqueue_custom_pattern(s_as_done_vibe_pattern);
+        stop_autoscroll(false);
+      }
+      break;
+    }
+
+    case AS_SCROLL_BACK_TO_SAVED: {
+      int16_t next_y = (int16_t)(cur_y - AS_SCROLL_STEP_PX);
+      if (next_y <= s_as_saved_offset_y) {
+        scroll_layer_set_content_offset(sl, GPoint(0, s_as_saved_offset_y), false);
+        vibes_enqueue_custom_pattern(s_as_done_vibe_pattern);
+        stop_autoscroll(false);
+      } else {
+        scroll_layer_set_content_offset(sl, GPoint(0, next_y), false);
+        s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+      }
+      break;
+    }
+
+    case AS_IDLE:
+    default:
+      break;
+  }
+}
+
+static void start_autoscroll(void) {
+  if (!s_window_alive || !s_menu_layer || ui_loading_is_visible()) return;
+  if (is_auth_or_empty_error_state() || s_toggle_anim != NULL) return;
+  if (s_as_phase != AS_IDLE) return;
+
+  int16_t top_off = 0;
+  int16_t bottom_off = 0;
+  if (!compute_unchecked_scroll_bounds(&top_off, &bottom_off)) return;
+
+  ScrollLayer *sl = menu_layer_get_scroll_layer(s_menu_layer);
+  int16_t cur_y = scroll_layer_get_content_offset(sl).y;
+  if (cur_y < bottom_off) cur_y = bottom_off;
+  if (cur_y > 0) cur_y = 0;
+
+  s_as_top_offset_y = top_off;
+  s_as_bottom_offset_y = bottom_off;
+  s_as_saved_offset_y = cur_y;
+  s_as_last_light_ms = list_now_ms();
+  light_enable_interaction();
+  mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  vibes_enqueue_custom_pattern(s_as_start_vibe_pattern);
+
+  if (cur_y <= bottom_off + 4) {
+    s_as_phase = AS_LOOP_TO_TOP;
+    s_as_loop_start_offset_y = cur_y;
+    s_as_loop_start_ms = s_as_last_light_ms;
+    s_as_loop_progress = 0;
+    if (s_pusheen_layer) layer_mark_dirty(s_pusheen_layer);
+    s_as_timer = app_timer_register(AS_LOOP_TICK_MS, autoscroll_tick_cb, NULL);
+  } else {
+    s_as_phase = AS_SCROLL_DOWN_TO_BOTTOM;
+    s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+  }
+}
+
+static void list_accel_tap_handler(AccelAxisType axis, int32_t direction) {
+  (void)axis;
+  (void)direction;
+  if (!s_window_alive || !s_menu_layer || ui_loading_is_visible()) return;
+  if (is_auth_or_empty_error_state() || s_toggle_anim != NULL) return;
+  if (s_as_phase != AS_IDLE) return;
+
+  int32_t now_ms = list_now_ms();
+  if (now_ms - s_last_tap_ms < SHAKE_DEBOUNCE_MS) return;
+  s_last_tap_ms = now_ms;
+
+  if (now_ms <= s_backlight_est_until_ms) {
+    start_autoscroll();
+  } else {
+    // First flick likely woke the backlight; remember it so the next flick starts scrolling.
+    mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  }
+}
 
 static bool is_auth_or_empty_error_state(void) {
   KeepStore *store = store_get();
@@ -757,7 +1020,175 @@ static void toggle_anim_teardown(Animation *anim) {
   commit_pending_toggle_anim();
 }
 
+static void draw_plus_sparkle(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColor col) {
+  if (arm <= 0) return;
+  if (arm == 1) {
+    graphics_context_set_fill_color(ctx, col);
+    graphics_fill_circle(ctx, GPoint(x, y), 1);
+    return;
+  }
+  graphics_context_set_stroke_color(ctx, col);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_line(ctx, GPoint(x - arm, y), GPoint(x + arm, y));
+  graphics_draw_line(ctx, GPoint(x, y - arm), GPoint(x, y + arm));
+}
+
+static void draw_autoscroll_loop_badge(GContext *ctx, GRect bounds) {
+  KeepStore *store = store_get();
+  KeepTheme theme = palette_for_keep_color(store->active_color_id);
+  int16_t t = s_as_loop_progress; // 0..1000
+  int16_t cx = (int16_t)(bounds.size.w / 2);
+  int16_t start_y = (int16_t)(bounds.size.h - 26);
+  int16_t end_y = 28;
+
+#ifdef PBL_COLOR
+  GColor fill = theme.header_bg;
+  GColor fg = theme.header_fg;
+  GColor wing_fill = GColorWhite;
+  GColor outline = GColorBlack;
+  GColor spark = theme.accent;
+#else
+  GColor fill = GColorBlack;
+  GColor fg = GColorWhite;
+  GColor wing_fill = GColorWhite;
+  GColor outline = GColorBlack;
+  GColor spark = GColorBlack;
+#endif
+
+  int16_t cy = start_y;
+  int16_t r = 18;
+  bool show_wings = false;
+  bool flap_up = false;
+
+  if (t < 180) {
+    // Beat 1: Springy overshoot pop-in at bottom + cute wind-up crouch
+    int16_t p = (int16_t)((t * 1000) / 180);
+    if (p < 550) {
+      r = (int16_t)(4 + (18 * p) / 550);
+    } else {
+      r = (int16_t)(22 - (4 * (p - 550)) / 450);
+    }
+    cy = (int16_t)(start_y + (p > 450 ? 3 : 0));
+
+    // Little comic wind-up marks beside base before lifting off
+    graphics_context_set_stroke_color(ctx, outline);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(cx - r - 6, cy + 4), GPoint(cx - r - 2, cy + 8));
+    graphics_draw_line(ctx, GPoint(cx + r + 6, cy + 4), GPoint(cx + r + 2, cy + 8));
+  } else if (t <= 800) {
+    // Beat 2: Cheerful winged medallion swooping up to the top!
+    int16_t fly_t = (int16_t)(((t - 180) * 1000) / 620);
+    int16_t e = as_ease_in_out(fly_t);
+    cy = (int16_t)(start_y + (((int32_t)(end_y - start_y) * e) / 1000));
+    r = 18;
+    show_wings = true;
+    flap_up = (((t / 90) & 1) == 0);
+
+    // Staggered wavy/dashed wind ribbons + trailing dots underneath
+    int16_t len_a = 18;
+    int16_t len_b = 26;
+    graphics_context_set_stroke_color(ctx, spark);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(cx - 12, cy + r + 4), GPoint(cx - 12, cy + r + 4 + len_a));
+    graphics_draw_line(ctx, GPoint(cx,      cy + r + 5), GPoint(cx,      cy + r + 5 + len_b));
+    graphics_draw_line(ctx, GPoint(cx + 12, cy + r + 4), GPoint(cx + 12, cy + r + 4 + len_a));
+    graphics_context_set_fill_color(ctx, spark);
+    graphics_fill_circle(ctx, GPoint(cx - 12, cy + r + 4 + len_a + 6), 2);
+    graphics_fill_circle(ctx, GPoint(cx,      cy + r + 5 + len_b + 7), 2);
+    graphics_fill_circle(ctx, GPoint(cx + 12, cy + r + 4 + len_a + 6), 2);
+
+    // Hand-drawn '+' sparkles popping along the wake
+    int16_t arm = (fly_t < 500) ? 4 : 3;
+    draw_plus_sparkle(ctx, (int16_t)(cx - 28), (int16_t)(cy + 14), arm, spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx + 28), (int16_t)(cy + 6), (int16_t)(arm > 2 ? arm - 1 : 2), spark);
+    if (fly_t > 250) {
+      draw_plus_sparkle(ctx, (int16_t)(cx - 20), (int16_t)(cy + 36), 2, spark);
+    }
+  } else {
+    // Beat 3: Cheerful top bounce + expanding ring + 4-corner sparkle burst
+    int16_t p = (int16_t)(((t - 800) * 1000) / 200);
+    cy = end_y;
+    r = (p < 400)
+            ? (int16_t)(18 + (3 * p) / 400)
+            : (int16_t)(21 - (15 * (p - 400)) / 600);
+    if (r < 5) r = 5;
+
+    // Expanding pop ring
+    int16_t ring_r = (int16_t)(18 + (16 * p) / 1000);
+    graphics_context_set_stroke_color(ctx, spark);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_circle(ctx, GPoint(cx, cy), ring_r);
+
+    // 4-corner '+' sparkle burst
+    int16_t off = (int16_t)(18 + (14 * p) / 1000);
+    int16_t sarm = (p < 550) ? 4 : 2;
+    draw_plus_sparkle(ctx, (int16_t)(cx - off), (int16_t)(cy - off / 2), sarm, spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx + off), (int16_t)(cy - off / 2), sarm, spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx - off), (int16_t)(cy + off / 2), (int16_t)(sarm > 2 ? sarm - 1 : 1), spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx + off), (int16_t)(cy + off / 2), (int16_t)(sarm > 2 ? sarm - 1 : 1), spark);
+  }
+
+  // Cute flapping side wings during flight
+  if (show_wings) {
+    int16_t dy_tip = flap_up ? -11 : 7;
+    int16_t dy_mid = flap_up ? -4 : 5;
+    GPoint lw[3] = {
+      { (int16_t)(cx - r + 2), (int16_t)(cy - 2) },
+      { (int16_t)(cx - r - 13), (int16_t)(cy + dy_tip) },
+      { (int16_t)(cx - r - 6), (int16_t)(cy + dy_mid + 5) },
+    };
+    GPoint rw[3] = {
+      { (int16_t)(cx + r - 2), (int16_t)(cy - 2) },
+      { (int16_t)(cx + r + 13), (int16_t)(cy + dy_tip) },
+      { (int16_t)(cx + r + 6), (int16_t)(cy + dy_mid + 5) },
+    };
+    GPathInfo linfo = { .num_points = 3, .points = lw };
+    GPathInfo rinfo = { .num_points = 3, .points = rw };
+    GPath *lp = gpath_create(&linfo);
+    GPath *rp = gpath_create(&rinfo);
+    if (lp) {
+      graphics_context_set_fill_color(ctx, wing_fill);
+      gpath_draw_filled(ctx, lp);
+      graphics_context_set_stroke_color(ctx, outline);
+      graphics_context_set_stroke_width(ctx, 2);
+      gpath_draw_outline(ctx, lp);
+      gpath_destroy(lp);
+    }
+    if (rp) {
+      graphics_context_set_fill_color(ctx, wing_fill);
+      gpath_draw_filled(ctx, rp);
+      graphics_context_set_stroke_color(ctx, outline);
+      graphics_context_set_stroke_width(ctx, 2);
+      gpath_draw_outline(ctx, rp);
+      gpath_destroy(rp);
+    }
+  }
+
+  // Medallion circle (theme-filled, crisp dark outline)
+  graphics_context_set_fill_color(ctx, fill);
+  graphics_fill_circle(ctx, GPoint(cx, cy), r);
+  graphics_context_set_stroke_color(ctx, outline);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_circle(ctx, GPoint(cx, cy), r);
+
+  // Bold curved loop-to-top arrow inside medallion
+  if (r >= 10) {
+    int16_t ah = (int16_t)(r / 2);
+    graphics_context_set_stroke_color(ctx, fg);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(cx + 4, cy + ah - 2), GPoint(cx + 4, cy - ah + 1));
+    graphics_draw_line(ctx, GPoint(cx - 5, cy + ah - 2), GPoint(cx + 4, cy + ah - 2));
+    graphics_draw_line(ctx, GPoint(cx - 5, cy + ah - 2), GPoint(cx - 5, cy));
+    graphics_draw_line(ctx, GPoint(cx + 4, cy - ah + 1), GPoint(cx - 1, cy - ah + 6));
+    graphics_draw_line(ctx, GPoint(cx + 4, cy - ah + 1), GPoint(cx + 9, cy - ah + 6));
+  }
+}
+
 static void pusheen_overlay_update_proc(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+  if (s_as_phase == AS_LOOP_TO_TOP) {
+    draw_autoscroll_loop_badge(ctx, bounds);
+  }
   if (!s_toggle_anim || !s_anim_pusheen || s_anim_item_idx < 0 || !s_menu_layer) {
     return;
   }
@@ -766,8 +1197,6 @@ static void pusheen_overlay_update_proc(Layer *layer, GContext *ctx) {
       store->items[s_anim_item_idx].hash != s_anim_item_hash) {
     return;
   }
-
-  GRect bounds = layer_get_bounds(layer);
   int16_t y = 0;
   int16_t found_y = -1;
   int16_t found_h = 40;
@@ -904,9 +1333,26 @@ static void activate_list_row(MenuIndex cell_index) {
   }
 }
 
+static void menu_selection_changed_cb(MenuLayer *menu_layer, MenuIndex new_index,
+                                      MenuIndex old_index, void *context) {
+  (void)menu_layer;
+  (void)new_index;
+  (void)old_index;
+  (void)context;
+  mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  if (s_as_phase != AS_IDLE) {
+    stop_autoscroll(false);
+  }
+}
+
 static void menu_select_cb(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
   (void)menu_layer;
   (void)context;
+  mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  if (s_as_phase != AS_IDLE) {
+    stop_autoscroll(false);
+    return;
+  }
   if (!cell_index) return;
   activate_list_row(*cell_index);
 }
@@ -915,6 +1361,11 @@ static void menu_select_long_cb(MenuLayer *menu_layer, MenuIndex *cell_index, vo
   (void)menu_layer;
   (void)cell_index;
   (void)context;
+  mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  if (s_as_phase != AS_IDLE) {
+    stop_autoscroll(false);
+    return;
+  }
   start_voice_add();
 }
 
@@ -1028,19 +1479,19 @@ static void hold_delay_timer_cb(void *context) {
   }
 }
 
-static int32_t list_now_ms(void) {
-  time_t s = 0;
-  uint16_t ms = 0;
-  time_ms(&s, &ms);
-  return ((int32_t)(s & 0xFFFFF) * 1000) + (int32_t)ms;
-}
-
 static void list_touch_handler(const TouchEvent *event, void *context) {
   (void)context;
   if (!event || !s_window_alive || !s_menu_layer || ui_loading_is_visible()) return;
 
   switch (event->type) {
     case TouchEvent_Touchdown: {
+      mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+      if (s_as_phase != AS_IDLE) {
+        stop_autoscroll(true);
+        s_as_swallow_touch = true;
+        return;
+      }
+      s_as_swallow_touch = false;
       cancel_touch_hold();
       s_touch_active = false;
       s_touch_dragging = false;
@@ -1077,6 +1528,7 @@ static void list_touch_handler(const TouchEvent *event, void *context) {
       break;
     }
     case TouchEvent_PositionUpdate: {
+      if (s_as_swallow_touch) return;
       if (!s_touch_active || s_touch_hold_fired) return;
       int32_t now_ms = list_now_ms();
       int32_t dt = now_ms - s_touch_prev_ms;
@@ -1110,6 +1562,10 @@ static void list_touch_handler(const TouchEvent *event, void *context) {
     }
     case TouchEvent_Liftoff:
     default: {
+      if (s_as_swallow_touch) {
+        s_as_swallow_touch = false;
+        return;
+      }
       bool was_dragging = (s_touch_active && s_touch_dragging);
       // Clear s_touch_active before cancel_touch_hold so teardown never triggers on liftoff.
       s_touch_active = false;
@@ -1156,6 +1612,11 @@ static void list_loading_noop_cb(ClickRecognizerRef recognizer, void *context) {
 static void list_back_click_cb(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
+  mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  if (s_as_phase != AS_IDLE) {
+    stop_autoscroll(false);
+    return;
+  }
   if (ui_loading_is_visible()) {
     ui_loading_cancel();
     return;
@@ -1195,6 +1656,7 @@ static void window_load(Window *window) {
     .draw_row = menu_draw_row,
     .select_click = menu_select_cb,
     .select_long_click = menu_select_long_cb,
+    .selection_changed = menu_selection_changed_cb,
   });
 #ifdef PBL_COLOR
   menu_layer_set_normal_colors(s_menu_layer, GColorWhite, GColorBlack);
@@ -1237,6 +1699,8 @@ static void window_load(Window *window) {
 
 static void window_appear(Window *window) {
   (void)window;
+  mark_backlight_active(BACKLIGHT_EST_WINDOW_MS);
+  accel_tap_service_subscribe(list_accel_tap_handler);
 #if PBL_API_EXISTS(touch_service_subscribe)
   touch_service_subscribe(list_touch_handler, NULL);
 #endif
@@ -1244,7 +1708,10 @@ static void window_appear(Window *window) {
 
 static void window_disappear(Window *window) {
   (void)window;
+  stop_autoscroll(false);
+  accel_tap_service_unsubscribe();
 #if PBL_API_EXISTS(touch_service_subscribe)
+  s_as_swallow_touch = false;
   list_reset_and_unsubscribe_touch();
 #endif
 }
@@ -1252,7 +1719,10 @@ static void window_disappear(Window *window) {
 static void window_unload(Window *window) {
   (void)window;
   s_window_alive = false;
+  stop_autoscroll(false);
+  accel_tap_service_unsubscribe();
 #if PBL_API_EXISTS(touch_service_subscribe)
+  s_as_swallow_touch = false;
   list_reset_and_unsubscribe_touch();
 #endif
   if (s_toggle_anim) {
@@ -1315,6 +1785,9 @@ void ui_list_refresh(void) {
     MenuIndex prev = menu_layer_get_selected_index(s_menu_layer);
     bool list_changed = (store->active_list_hash != s_last_rendered_list_hash);
     bool loaded_first_items = (s_last_rendered_item_count == 0 && store->item_count > 0);
+    if (list_changed) {
+      stop_autoscroll(false);
+    }
     recompute_item_heights();
     menu_layer_reload_data(s_menu_layer);
     if ((list_changed || (loaded_first_items && prev.section == SECTION_ACTIONS && prev.row == 0)) &&

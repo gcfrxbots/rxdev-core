@@ -1,8 +1,8 @@
 {
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
-    "branch":  "main",
-    "updatedAtUtc":  "2027-01-01T00:06:19Z",
+    "branch":  "dev",
+    "updatedAtUtc":  "2027-01-01T00:22:53Z",
     "core":  {
                  "versionCode":  70,
                  "versionName":  "2.6.2",
@@ -20,7 +20,7 @@
                           "id":  "keepebble",
                           "name":  "Keepebble",
                           "watchappUuid":  "8c4a2e10-7b3d-4f6a-9c5e-1d8a3f7b2e01",
-                          "version":  "1.2.0",
+                          "version":  "1.2.3",
                           "platforms":  [
                                             "basalt",
                                             "chalk",
@@ -30,9 +30,9 @@
                                             "gabbro"
                                         ],
                           "file":  "keepebble.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/keepebble.pbw",
-                          "sha256":  "57ce855daa2aca439c3d170ffc200a52e032df0388c655a5231a18f20b1f5c98",
-                          "sizeBytes":  243549,
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/keepebble.pbw",
+                          "sha256":  "9670675170dda1f3d2d1ef56d4c95c2b2cedb4d6374ad39cf8484cb2a39cedb9",
+                          "sizeBytes":  264864,
                           "notes":  "Keepebble watchapp release"
                       },
                       {
