@@ -1,0 +1,52 @@
+{
+  "name": "foodvisor",
+  "author": "RxDev",
+  "version": "1.0.0",
+  "keywords": [
+    "foodvisor",
+    "calories",
+    "nutrition",
+    "health",
+    "rxdev"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Foodvisor",
+    "uuid": "f00d1504-7a3b-4c9e-8d12-5e4a9b7c3007",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": [
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "companionApp": {
+      "android": {
+        "url": "https://github.com/gcfrxbots/rxdev-core/releases/latest",
+        "apps": [
+          {
+            "package": "com.keepebble.companion"
+          }
+        ]
+      }
+    },
+    "messageKeys": [],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}

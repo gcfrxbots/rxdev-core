@@ -2,6 +2,7 @@ package com.keepebble.companion.ui
 
 import android.Manifest
 import android.app.Activity
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -118,6 +120,8 @@ import com.keepebble.companion.KeepebbleApplication
 import com.keepebble.companion.R
 import com.keepebble.companion.core.ClairvoyanceModule
 import com.keepebble.companion.core.ClairvoyanceUiState
+import com.keepebble.companion.core.FoodvisorModule
+import com.keepebble.companion.core.FoodvisorUiState
 import com.keepebble.companion.core.HealthLogModule
 import com.keepebble.companion.core.KeepebbleModule
 import com.keepebble.companion.core.LaunchpadModule
@@ -177,6 +181,7 @@ private enum class CoreRoute {
     SHUTTERBEAM,
     LAUNCHPAD,
     HEALTHLOG,
+    FOODVISOR,
     OBELISK,
     CLAIRVOYANCE,
     QUESTLOG,
@@ -213,6 +218,7 @@ class MainActivity : ComponentActivity() {
                     shutterbeamModule = app.shutterbeamModule,
                     launchpadModule = app.launchpadModule,
                     healthLogModule = app.healthLogModule,
+                    foodvisorModule = app.foodvisorModule,
                     obeliskModule = app.obeliskModule,
                     clairvoyanceModule = app.clairvoyanceModule,
                     questLogModule = app.questLogModule,
@@ -255,6 +261,7 @@ private fun RxDevCoreApp(
     shutterbeamModule: ShutterbeamModule,
     launchpadModule: LaunchpadModule,
     healthLogModule: HealthLogModule,
+    foodvisorModule: FoodvisorModule,
     obeliskModule: ObeliskModule,
     clairvoyanceModule: ClairvoyanceModule,
     questLogModule: QuestLogModule,
@@ -285,6 +292,7 @@ private fun RxDevCoreApp(
     val shutterState by shutterbeamModule.uiState.collectAsStateWithLifecycle()
     val launchpadState by launchpadModule.uiState.collectAsStateWithLifecycle()
     val healthLogState by healthLogModule.uiState.collectAsStateWithLifecycle()
+    val foodvisorState by foodvisorModule.uiState.collectAsStateWithLifecycle()
     val obeliskState by obeliskModule.uiState.collectAsStateWithLifecycle()
     val clairvoyanceState by clairvoyanceModule.uiState.collectAsStateWithLifecycle()
     val questLogState by questLogModule.uiState.collectAsStateWithLifecycle()
@@ -480,6 +488,7 @@ private fun RxDevCoreApp(
     val shutterSummary = modules.firstOrNull { it.id == ShutterbeamModule.MODULE_ID }
     val launchpadSummary = modules.firstOrNull { it.id == LaunchpadModule.MODULE_ID }
     val healthLogSummary = modules.firstOrNull { it.id == HealthLogModule.MODULE_ID }
+    val foodvisorSummary = modules.firstOrNull { it.id == FoodvisorModule.MODULE_ID }
     val obeliskSummary = modules.firstOrNull { it.id == ObeliskModule.MODULE_ID }
     val clairvoyanceSummary = modules.firstOrNull { it.id == ClairvoyanceModule.MODULE_ID }
     val questLogSummary = modules.firstOrNull { it.id == QuestLogModule.MODULE_ID }
@@ -488,6 +497,7 @@ private fun RxDevCoreApp(
         val devOnlyRoute = currentRoute in setOf(
             CoreRoute.SHUTTERBEAM,
             CoreRoute.HEALTHLOG,
+            CoreRoute.FOODVISOR,
             CoreRoute.OBELISK,
             CoreRoute.CLAIRVOYANCE,
             CoreRoute.QUESTLOG,
@@ -533,6 +543,7 @@ private fun RxDevCoreApp(
                         ShutterbeamModule.MODULE_ID -> currentRoute = CoreRoute.SHUTTERBEAM
                         LaunchpadModule.MODULE_ID -> currentRoute = CoreRoute.LAUNCHPAD
                         HealthLogModule.MODULE_ID -> currentRoute = CoreRoute.HEALTHLOG
+                        FoodvisorModule.MODULE_ID -> currentRoute = CoreRoute.FOODVISOR
                         ObeliskModule.MODULE_ID -> currentRoute = CoreRoute.OBELISK
                         ClairvoyanceModule.MODULE_ID -> currentRoute = CoreRoute.CLAIRVOYANCE
                         QuestLogModule.MODULE_ID -> currentRoute = CoreRoute.QUESTLOG
@@ -765,6 +776,23 @@ private fun RxDevCoreApp(
                 onCooldownChange = { mins -> healthLogModule.setHrvScanCooldownMin(mins) },
                 onPushConfig = { scope.launch { healthLogModule.pushConfigToWatch() } },
                 onLaunchWatchapp = { scope.launch { healthLogModule.launchWatchapp() } },
+            )
+        }
+
+        CoreRoute.FOODVISOR -> {
+            FoodvisorScreen(
+                summary = foodvisorSummary,
+                state = foodvisorState,
+                module = foodvisorModule,
+                onBack = { currentRoute = CoreRoute.DASHBOARD },
+                onOpenAccessibility = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                },
             )
         }
 
@@ -1670,6 +1698,7 @@ private fun ModuleMenuCard(
                         KeepebbleModule.MODULE_ID -> Icons.Default.Lightbulb
                         ShutterbeamModule.MODULE_ID -> Icons.Default.CameraAlt
                         HealthLogModule.MODULE_ID -> Icons.Default.Favorite
+                        FoodvisorModule.MODULE_ID -> Icons.Default.Restaurant
                         ObeliskModule.MODULE_ID -> Icons.Default.AutoAwesome
                         ClairvoyanceModule.MODULE_ID -> Icons.Default.Explore
                         QuestLogModule.MODULE_ID -> Icons.Default.FormatListBulleted
@@ -2978,20 +3007,46 @@ private fun WatchSettingsCard(
                     }
                 },
                 valueRange = PebbleProtocol.MIN_SCROLL_SPEED_PCT.toFloat()..PebbleProtocol.MAX_SCROLL_SPEED_PCT.toFloat(),
-                steps = 29,
+                modifier = Modifier.fillMaxWidth(),
                 colors = SliderDefaults.colors(
                     thumbColor = RxRedBright,
                     activeTrackColor = RxRed,
                     inactiveTrackColor = RxCharcoalElevated,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent,
                 ),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Slow (50%)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
-                Text("Default (100%)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
-                Text("Fast (200%)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+                Text("50% (Slow)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+                Text("200% (Fast)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(50, 100, 150, 200).forEach { pct ->
+                    FilterChip(
+                        selected = displayPct == pct,
+                        onClick = {
+                            scrollSlider = pct.toFloat()
+                            if (pct != scrollSpeedPct) {
+                                onScrollSpeedPctChange(pct)
+                            }
+                        },
+                        label = { Text("$pct%") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = RxRed,
+                            selectedLabelColor = Color.White,
+                            containerColor = RxCharcoalElevated,
+                            labelColor = RxTextSecondary,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -4432,6 +4487,331 @@ private fun ClairvoyanceScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun FoodvisorScreen(
+    summary: PebbleModuleSummary?,
+    state: FoodvisorUiState,
+    module: FoodvisorModule,
+    onBack: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val cfg = state.config
+    var pendingBindWidgetId by remember { mutableStateOf<Int?>(null) }
+    var pendingBindProvider by remember { mutableStateOf<String?>(null) }
+    var goalInput by remember(cfg.goalOverrideKcal) {
+        mutableStateOf(if (cfg.goalOverrideKcal > 0) cfg.goalOverrideKcal.toString() else "")
+    }
+    var manualInput by remember { mutableStateOf("") }
+
+    val bindLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val widgetId = pendingBindWidgetId
+        val provider = pendingBindProvider
+        pendingBindWidgetId = null
+        pendingBindProvider = null
+        if (result.resultCode == Activity.RESULT_OK && widgetId != null && provider != null) {
+            module.onWidgetBound(widgetId, provider)
+        } else if (widgetId != null) {
+            module.widgetBridge.deleteWidgetId(widgetId)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        module.refreshUiMetadata()
+    }
+
+    val linkWidget: () -> Unit = {
+        val providers = module.widgetBridge.listFoodvisorWidgetProviders()
+        val chosen = providers.firstOrNull()
+        if (chosen != null) {
+            val newId = module.widgetBridge.allocateWidgetId()
+            val flatten = chosen.provider.flattenToString()
+            if (module.widgetBridge.tryBindSilently(newId, chosen.provider)) {
+                module.onWidgetBound(newId, flatten)
+            } else {
+                pendingBindWidgetId = newId
+                pendingBindProvider = flatten
+                bindLauncher.launch(module.widgetBridge.buildBindIntent(newId, chosen.provider))
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = RxBgDark,
+        topBar = {
+            RxCoreTopBar(
+                title = "Foodvisor",
+                subtitle = summary?.statusLabel ?: "Calories",
+                showBack = true,
+                onBack = onBack,
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Spacer(Modifier.height(4.dp)) }
+
+            item {
+                RxCard(borderColor = if (cfg.enabled) RxRed else RxBorder) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Remaining Calories", style = MaterialTheme.typography.labelSmall, color = RxTextSecondary)
+                                Text(
+                                    text = cfg.remainingKcal?.let { "$it kcal" } ?: "--",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if ((cfg.remainingKcal ?: 1) <= 0) RxRedBright else RxTextPrimary,
+                                )
+                                val meta = buildString {
+                                    if (cfg.source.isNotBlank()) append("Source: ${cfg.source}")
+                                    if (cfg.goalKcal > 0) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("Goal ${cfg.goalKcal}")
+                                    }
+                                    if (cfg.eatenKcal > 0) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("Eaten ${cfg.eatenKcal}")
+                                    }
+                                }
+                                if (meta.isNotBlank()) {
+                                    Text(meta, style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+                                }
+                            }
+                            Switch(
+                                checked = cfg.enabled,
+                                onCheckedChange = { module.setEnabled(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = RxRed,
+                                ),
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { scope.launch { module.pushCaloriesToWatch() } },
+                                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Push to Watch")
+                            }
+                            OutlinedButton(
+                                onClick = { scope.launch { module.launchWatchapp() } },
+                                border = BorderStroke(1.dp, RxBorder),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Open on Watch", color = RxTextPrimary)
+                            }
+                        }
+                        if (!state.statusNote.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(state.statusNote, style = MaterialTheme.typography.bodySmall, color = RxAmber)
+                        }
+                    }
+                }
+            }
+
+            item {
+                RxCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Screen-Off Widget Sync", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Hosts Foodvisor's home-screen widget silently inside RxDev Core so remaining calories update on Pebble even with your phone screen off.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        when {
+                            cfg.boundWidgetId >= 0 -> {
+                                Text(
+                                    "Linked (widget #${cfg.boundWidgetId})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxActiveGreen,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { module.widgetBridge.requestWidgetRefresh() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Refresh Widget")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { module.unlinkWidget() },
+                                        border = BorderStroke(1.dp, RxBorder),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Unlink", color = RxTextSecondary)
+                                    }
+                                }
+                            }
+                            state.providerCount > 0 -> {
+                                Text(
+                                    "Found ${state.providerCount} Foodvisor widget(s) on your phone.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxTextSecondary,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Button(
+                                    onClick = linkWidget,
+                                    colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Link Foodvisor Widget")
+                                }
+                            }
+                            else -> {
+                                Text(
+                                    "No Foodvisor widget reported yet. Make sure Foodvisor is installed, or use Journal Auto-Capture below.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RxTextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                RxCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Journal Auto-Capture (Backup)", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Whenever you open Foodvisor to log food, RxDev Core automatically reads the top-center remaining calories on the Journal screen.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RxTextSecondary,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = if (state.accessibilityConnected) "Accessibility: Connected" else "Accessibility: Not connected",
+                                color = if (state.accessibilityConnected) RxActiveGreen else RxAmber,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            OutlinedButton(
+                                onClick = onOpenAccessibility,
+                                border = BorderStroke(1.dp, RxBorder),
+                            ) {
+                                Text(if (state.accessibilityConnected) "Settings" else "Enable", color = RxTextPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                RxCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Daily Goal & Quick Override", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = goalInput,
+                                onValueChange = { goalInput = it.filter(Char::isDigit).take(4) },
+                                label = { Text("Goal kcal (optional)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = { module.setGoalOverride(goalInput.toIntOrNull() ?: 0) },
+                                colors = ButtonDefaults.buttonColors(containerColor = RxRed, contentColor = Color.White),
+                            ) {
+                                Text("Save")
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Reset to goal at midnight", color = RxTextPrimary)
+                            Switch(
+                                checked = cfg.autoResetAtMidnight,
+                                onCheckedChange = { module.setAutoResetAtMidnight(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = RxRed,
+                                ),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = manualInput,
+                                onValueChange = { raw ->
+                                    manualInput = raw.filter { it.isDigit() || it == '-' }.take(5)
+                                },
+                                label = { Text("Manual remaining kcal") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    manualInput.toIntOrNull()?.let { v ->
+                                        module.setManualRemaining(v)
+                                        manualInput = ""
+                                    }
+                                },
+                                border = BorderStroke(1.dp, RxBorder),
+                            ) {
+                                Text("Set", color = RxTextPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (cfg.lastRawTokens.isNotBlank()) {
+                item {
+                    RxCard {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Last Captured Tokens", fontWeight = FontWeight.Bold, color = RxTextPrimary)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                cfg.lastRawTokens,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RxTextSecondary,
+                            )
                         }
                     }
                 }

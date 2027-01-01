@@ -35,6 +35,8 @@ import android.widget.TextView
 import com.keepebble.companion.clairvoyance.ClairvoyanceNavNotificationService
 import com.keepebble.companion.clairvoyance.MapsNavigationTracker
 import com.keepebble.core.clairvoyance.MapsNavigationParser
+import com.keepebble.core.foodvisor.FoodvisorObservedNode
+import com.keepebble.core.foodvisor.FoodvisorProtocol
 import com.keepebble.core.shutterbeam.PhoneOrientation
 import com.keepebble.core.shutterbeam.ShutterbeamOrientationTransform
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +65,9 @@ class RxShutterAccessibilityService : AccessibilityService() {
     private var lastMapsScanAtMs: Long = 0L
 
     @Volatile
+    private var lastFoodvisorScanAtMs: Long = 0L
+
+    @Volatile
     var activeForegroundPackage: String? = null
         private set
 
@@ -82,6 +87,16 @@ class RxShutterAccessibilityService : AccessibilityService() {
         }
 
         val activePkg = pkg ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        if (activePkg == FoodvisorProtocol.FOODVISOR_PACKAGE) {
+            val now = System.currentTimeMillis()
+            if (evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                now - lastFoodvisorScanAtMs >= FOODVISOR_SCAN_INTERVAL_MS
+            ) {
+                lastFoodvisorScanAtMs = now
+                inspectFoodvisorWindowNow()
+            }
+            return
+        }
         if (activePkg != ClairvoyanceNavNotificationService.MAPS_PACKAGE) {
             return
         }
@@ -109,6 +124,53 @@ class RxShutterAccessibilityService : AccessibilityService() {
             inspectMapsRoot(root)
         }.onFailure { err ->
             Log.d(TAG, "Maps UI inspection skipped", err)
+        }
+    }
+
+    private fun inspectFoodvisorWindowNow() {
+        val listener = onFoodvisorNodesCaptured ?: return
+        runCatching {
+            val root = rootInActiveWindow ?: return
+            if (root.packageName?.toString() != FoodvisorProtocol.FOODVISOR_PACKAGE) return
+            val dm = resources.displayMetrics
+            val screenW = dm.widthPixels.coerceAtLeast(1).toFloat()
+            val screenH = dm.heightPixels.coerceAtLeast(1).toFloat()
+            val nodes = ArrayList<FoodvisorObservedNode>(64)
+            val bounds = Rect()
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.addLast(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 220) {
+                val node = queue.removeFirst()
+                visited++
+                if (node.isVisibleToUser) {
+                    val t = node.text?.toString()?.trim().orEmpty()
+                    val cd = node.contentDescription?.toString()?.trim().orEmpty()
+                    if (t.isNotEmpty() || cd.isNotEmpty()) {
+                        node.getBoundsInScreen(bounds)
+                        if (bounds.width() > 0 && bounds.height() > 0) {
+                            nodes.add(
+                                FoodvisorObservedNode(
+                                    text = t,
+                                    contentDescription = cd,
+                                    viewId = node.viewIdResourceName.orEmpty(),
+                                    centerXFrac = (bounds.exactCenterX() / screenW).coerceIn(0f, 1f),
+                                    centerYFrac = (bounds.exactCenterY() / screenH).coerceIn(0f, 1f),
+                                    heightPx = bounds.height(),
+                                ),
+                            )
+                        }
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.addLast(it) }
+                }
+            }
+            if (nodes.isNotEmpty()) {
+                listener(nodes)
+            }
+        }.onFailure { err ->
+            Log.d(TAG, "Foodvisor UI inspection skipped", err)
         }
     }
 
@@ -782,6 +844,11 @@ class RxShutterAccessibilityService : AccessibilityService() {
             "rotate camera",
             "selfie",
         )
+
+        private const val FOODVISOR_SCAN_INTERVAL_MS = 600L
+
+        @Volatile
+        var onFoodvisorNodesCaptured: ((List<FoodvisorObservedNode>) -> Unit)? = null
 
         @Volatile
         var instance: RxShutterAccessibilityService? = null

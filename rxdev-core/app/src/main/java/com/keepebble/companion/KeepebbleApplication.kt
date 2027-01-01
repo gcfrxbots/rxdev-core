@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import com.keepebble.companion.clairvoyance.ClairvoyancePreferences
 import com.keepebble.companion.core.ClairvoyanceModule
+import com.keepebble.companion.core.FoodvisorModule
 import com.keepebble.companion.core.HealthLogModule
 import com.keepebble.companion.core.KeepebbleModule
 import com.keepebble.companion.core.LaunchpadModule
@@ -13,6 +14,8 @@ import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.ShutterbeamModule
 import com.keepebble.companion.data.CredentialStore
 import com.keepebble.companion.data.KeepRepository
+import com.keepebble.companion.foodvisor.FoodvisorPreferences
+import com.keepebble.companion.foodvisor.FoodvisorWidgetBridge
 import com.keepebble.companion.healthlog.HealthLogPreferences
 import com.keepebble.companion.launchpad.LaunchpadPreferences
 import com.keepebble.companion.obelisk.ObeliskPreferences
@@ -25,6 +28,7 @@ import com.keepebble.companion.pebble.PebbleWatchdogWorker
 import com.keepebble.companion.pebble.WatchMessageProcessor
 import com.keepebble.companion.pebble.WatchSyncDispatcher
 import com.keepebble.companion.questlog.QuestLogPreferences
+import com.keepebble.companion.shutterbeam.RxShutterAccessibilityService
 import com.keepebble.companion.shutterbeam.ShutterbeamPreferences
 import com.keepebble.companion.update.UpdateCheckWorker
 import com.keepebble.companion.update.UpdateManager
@@ -53,6 +57,12 @@ class KeepebbleApplication : Application() {
         private set
 
     lateinit var healthLogPreferences: HealthLogPreferences
+        private set
+
+    lateinit var foodvisorPreferences: FoodvisorPreferences
+        private set
+
+    lateinit var foodvisorWidgetBridge: FoodvisorWidgetBridge
         private set
 
     lateinit var obeliskPreferences: ObeliskPreferences
@@ -85,6 +95,9 @@ class KeepebbleApplication : Application() {
     lateinit var healthLogModule: HealthLogModule
         private set
 
+    lateinit var foodvisorModule: FoodvisorModule
+        private set
+
     lateinit var obeliskModule: ObeliskModule
         private set
 
@@ -112,6 +125,7 @@ class KeepebbleApplication : Application() {
         shutterbeamPreferences = ShutterbeamPreferences(this)
         launchpadPreferences = LaunchpadPreferences(this)
         healthLogPreferences = HealthLogPreferences(this)
+        foodvisorPreferences = FoodvisorPreferences(this)
         obeliskPreferences = ObeliskPreferences(this)
         clairvoyancePreferences = ClairvoyancePreferences(this)
         questLogPreferences = QuestLogPreferences(this)
@@ -174,6 +188,25 @@ class KeepebbleApplication : Application() {
             prefs = healthLogPreferences,
             scope = applicationScope,
         )
+        foodvisorWidgetBridge = FoodvisorWidgetBridge(
+            context = this,
+            prefs = foodvisorPreferences,
+            scope = applicationScope,
+            geminiApiKeyProvider = { credentialStore.getQuestSourceToken(QuestLogModule.TOKEN_GEMINI) },
+            onReadingCaptured = { reading, rawTokens, bitmapHash ->
+                foodvisorModule.onWidgetReadingCaptured(reading, rawTokens, bitmapHash)
+            },
+        )
+        foodvisorModule = FoodvisorModule(
+            context = this,
+            prefs = foodvisorPreferences,
+            widgetBridge = foodvisorWidgetBridge,
+            scope = applicationScope,
+        )
+        RxShutterAccessibilityService.onFoodvisorNodesCaptured = { nodes ->
+            foodvisorModule.onJournalNodesCaptured(nodes)
+        }
+        foodvisorWidgetBridge.startIfBound()
         obeliskModule = ObeliskModule(
             context = this,
             prefs = obeliskPreferences,
@@ -203,6 +236,7 @@ class KeepebbleApplication : Application() {
         pebbleCoreRouter.registerModule(shutterbeamModule)
         pebbleCoreRouter.registerModule(launchpadModule)
         pebbleCoreRouter.registerModule(healthLogModule)
+        pebbleCoreRouter.registerModule(foodvisorModule)
         pebbleCoreRouter.registerModule(obeliskModule)
 
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)

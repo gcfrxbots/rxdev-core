@@ -58,6 +58,10 @@
         <package android:name="com.miui.powerkeeper" />
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.rxdev.clairvoyance" />
+        <package android:name="io.foodvisor.foodvisor" />
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
         <intent>
             <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
         </intent>
