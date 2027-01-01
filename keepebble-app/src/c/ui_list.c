@@ -32,11 +32,11 @@ static Layer *s_pusheen_layer = NULL;
 
 #define BACKLIGHT_EST_WINDOW_MS 4500
 #define SHAKE_DEBOUNCE_MS 700
-#define AS_SCROLL_TICK_MS 32
+#define AS_SCROLL_TICK_MS 29
 #define AS_SCROLL_STEP_PX 1
 #define AS_PAUSE_MS 380
-#define AS_LOOP_TICK_MS 25
-#define AS_LOOP_DURATION_MS 760
+#define AS_LOOP_TICK_MS 24
+#define AS_LOOP_DURATION_MS 860
 #define AS_LIGHT_PING_MS 2500
 
 typedef enum {
@@ -59,7 +59,9 @@ static int32_t s_as_loop_start_ms = 0;
 static int32_t s_as_last_light_ms = 0;
 static int32_t s_backlight_est_until_ms = 0;
 static int32_t s_last_tap_ms = 0;
+#if PBL_API_EXISTS(touch_service_subscribe)
 static bool s_as_swallow_touch = false;
+#endif
 
 static int32_t list_now_ms(void) {
   time_t s = 0;
@@ -1018,72 +1020,165 @@ static void toggle_anim_teardown(Animation *anim) {
   commit_pending_toggle_anim();
 }
 
+static void draw_plus_sparkle(GContext *ctx, int16_t x, int16_t y, int16_t arm, GColor col) {
+  if (arm <= 0) return;
+  if (arm == 1) {
+    graphics_context_set_fill_color(ctx, col);
+    graphics_fill_circle(ctx, GPoint(x, y), 1);
+    return;
+  }
+  graphics_context_set_stroke_color(ctx, col);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_line(ctx, GPoint(x - arm, y), GPoint(x + arm, y));
+  graphics_draw_line(ctx, GPoint(x, y - arm), GPoint(x, y + arm));
+}
+
 static void draw_autoscroll_loop_badge(GContext *ctx, GRect bounds) {
   KeepStore *store = store_get();
   KeepTheme theme = palette_for_keep_color(store->active_color_id);
   int16_t t = s_as_loop_progress; // 0..1000
-  int16_t e = as_ease_in_out(t);
   int16_t cx = (int16_t)(bounds.size.w / 2);
   int16_t start_y = (int16_t)(bounds.size.h - 26);
   int16_t end_y = 28;
-  int16_t cy = (int16_t)(start_y + (((int32_t)(end_y - start_y) * e) / 1000));
-
-  // Badge pops in, holds, then shrinks out at top
-  int16_t r = 18;
-  if (t < 160) {
-    r = (int16_t)(4 + (16 * t) / 160);
-  } else if (t > 820) {
-    r = (int16_t)(18 - (12 * (t - 820)) / 180);
-  }
-  if (r < 4) r = 4;
 
 #ifdef PBL_COLOR
   GColor fill = theme.header_bg;
   GColor fg = theme.header_fg;
+  GColor wing_fill = GColorWhite;
   GColor outline = GColorBlack;
   GColor spark = theme.accent;
 #else
   GColor fill = GColorBlack;
   GColor fg = GColorWhite;
-  GColor outline = GColorWhite;
+  GColor wing_fill = GColorWhite;
+  GColor outline = GColorBlack;
   GColor spark = GColorBlack;
 #endif
 
-  // Trailing vertical speed lines underneath rising badge
-  if (t > 80 && t < 880) {
+  int16_t cy = start_y;
+  int16_t r = 18;
+  bool show_wings = false;
+  bool flap_up = false;
+
+  if (t < 180) {
+    // Beat 1: Springy overshoot pop-in at bottom + cute wind-up crouch
+    int16_t p = (int16_t)((t * 1000) / 180);
+    if (p < 550) {
+      r = (int16_t)(4 + (18 * p) / 550);
+    } else {
+      r = (int16_t)(22 - (4 * (p - 550)) / 450);
+    }
+    cy = (int16_t)(start_y + (p > 450 ? 3 : 0));
+
+    // Little comic wind-up marks beside base before lifting off
+    graphics_context_set_stroke_color(ctx, outline);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(cx - r - 6, cy + 4), GPoint(cx - r - 2, cy + 8));
+    graphics_draw_line(ctx, GPoint(cx + r + 6, cy + 4), GPoint(cx + r + 2, cy + 8));
+  } else if (t <= 800) {
+    // Beat 2: Cheerful winged medallion swooping up to the top!
+    int16_t fly_t = (int16_t)(((t - 180) * 1000) / 620);
+    int16_t e = as_ease_in_out(fly_t);
+    cy = (int16_t)(start_y + (((int32_t)(end_y - start_y) * e) / 1000));
+    r = 18;
+    show_wings = true;
+    flap_up = (((t / 90) & 1) == 0);
+
+    // Staggered wavy/dashed wind ribbons + trailing dots underneath
+    int16_t len_a = 18;
+    int16_t len_b = 26;
     graphics_context_set_stroke_color(ctx, spark);
     graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_line(ctx, GPoint(cx - 10, cy + r + 3), GPoint(cx - 10, cy + r + 15));
-    graphics_draw_line(ctx, GPoint(cx, cy + r + 5), GPoint(cx, cy + r + 21));
-    graphics_draw_line(ctx, GPoint(cx + 10, cy + r + 3), GPoint(cx + 10, cy + r + 15));
-  }
-
-  // Sparkle dots popping around the badge
-  if (t >= 180 && t <= 840) {
-    int16_t spread = (int16_t)(r + 6 + ((t - 180) * 6) / 660);
+    graphics_draw_line(ctx, GPoint(cx - 12, cy + r + 4), GPoint(cx - 12, cy + r + 4 + len_a));
+    graphics_draw_line(ctx, GPoint(cx,      cy + r + 5), GPoint(cx,      cy + r + 5 + len_b));
+    graphics_draw_line(ctx, GPoint(cx + 12, cy + r + 4), GPoint(cx + 12, cy + r + 4 + len_a));
     graphics_context_set_fill_color(ctx, spark);
-    graphics_fill_circle(ctx, GPoint(cx - spread, cy - 4), 2);
-    graphics_fill_circle(ctx, GPoint(cx + spread, cy + 4), 2);
-    graphics_fill_circle(ctx, GPoint(cx + spread - 4, cy - spread + 4), 1);
+    graphics_fill_circle(ctx, GPoint(cx - 12, cy + r + 4 + len_a + 6), 2);
+    graphics_fill_circle(ctx, GPoint(cx,      cy + r + 5 + len_b + 7), 2);
+    graphics_fill_circle(ctx, GPoint(cx + 12, cy + r + 4 + len_a + 6), 2);
+
+    // Hand-drawn '+' sparkles popping along the wake
+    int16_t arm = (fly_t < 500) ? 4 : 3;
+    draw_plus_sparkle(ctx, (int16_t)(cx - 28), (int16_t)(cy + 14), arm, spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx + 28), (int16_t)(cy + 6), (int16_t)(arm > 2 ? arm - 1 : 2), spark);
+    if (fly_t > 250) {
+      draw_plus_sparkle(ctx, (int16_t)(cx - 20), (int16_t)(cy + 36), 2, spark);
+    }
+  } else {
+    // Beat 3: Cheerful top bounce + expanding ring + 4-corner sparkle burst
+    int16_t p = (int16_t)(((t - 800) * 1000) / 200);
+    cy = end_y;
+    r = (p < 400)
+            ? (int16_t)(18 + (3 * p) / 400)
+            : (int16_t)(21 - (15 * (p - 400)) / 600);
+    if (r < 5) r = 5;
+
+    // Expanding pop ring
+    int16_t ring_r = (int16_t)(18 + (16 * p) / 1000);
+    graphics_context_set_stroke_color(ctx, spark);
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_circle(ctx, GPoint(cx, cy), ring_r);
+
+    // 4-corner '+' sparkle burst
+    int16_t off = (int16_t)(18 + (14 * p) / 1000);
+    int16_t sarm = (p < 550) ? 4 : 2;
+    draw_plus_sparkle(ctx, (int16_t)(cx - off), (int16_t)(cy - off / 2), sarm, spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx + off), (int16_t)(cy - off / 2), sarm, spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx - off), (int16_t)(cy + off / 2), (int16_t)(sarm > 2 ? sarm - 1 : 1), spark);
+    draw_plus_sparkle(ctx, (int16_t)(cx + off), (int16_t)(cy + off / 2), (int16_t)(sarm > 2 ? sarm - 1 : 1), spark);
   }
 
-  // Medallion circle
+  // Cute flapping side wings during flight
+  if (show_wings) {
+    int16_t dy_tip = flap_up ? -11 : 7;
+    int16_t dy_mid = flap_up ? -4 : 5;
+    GPoint lw[3] = {
+      { (int16_t)(cx - r + 2), (int16_t)(cy - 2) },
+      { (int16_t)(cx - r - 13), (int16_t)(cy + dy_tip) },
+      { (int16_t)(cx - r - 6), (int16_t)(cy + dy_mid + 5) },
+    };
+    GPoint rw[3] = {
+      { (int16_t)(cx + r - 2), (int16_t)(cy - 2) },
+      { (int16_t)(cx + r + 13), (int16_t)(cy + dy_tip) },
+      { (int16_t)(cx + r + 6), (int16_t)(cy + dy_mid + 5) },
+    };
+    GPathInfo linfo = { .num_points = 3, .points = lw };
+    GPathInfo rinfo = { .num_points = 3, .points = rw };
+    GPath *lp = gpath_create(&linfo);
+    GPath *rp = gpath_create(&rinfo);
+    if (lp) {
+      graphics_context_set_fill_color(ctx, wing_fill);
+      gpath_draw_filled(ctx, lp);
+      graphics_context_set_stroke_color(ctx, outline);
+      graphics_context_set_stroke_width(ctx, 2);
+      gpath_draw_outline(ctx, lp);
+      gpath_destroy(lp);
+    }
+    if (rp) {
+      graphics_context_set_fill_color(ctx, wing_fill);
+      gpath_draw_filled(ctx, rp);
+      graphics_context_set_stroke_color(ctx, outline);
+      graphics_context_set_stroke_width(ctx, 2);
+      gpath_draw_outline(ctx, rp);
+      gpath_destroy(rp);
+    }
+  }
+
+  // Medallion circle (theme-filled, crisp dark outline)
   graphics_context_set_fill_color(ctx, fill);
   graphics_fill_circle(ctx, GPoint(cx, cy), r);
   graphics_context_set_stroke_color(ctx, outline);
   graphics_context_set_stroke_width(ctx, 2);
   graphics_draw_circle(ctx, GPoint(cx, cy), r);
 
-  // Cute bold curved loop-to-top arrow inside medallion
+  // Bold curved loop-to-top arrow inside medallion
   if (r >= 10) {
     int16_t ah = (int16_t)(r / 2);
     graphics_context_set_stroke_color(ctx, fg);
     graphics_context_set_stroke_width(ctx, 2);
-    // Upward stem + curved bottom loop
     graphics_draw_line(ctx, GPoint(cx + 4, cy + ah - 2), GPoint(cx + 4, cy - ah + 1));
     graphics_draw_line(ctx, GPoint(cx - 5, cy + ah - 2), GPoint(cx + 4, cy + ah - 2));
     graphics_draw_line(ctx, GPoint(cx - 5, cy + ah - 2), GPoint(cx - 5, cy));
-    // Crisp arrow chevron at top
     graphics_draw_line(ctx, GPoint(cx + 4, cy - ah + 1), GPoint(cx - 1, cy - ah + 6));
     graphics_draw_line(ctx, GPoint(cx + 4, cy - ah + 1), GPoint(cx + 9, cy - ah + 6));
   }
