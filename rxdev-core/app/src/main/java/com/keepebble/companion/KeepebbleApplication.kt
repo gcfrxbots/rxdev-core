@@ -134,6 +134,7 @@ class KeepebbleApplication : Application() {
             emulatorBridgeClient = emulatorBridgeClient,
             syncIntervalProvider = { credentialStore.getWatchPreferences().syncIntervalSeconds },
             kittyChanceBpsProvider = { credentialStore.getWatchPreferences().kittyChanceBps },
+            scrollSpeedPctProvider = { credentialStore.getWatchPreferences().scrollSpeedPct },
         )
         watchMessageProcessor = WatchMessageProcessor(
             repository = keepRepository,

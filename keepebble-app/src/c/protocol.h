@@ -23,6 +23,11 @@
 #define KEY_CACHE_DIGEST    16
 #define KEY_BATCH_DATA      17
 #define KEY_META_DIGEST     18
+#define KEY_SCROLL_SPEED    19
+
+#define DEFAULT_SCROLL_SPEED_PCT 100
+#define MIN_SCROLL_SPEED_PCT     50
+#define MAX_SCROLL_SPEED_PCT     200
 
 // Watch -> Phone opcodes
 #define MSG_W2P_INIT        1

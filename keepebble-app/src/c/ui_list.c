@@ -32,7 +32,7 @@ static Layer *s_pusheen_layer = NULL;
 
 #define BACKLIGHT_EST_WINDOW_MS 4500
 #define SHAKE_DEBOUNCE_MS 700
-#define AS_SCROLL_TICK_MS 23
+#define AS_SCROLL_BASE_TICK_MS 23
 #define AS_SCROLL_STEP_PX 1
 #define AS_PAUSE_MS 380
 #define AS_LOOP_TICK_MS 24
@@ -217,6 +217,18 @@ static int16_t as_ease_in_out(int16_t t) {
   return (int16_t)(1000 - ((2 * inv * inv) / 1000));
 }
 
+static uint32_t autoscroll_tick_ms(void) {
+  KeepStore *st = store_get();
+  uint16_t pct = (st && st->scroll_speed_pct >= MIN_SCROLL_SPEED_PCT &&
+                  st->scroll_speed_pct <= MAX_SCROLL_SPEED_PCT)
+                     ? st->scroll_speed_pct
+                     : DEFAULT_SCROLL_SPEED_PCT;
+  uint32_t ms = (uint32_t)((AS_SCROLL_BASE_TICK_MS * 100U + pct / 2U) / pct);
+  if (ms < 10) ms = 10;
+  if (ms > 60) ms = 60;
+  return ms;
+}
+
 static void autoscroll_tick_cb(void *ctx) {
   (void)ctx;
   s_as_timer = NULL;
@@ -245,7 +257,7 @@ static void autoscroll_tick_cb(void *ctx) {
         s_as_timer = app_timer_register(AS_PAUSE_MS, autoscroll_tick_cb, NULL);
       } else {
         scroll_layer_set_content_offset(sl, GPoint(0, next_y), false);
-        s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+        s_as_timer = app_timer_register(autoscroll_tick_ms(), autoscroll_tick_cb, NULL);
       }
       break;
     }
@@ -287,7 +299,7 @@ static void autoscroll_tick_cb(void *ctx) {
     case AS_PAUSE_AT_TOP: {
       if (s_as_saved_offset_y < s_as_top_offset_y - 4) {
         s_as_phase = AS_SCROLL_BACK_TO_SAVED;
-        s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+        s_as_timer = app_timer_register(autoscroll_tick_ms(), autoscroll_tick_cb, NULL);
       } else {
         vibes_enqueue_custom_pattern(s_as_done_vibe_pattern);
         stop_autoscroll(false);
@@ -303,7 +315,7 @@ static void autoscroll_tick_cb(void *ctx) {
         stop_autoscroll(false);
       } else {
         scroll_layer_set_content_offset(sl, GPoint(0, next_y), false);
-        s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+        s_as_timer = app_timer_register(autoscroll_tick_ms(), autoscroll_tick_cb, NULL);
       }
       break;
     }
@@ -345,7 +357,7 @@ static void start_autoscroll(void) {
     s_as_timer = app_timer_register(AS_LOOP_TICK_MS, autoscroll_tick_cb, NULL);
   } else {
     s_as_phase = AS_SCROLL_DOWN_TO_BOTTOM;
-    s_as_timer = app_timer_register(AS_SCROLL_TICK_MS, autoscroll_tick_cb, NULL);
+    s_as_timer = app_timer_register(autoscroll_tick_ms(), autoscroll_tick_cb, NULL);
   }
 }
 

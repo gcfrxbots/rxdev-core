@@ -30,8 +30,12 @@ object PebbleProtocol {
     const val KEY_CACHE_DIGEST: UInt = 16u
     const val KEY_BATCH_DATA: UInt = 17u
     const val KEY_META_DIGEST: UInt = 18u
+    const val KEY_SCROLL_SPEED: UInt = 19u
     const val DEFAULT_SYNC_INTERVAL_SEC: Int = 15
     const val DEFAULT_KITTY_CHANCE_BPS: Int = 200
+    const val DEFAULT_SCROLL_SPEED_PCT: Int = 100
+    const val MIN_SCROLL_SPEED_PCT: Int = 50
+    const val MAX_SCROLL_SPEED_PCT: Int = 200
 
     // Watch -> Phone opcodes
     const val MSG_W2P_INIT: UByte = 1u

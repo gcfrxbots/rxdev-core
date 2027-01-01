@@ -461,6 +461,15 @@ class KeepRepository(
         _uiState.update { it.copy(preferences = updated) }
     }
 
+    fun setScrollSpeedPct(pct: Int) {
+        val normalized = pct.coerceIn(
+            PebbleProtocol.MIN_SCROLL_SPEED_PCT,
+            PebbleProtocol.MAX_SCROLL_SPEED_PCT,
+        )
+        val updated = store.updateWatchPreferences { it.copy(scrollSpeedPct = normalized) }
+        _uiState.update { it.copy(preferences = updated) }
+    }
+
     fun setKeepebbleModuleEnabled(enabled: Boolean) {
         val updated = store.updateWatchPreferences { it.copy(keepebbleModuleEnabled = enabled) }
         _uiState.update { it.copy(preferences = updated) }

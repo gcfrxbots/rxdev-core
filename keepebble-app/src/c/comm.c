@@ -393,11 +393,15 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       Tuple *msg_t = dict_find(iter, KEY_TEXT);
       Tuple *interval_t = dict_find(iter, KEY_SYNC_INTERVAL);
       Tuple *kitty_t = dict_find(iter, KEY_KITTY_ODDS);
+      Tuple *scroll_t = dict_find(iter, KEY_SCROLL_SPEED);
       if (interval_t) {
         store_set_sync_interval((uint16_t)tuple_to_u32(interval_t));
       }
       if (kitty_t) {
         store_set_kitty_chance_bps((uint16_t)tuple_to_u32(kitty_t));
+      }
+      if (scroll_t) {
+        store_set_scroll_speed_pct((uint16_t)tuple_to_u32(scroll_t));
       }
       if (status == STATUS_SYNCING && ui_loading_is_visible() && !store_is_initial_sync_done()) {
         ui_loading_notify_progress(25);

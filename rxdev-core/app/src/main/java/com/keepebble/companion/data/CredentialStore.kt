@@ -10,6 +10,7 @@ import android.webkit.WebStorage
 import com.keepebble.core.auth.GpsOAuthClient
 import com.keepebble.core.keep.KeepStateSnapshot
 import com.keepebble.core.keep.NewItemPlacement
+import com.keepebble.core.protocol.PebbleProtocol
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
@@ -37,6 +38,7 @@ data class WatchPreferences(
     val keepAliveServiceEnabled: Boolean = false,
     val syncIntervalSeconds: Int = 15,
     val kittyChanceBps: Int = 200,
+    val scrollSpeedPct: Int = PebbleProtocol.DEFAULT_SCROLL_SPEED_PCT,
     val keepebbleModuleEnabled: Boolean = true,
 )
 
@@ -162,6 +164,10 @@ class CredentialStore(context: Context) {
             keepAliveServiceEnabled = settingsPrefs.getBoolean(KEY_KEEP_ALIVE_SERVICE, false),
             syncIntervalSeconds = settingsPrefs.getInt(KEY_SYNC_INTERVAL_SEC, 15),
             kittyChanceBps = settingsPrefs.getInt(KEY_KITTY_CHANCE_BPS, 200).coerceIn(0, 10000),
+            scrollSpeedPct = settingsPrefs.getInt(
+                KEY_SCROLL_SPEED_PCT,
+                PebbleProtocol.DEFAULT_SCROLL_SPEED_PCT,
+            ).coerceIn(PebbleProtocol.MIN_SCROLL_SPEED_PCT, PebbleProtocol.MAX_SCROLL_SPEED_PCT),
             keepebbleModuleEnabled = settingsPrefs.getBoolean(KEY_KEEPEBBLE_ENABLED, true),
         )
     }
@@ -178,6 +184,13 @@ class CredentialStore(context: Context) {
             .putBoolean(KEY_KEEP_ALIVE_SERVICE, updated.keepAliveServiceEnabled)
             .putInt(KEY_SYNC_INTERVAL_SEC, updated.syncIntervalSeconds)
             .putInt(KEY_KITTY_CHANCE_BPS, updated.kittyChanceBps.coerceIn(0, 10000))
+            .putInt(
+                KEY_SCROLL_SPEED_PCT,
+                updated.scrollSpeedPct.coerceIn(
+                    PebbleProtocol.MIN_SCROLL_SPEED_PCT,
+                    PebbleProtocol.MAX_SCROLL_SPEED_PCT,
+                ),
+            )
             .putBoolean(KEY_KEEPEBBLE_ENABLED, updated.keepebbleModuleEnabled)
             .apply()
         return updated
@@ -301,6 +314,7 @@ class CredentialStore(context: Context) {
         private const val KEY_KEEP_ALIVE_SERVICE = "keep_alive_service"
         private const val KEY_SYNC_INTERVAL_SEC = "sync_interval_sec"
         private const val KEY_KITTY_CHANCE_BPS = "kitty_chance_bps"
+        private const val KEY_SCROLL_SPEED_PCT = "scroll_speed_pct"
         private const val KEY_KEEPEBBLE_ENABLED = "keepebble_module_enabled"
     }
 }

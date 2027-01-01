@@ -90,6 +90,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -619,6 +620,10 @@ private fun RxDevCoreApp(
                 },
                 onKittyChanceBpsChange = { bps ->
                     repository.setKittyChanceBps(bps)
+                    scope.launch { dispatcher.sendStatus(PebbleProtocol.STATUS_OK) }
+                },
+                onScrollSpeedPctChange = { pct ->
+                    repository.setScrollSpeedPct(pct)
                     scope.launch { dispatcher.sendStatus(PebbleProtocol.STATUS_OK) }
                 },
             )
@@ -1788,6 +1793,7 @@ private fun KeepebbleModuleScreen(
     onAddItem: () -> Unit,
     onToggleItem: (String, Boolean) -> Unit,
     onKittyChanceBpsChange: (Int) -> Unit,
+    onScrollSpeedPctChange: (Int) -> Unit,
 ) {
     Scaffold(
         containerColor = RxBgDark,
@@ -1857,9 +1863,11 @@ private fun KeepebbleModuleScreen(
                         showChecked = uiState.preferences.showCheckedOnWatch,
                         placement = uiState.preferences.newItemPlacement,
                         syncIntervalSeconds = uiState.preferences.syncIntervalSeconds,
+                        scrollSpeedPct = uiState.preferences.scrollSpeedPct,
                         onShowCheckedChange = onShowCheckedChange,
                         onPlacementChange = onPlacementChange,
                         onSyncIntervalChange = onSyncIntervalChange,
+                        onScrollSpeedPctChange = onScrollSpeedPctChange,
                     )
                 }
 
@@ -2840,9 +2848,11 @@ private fun WatchSettingsCard(
     showChecked: Boolean,
     placement: NewItemPlacement,
     syncIntervalSeconds: Int,
+    scrollSpeedPct: Int,
     onShowCheckedChange: (Boolean) -> Unit,
     onPlacementChange: (NewItemPlacement) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
+    onScrollSpeedPctChange: (Int) -> Unit,
 ) {
     val syncOptions = remember {
         listOf(
@@ -2930,6 +2940,58 @@ private fun WatchSettingsCard(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = RxBorder)
+            var scrollSlider by remember(scrollSpeedPct) { mutableFloatStateOf(scrollSpeedPct.toFloat()) }
+            val displayPct = ((scrollSlider / 5f).roundToInt() * 5).coerceIn(
+                PebbleProtocol.MIN_SCROLL_SPEED_PCT,
+                PebbleProtocol.MAX_SCROLL_SPEED_PCT,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Wrist-shake scroll speed", fontWeight = FontWeight.Medium, color = RxTextPrimary)
+                Text(
+                    text = "${displayPct}%${if (displayPct == 100) " (Default)" else ""}",
+                    fontWeight = FontWeight.SemiBold,
+                    color = RxRedBright,
+                )
+            }
+            Text(
+                "Auto-scroll speed when you flick your wrist with the backlight on",
+                style = MaterialTheme.typography.bodySmall,
+                color = RxTextSecondary,
+            )
+            Slider(
+                value = scrollSlider,
+                onValueChange = { scrollSlider = it },
+                onValueChangeFinished = {
+                    val snapped = ((scrollSlider / 5f).roundToInt() * 5).coerceIn(
+                        PebbleProtocol.MIN_SCROLL_SPEED_PCT,
+                        PebbleProtocol.MAX_SCROLL_SPEED_PCT,
+                    )
+                    scrollSlider = snapped.toFloat()
+                    if (snapped != scrollSpeedPct) {
+                        onScrollSpeedPctChange(snapped)
+                    }
+                },
+                valueRange = PebbleProtocol.MIN_SCROLL_SPEED_PCT.toFloat()..PebbleProtocol.MAX_SCROLL_SPEED_PCT.toFloat(),
+                steps = 29,
+                colors = SliderDefaults.colors(
+                    thumbColor = RxRedBright,
+                    activeTrackColor = RxRed,
+                    inactiveTrackColor = RxCharcoalElevated,
+                ),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Slow (50%)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+                Text("Default (100%)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
+                Text("Fast (200%)", style = MaterialTheme.typography.bodySmall, color = RxTextSecondary)
             }
         }
     }

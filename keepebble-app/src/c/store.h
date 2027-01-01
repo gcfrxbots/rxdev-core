@@ -39,6 +39,7 @@ typedef struct {
 
   uint16_t sync_interval_sec;
   uint16_t kitty_chance_bps;
+  uint16_t scroll_speed_pct;
   uint32_t last_sync_ts;
 } KeepStore;
 
@@ -50,6 +51,7 @@ void store_schedule_save_cache(void);
 KeepStore *store_get(void);
 void store_set_sync_interval(uint16_t seconds);
 void store_set_kitty_chance_bps(uint16_t bps);
+void store_set_scroll_speed_pct(uint16_t pct);
 void store_mark_initial_sync_done(void);
 bool store_is_initial_sync_done(void);
 bool store_is_cache_stale(uint32_t max_age_sec);

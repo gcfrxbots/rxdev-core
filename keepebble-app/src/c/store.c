@@ -7,6 +7,7 @@
 #define PERSIST_KEY_SYNC_INTERVAL 3
 #define PERSIST_KEY_KITTY_CHANCE_BPS 5
 #define PERSIST_KEY_LAST_SYNC_TS 6
+#define PERSIST_KEY_SCROLL_SPEED_PCT 7
 #define PERSIST_KEY_ITEMS_BASE 10
 #define PERSIST_KEY_LISTS_BASE 50
 #define PERSIST_MAGIC          0x504B4531UL  // "PKE1"
@@ -105,6 +106,13 @@ static uint16_t normalize_sync_interval(uint16_t seconds) {
 
 static uint16_t normalize_kitty_bps(uint16_t bps) {
   return (bps > 10000) ? 10000 : bps;
+}
+
+static uint16_t normalize_scroll_speed_pct(uint16_t pct) {
+  if (pct == 0) return DEFAULT_SCROLL_SPEED_PCT;
+  if (pct < MIN_SCROLL_SPEED_PCT) return MIN_SCROLL_SPEED_PCT;
+  if (pct > MAX_SCROLL_SPEED_PCT) return MAX_SCROLL_SPEED_PCT;
+  return pct;
 }
 
 static void safe_copy(char *dst, size_t dst_size, const char *src) {
@@ -265,6 +273,7 @@ void store_init(void) {
   s_store.sync_status = STATUS_SYNCING;
   s_store.sync_interval_sec = 15;
   s_store.kitty_chance_bps = 200;
+  s_store.scroll_speed_pct = DEFAULT_SCROLL_SPEED_PCT;
   s_pop_count = 0;
   s_pop_seq = 0;
   s_active_list_loaded = false;
@@ -287,6 +296,12 @@ void store_init(void) {
     int32_t saved_kitty = persist_read_int(PERSIST_KEY_KITTY_CHANCE_BPS);
     if (saved_kitty >= 0 && saved_kitty <= 10000) {
       s_store.kitty_chance_bps = normalize_kitty_bps((uint16_t)saved_kitty);
+    }
+  }
+  if (persist_exists(PERSIST_KEY_SCROLL_SPEED_PCT)) {
+    int32_t saved_scroll = persist_read_int(PERSIST_KEY_SCROLL_SPEED_PCT);
+    if (saved_scroll >= MIN_SCROLL_SPEED_PCT && saved_scroll <= MAX_SCROLL_SPEED_PCT) {
+      s_store.scroll_speed_pct = normalize_scroll_speed_pct((uint16_t)saved_scroll);
     }
   }
   if (persist_exists(PERSIST_KEY_LAST_SYNC_TS)) {
@@ -368,6 +383,14 @@ void store_set_kitty_chance_bps(uint16_t bps) {
   if (s_store.kitty_chance_bps != norm) {
     s_store.kitty_chance_bps = norm;
     persist_write_int(PERSIST_KEY_KITTY_CHANCE_BPS, (int32_t)norm);
+  }
+}
+
+void store_set_scroll_speed_pct(uint16_t pct) {
+  uint16_t norm = normalize_scroll_speed_pct(pct);
+  if (s_store.scroll_speed_pct != norm) {
+    s_store.scroll_speed_pct = norm;
+    persist_write_int(PERSIST_KEY_SCROLL_SPEED_PCT, (int32_t)norm);
   }
 }
 
