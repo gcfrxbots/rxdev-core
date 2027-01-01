@@ -14,6 +14,7 @@
 #define LAUNCH_TICKS     46  // ~920ms 4-beat wipe + medallion pop + wind-up + swoosh
 #define LAUNCH_SEND_TICK 22  // ~440ms send BLE launch command during wind-up beat
 #define LAUNCH_WAIT_TO   140 // ~2.8s safety fallback if phone doesn't switch app
+#define IDLE_TIMEOUT_MS  20000 // 20s inactivity auto-close
 
 typedef enum {
   ModeGrid = 0,
@@ -25,6 +26,7 @@ static Window *s_win = NULL;
 static Layer *s_layer = NULL;
 static AppTimer *s_anim_timer = NULL;
 static AppTimer *s_launch_timer = NULL;
+static AppTimer *s_idle_timer = NULL;
 
 static AppMode s_mode = ModeGrid;
 static int8_t s_sel_row = -1;       // -1 = idle, 0=UP, 1=SELECT, 2=DOWN
@@ -184,6 +186,27 @@ static void stop_anim_timer(void) {
   }
 }
 
+static void stop_idle_timer(void) {
+  if (s_idle_timer) {
+    app_timer_cancel(s_idle_timer);
+    s_idle_timer = NULL;
+  }
+}
+
+static void idle_timeout_cb(void *ctx) {
+  (void)ctx;
+  s_idle_timer = NULL;
+  if (s_mode == ModeLaunching) return;
+  stop_launch_timer();
+  stop_anim_timer();
+  window_stack_pop_all(true);
+}
+
+static void reset_idle_timer(void) {
+  stop_idle_timer();
+  s_idle_timer = app_timer_register(IDLE_TIMEOUT_MS, idle_timeout_cb, NULL);
+}
+
 static void kick_anim(void);
 
 // Right-to-left layout: nth 0 (1x press) sits closest to the right watch button.
@@ -279,6 +302,7 @@ static void launch_timer_cb(void *ctx) {
   s_launch_sent = false;
   s_wait_after_launch = 0;
   s_countdown_ms = store_get()->launch_delay_ms;
+  stop_idle_timer();
   vibes_double_pulse();
   kick_anim();
 }
@@ -355,6 +379,7 @@ static void anim_cb(void *ctx) {
         s_launch_tick = 0;
         s_launch_sent = false;
         s_wait_after_launch = 0;
+        reset_idle_timer();
         vibes_short_pulse();
       } else {
         keep = true;
@@ -376,6 +401,7 @@ static void kick_anim(void) {
 
 static void select_row_slot(uint8_t row, int8_t forced_nth) {
   if (row >= 3) return;
+  reset_idle_timer();
   s_intro_tick = INTRO_TICKS;
 
   if (s_mode != ModeGrid) {
@@ -950,6 +976,7 @@ static void down_click(ClickRecognizerRef rec, void *ctx) {
 
 static void back_click(ClickRecognizerRef rec, void *ctx) {
   (void)rec; (void)ctx;
+  stop_idle_timer();
   stop_launch_timer();
   stop_anim_timer();
   window_stack_pop_all(true);
@@ -1020,6 +1047,7 @@ static void on_launch_result(bool ok, const char *msg) {
   s_launch_tick = 0;
   s_launch_sent = false;
   s_wait_after_launch = 0;
+  reset_idle_timer();
   vibes_long_pulse();
   if (s_layer) layer_mark_dirty(s_layer);
 }
@@ -1030,6 +1058,7 @@ static void win_load(Window *w) {
   layer_set_update_proc(s_layer, layer_update_proc);
   layer_add_child(root, s_layer);
   s_intro_tick = 0;
+  reset_idle_timer();
   kick_anim();
 #if LP_HAS_TOUCH
   touch_service_subscribe(touch_handler, NULL);
@@ -1038,6 +1067,7 @@ static void win_load(Window *w) {
 
 static void win_unload(Window *w) {
   (void)w;
+  stop_idle_timer();
   stop_launch_timer();
   stop_anim_timer();
 #if LP_HAS_TOUCH
@@ -1066,6 +1096,7 @@ static void init(void) {
 }
 
 static void deinit(void) {
+  stop_idle_timer();
   stop_launch_timer();
   stop_anim_timer();
   comm_deinit();

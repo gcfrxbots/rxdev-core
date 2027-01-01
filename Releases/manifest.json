@@ -1,8 +1,8 @@
 {
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
-    "branch":  "main",
-    "updatedAtUtc":  "2026-12-31T19:12:52Z",
+    "branch":  "dev",
+    "updatedAtUtc":  "2027-01-01T00:06:09Z",
     "core":  {
                  "versionCode":  70,
                  "versionName":  "2.6.2",
@@ -54,7 +54,7 @@
                           "id":  "launchpad",
                           "name":  "Launchpad",
                           "watchappUuid":  "b27d5143-ae60-4c9d-8f81-4a1d6c0e5004",
-                          "version":  "1.9.0",
+                          "version":  "1.9.1",
                           "platforms":  [
                                             "basalt",
                                             "chalk",
@@ -64,9 +64,9 @@
                                             "gabbro"
                                         ],
                           "file":  "launchpad.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/launchpad.pbw",
-                          "sha256":  "beba60c0429fc5e3b0dc1eca6a4b220e0e6ec401a3975718f01c31795eeafc94",
-                          "sizeBytes":  199552,
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
+                          "sha256":  "13d56552fc4ae7568003a12fc3136df126929bab2f8160a7cf17e84b0fb655ff",
+                          "sizeBytes":  200390,
                           "notes":  "Launchpad 3-button quick launcher watchapp"
                       },
                       {
