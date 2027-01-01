@@ -7,7 +7,8 @@ param(
     [string]$LaunchpadNotes = "Launchpad 3-button quick launcher watchapp",
     [string]$HealthLogNotes = "HealthLog VitalGauge-style stress, heart rate & activity tracker",
     [string]$ObeliskNotes = "Obelisk voice-first Gemini AI assistant for Pebble",
-    [string]$FoodvisorNotes = "Foodvisor remaining daily calories tracker"
+    [string]$FoodvisorNotes = "Foodvisor remaining daily calories tracker",
+    [string]$SlidesOfTimeRxNotes = "Slides of Time RX exact watchface replica with all 57 options"
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,6 +34,7 @@ $launchpadPbwSource = Get-NewestPbw (Join-Path $repoRoot "launchpad-app\build")
 $healthlogPbwSource = Get-NewestPbw (Join-Path $repoRoot "healthlog-app\build")
 $obeliskPbwSource = Get-NewestPbw (Join-Path $repoRoot "obelisk-app\build")
 $foodvisorPbwSource = Get-NewestPbw (Join-Path $repoRoot "foodvisor-app\build")
+$slidesOfTimeRxPbwSource = Get-NewestPbw (Join-Path $repoRoot "slides-of-time-rx\build")
 
 $coreGradlePath = Join-Path $repoRoot "rxdev-core\app\build.gradle.kts"
 $keepebblePkgPath = Join-Path $repoRoot "keepebble-app\package.json"
@@ -41,6 +43,7 @@ $launchpadPkgPath = Join-Path $repoRoot "launchpad-app\package.json"
 $healthlogPkgPath = Join-Path $repoRoot "healthlog-app\package.json"
 $obeliskPkgPath = Join-Path $repoRoot "obelisk-app\package.json"
 $foodvisorPkgPath = Join-Path $repoRoot "foodvisor-app\package.json"
+$slidesOfTimeRxPkgPath = Join-Path $repoRoot "slides-of-time-rx\package.json"
 
 $coreDest = Join-Path $releasesDir "rxdev-core.apk"
 $keepebbleDest = Join-Path $releasesDir "keepebble.pbw"
@@ -49,6 +52,7 @@ $launchpadDest = Join-Path $releasesDir "launchpad.pbw"
 $healthlogDest = Join-Path $releasesDir "healthlog.pbw"
 $obeliskDest = Join-Path $releasesDir "obelisk.pbw"
 $foodvisorDest = Join-Path $releasesDir "foodvisor.pbw"
+$slidesOfTimeRxDest = Join-Path $releasesDir "slides-of-time-rx.pbw"
 
 if (Test-Path $coreApkSource) { Copy-Item -Path $coreApkSource -Destination $coreDest -Force }
 if ($keepebblePbwSource -and (Test-Path $keepebblePbwSource)) { Copy-Item -Path $keepebblePbwSource -Destination $keepebbleDest -Force }
@@ -57,6 +61,7 @@ if ($launchpadPbwSource -and (Test-Path $launchpadPbwSource)) { Copy-Item -Path 
 if ($healthlogPbwSource -and (Test-Path $healthlogPbwSource)) { Copy-Item -Path $healthlogPbwSource -Destination $healthlogDest -Force }
 if ($obeliskPbwSource -and (Test-Path $obeliskPbwSource)) { Copy-Item -Path $obeliskPbwSource -Destination $obeliskDest -Force }
 if ($foodvisorPbwSource -and (Test-Path $foodvisorPbwSource)) { Copy-Item -Path $foodvisorPbwSource -Destination $foodvisorDest -Force }
+if ($slidesOfTimeRxPbwSource -and (Test-Path $slidesOfTimeRxPbwSource)) { Copy-Item -Path $slidesOfTimeRxPbwSource -Destination $slidesOfTimeRxDest -Force }
 
 function Get-GradleVersion([string]$path) {
     $text = Get-Content -Path $path -Raw
@@ -83,6 +88,7 @@ $launchpadPkg = Get-Content -Path $launchpadPkgPath -Raw | ConvertFrom-Json
 $healthlogPkg = Get-Content -Path $healthlogPkgPath -Raw | ConvertFrom-Json
 $obeliskPkg = Get-Content -Path $obeliskPkgPath -Raw | ConvertFrom-Json
 $foodvisorPkg = Get-Content -Path $foodvisorPkgPath -Raw | ConvertFrom-Json
+$slidesOfTimeRxPkg = Get-Content -Path $slidesOfTimeRxPkgPath -Raw | ConvertFrom-Json
 
 $coreMeta = Get-ArtifactMeta -filePath $coreDest -fileName "rxdev-core.apk"
 $keepebbleMeta = Get-ArtifactMeta -filePath $keepebbleDest -fileName "keepebble.pbw"
@@ -91,6 +97,7 @@ $launchpadMeta = Get-ArtifactMeta -filePath $launchpadDest -fileName "launchpad.
 $healthlogMeta = Get-ArtifactMeta -filePath $healthlogDest -fileName "healthlog.pbw"
 $obeliskMeta = Get-ArtifactMeta -filePath $obeliskDest -fileName "obelisk.pbw"
 $foodvisorMeta = Get-ArtifactMeta -filePath $foodvisorDest -fileName "foodvisor.pbw"
+$slidesOfTimeRxMeta = Get-ArtifactMeta -filePath $slidesOfTimeRxDest -fileName "slides-of-time-rx.pbw"
 
 $manifest = [ordered]@{
     schemaVersion = 1
@@ -179,6 +186,18 @@ $manifest = [ordered]@{
             sha256 = $foodvisorMeta.sha256
             sizeBytes = $foodvisorMeta.sizeBytes
             notes = $FoodvisorNotes
+        },
+        [ordered]@{
+            id = "slides-of-time-rx"
+            name = [string]$slidesOfTimeRxPkg.pebble.displayName
+            watchappUuid = [string]$slidesOfTimeRxPkg.pebble.uuid
+            version = [string]$slidesOfTimeRxPkg.version
+            platforms = @($slidesOfTimeRxPkg.pebble.targetPlatforms)
+            file = "slides-of-time-rx.pbw"
+            downloadUrl = $slidesOfTimeRxMeta.downloadUrl
+            sha256 = $slidesOfTimeRxMeta.sha256
+            sizeBytes = $slidesOfTimeRxMeta.sizeBytes
+            notes = $SlidesOfTimeRxNotes
         }
     )
 }
@@ -196,3 +215,4 @@ Write-Host "  launchpad.pbw v$($launchpadPkg.version) sha256=$($launchpadMeta.sh
 Write-Host "  healthlog.pbw v$($healthlogPkg.version) sha256=$($healthlogMeta.sha256)"
 Write-Host "  obelisk.pbw v$($obeliskPkg.version) sha256=$($obeliskMeta.sha256)"
 Write-Host "  foodvisor.pbw v$($foodvisorPkg.version) sha256=$($foodvisorMeta.sha256)"
+Write-Host "  slides-of-time-rx.pbw v$($slidesOfTimeRxPkg.version) sha256=$($slidesOfTimeRxMeta.sha256)"

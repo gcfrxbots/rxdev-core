@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-01T17:54:48Z",
+    "updatedAtUtc":  "2027-01-01T21:11:45Z",
     "core":  {
                  "versionCode":  73,
                  "versionName":  "2.7.0",
@@ -125,6 +125,25 @@
                           "sha256":  "ac1680b20691538773ade56e840a8addba7e9a6251cd35d4ef4274944d5e6379",
                           "sizeBytes":  56331,
                           "notes":  "Foodvisor remaining daily calories tracker"
+                      },
+                      {
+                          "id":  "slides-of-time-rx",
+                          "name":  "Slides of Time RX",
+                          "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
+                          "version":  "1.0.0",
+                          "platforms":  [
+                                            "basalt",
+                                            "chalk",
+                                            "diorite",
+                                            "emery",
+                                            "flint",
+                                            "gabbro"
+                                        ],
+                          "file":  "slides-of-time-rx.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
+                          "sha256":  "6b276b0102bc04a26b584ead93eaedccf8d0a1e9cb157d88b4c1d288f9f146ff",
+                          "sizeBytes":  407581,
+                          "notes":  "Slides of Time RX exact watchface replica with all 57 options"
                       }
                   ]
 }

@@ -1,0 +1,105 @@
+{
+  "name": "slides-of-time-rx",
+  "author": "RxDev",
+  "version": "1.0.0",
+  "keywords": [
+    "watchface",
+    "slides-of-time",
+    "enigma",
+    "rxdev"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "manifestVersion": 1,
+    "displayName": "Slides of Time RX",
+    "uuid": "511de50f-71ae-4c0e-982b-d02500b5b43e",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "capabilities": [
+      "health",
+      "location",
+      "configurable"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "messageKeys": {
+      "APP_MSG_KEY_TEMPERATURE_VALUE": 0,
+      "APP_MSG_KEY_TEMPERATURE_UNIT": 1,
+      "APP_MSG_KEY_BATTERY_ICON": 2,
+      "APP_MSG_KEY_BATTERY_VIBRATE": 3,
+      "APP_MSG_KEY_BLUETOOTH_ICON": 4,
+      "APP_MSG_KEY_BLUETOOTH_VIBRATE": 5,
+      "APP_MSG_KEY_ROWS_CONFIG": 6,
+      "APP_MSG_KEY_SPLASH_SCREEN": 7,
+      "APP_MSG_KEY_ANIMATION_THRESHOLD": 8,
+      "APP_MSG_KEY_ANIMATION_SPEED": 9,
+      "APP_MSG_KEY_DISABLE_ANIMATION_ON_LOW_BATTERY": 10,
+      "APP_MSG_KEY_HIGHLIGHT_MODE": 11,
+      "APP_MSG_KEY_DATE_FORMAT": 12,
+      "APP_MSG_KEY_TAPPING_EFFECT": 13,
+      "APP_MSG_KEY_TAPPING_EFFECT_TIMEOUT": 14,
+      "APP_MSG_KEY_VIBRATE_HOURLY": 15,
+      "APP_MSG_KEY_HIGHLIGHT_COLOR": 16,
+      "APP_MSG_KEY_TEMPERATURE_UPDATE_INTERVAL": 17,
+      "APP_MSG_KEY_TEMPERATURE_CACHING_INTERVAL": 18,
+      "APP_MSG_KEY_HEARTS_VALUE": 19,
+      "APP_MSG_KEY_HEARTS_LAST_UPDATE": 20,
+      "APP_MSG_KEY_HEARTS_UPDATE_INTERVAL": 21,
+      "APP_MSG_KEY_HEARTS_VIBRATION_PATTERN": 22,
+      "APP_MSG_KEY_BLUETOOTH_RECONNECT_VIBRATE": 23,
+      "APP_MSG_KEY_ANIMATION_TYPE": 24,
+      "APP_MSG_KEY_NO_VIBE_CHARGING": 25,
+      "APP_MSG_KEY_NO_VIBE_PERIOD": 26,
+      "APP_MSG_KEY_NO_VIBE_START_H": 27,
+      "APP_MSG_KEY_NO_VIBE_START_M": 28,
+      "APP_MSG_KEY_NO_VIBE_STOP_H": 29,
+      "APP_MSG_KEY_NO_VIBE_STOP_M": 30,
+      "APP_MSG_KEY_INVERT_SCREEN": 31,
+      "APP_MSG_KEY_SKIP_SPLASH_SCREEN": 32,
+      "APP_MSG_KEY_BT_LOSS_NO_ANIMATION": 33,
+      "APP_MSG_KEY_TIMEZONE_OFFSET": 34,
+      "APP_MSG_KEY_HIGHLIGHT_COLOR_2": 35,
+      "APP_MSG_KEY_DITHER_PERCENT": 36,
+      "APP_MSG_KEY_CUSTOM_TIMEZONE_OFFSET": 37,
+      "APP_MSG_KEY_CUSTOM_TIME_FORMAT": 38,
+      "APP_MSG_KEY_TIME_FORMAT": 39,
+      "APP_MSG_KEY_SKIN": 40,
+      "APP_MSG_KEY_CUSTOM_TIMEZONE_2_OFFSET": 41,
+      "APP_MSG_KEY_CUSTOM_TIME_2_FORMAT": 42,
+      "APP_MSG_KEY_HIGHLIGHT_COLOR_3": 43,
+      "APP_MSG_KEY_CUSTOM_LANGUAGE": 44,
+      "APP_MSG_KEY_FIRST_WEEK_DAY": 45,
+      "APP_MSG_KEY_PERMANENT_HINTS": 46,
+      "APP_MSG_KEY_ISDST": 47,
+      "APP_MSG_KEY_CUSTOM_TIME_DST": 48,
+      "APP_MSG_KEY_CUSTOM_TIME_2_DST": 49,
+      "APP_MSG_KEY_BATTERY_FORMAT": 50,
+      "APP_MSG_KEY_SANS_SERIF": 51,
+      "APP_MSG_KEY_DISPLAY_SIDE_COLS": 52,
+      "APP_MSG_KEY_HEALTH_UPDATE": 53,
+      "APP_MSG_KEY_HEALTH_UNITS": 54,
+      "APP_MSG_KEY_HEALTH_OVERFLOW": 55,
+      "APP_MSG_KEY_HEALTH_SLEEP": 56
+    },
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}
