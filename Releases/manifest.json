@@ -1,8 +1,8 @@
 {
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
-    "branch":  "dev",
-    "updatedAtUtc":  "2027-01-01T00:06:09Z",
+    "branch":  "main",
+    "updatedAtUtc":  "2027-01-01T00:06:19Z",
     "core":  {
                  "versionCode":  70,
                  "versionName":  "2.6.2",
@@ -64,7 +64,7 @@
                                             "gabbro"
                                         ],
                           "file":  "launchpad.pbw",
-                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/launchpad.pbw",
+                          "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/main/Releases/launchpad.pbw",
                           "sha256":  "13d56552fc4ae7568003a12fc3136df126929bab2f8160a7cf17e84b0fb655ff",
                           "sizeBytes":  200390,
                           "notes":  "Launchpad 3-button quick launcher watchapp"
