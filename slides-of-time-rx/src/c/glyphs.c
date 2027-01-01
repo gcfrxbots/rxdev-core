@@ -62,18 +62,25 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
   m->row_y[4] = (int16_t)(center_row_y + 2 * m->row_pitch);
 
   m->hl_y = (int16_t)((h - m->hl_h) / 2);
+  m->top_cut = (int16_t)(m->row_y[0] + m->glyph_h + (m->row_y[1] - (m->row_y[0] + m->glyph_h)) / 2);
+  m->bot_cut = (int16_t)(m->row_y[3] + m->glyph_h + (m->row_y[4] - (m->row_y[3] + m->glyph_h)) / 2);
   m->scale_x_100 = scale_px(100, use_w_num, use_w_den);
   m->scale_y_100 = scale_px(100, h, ref_h);
 }
 
-static void fill_rect_opt(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_t h,
-                          GColor fg, bool dither_50, bool is_outline) {
+typedef struct {
+  const SotMetrics *m;
+  GColor fg_main;
+  GColor fg_dim;
+  GColor fg_center;
+  bool dim_dither_50;
+  bool center_outline;
+  GColor center_outline_color;
+} SotBandStyle;
+
+static void fill_rect_raw(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_t h,
+                          GColor fg, bool dither_50) {
   if (w <= 0 || h <= 0) return;
-  if (is_outline) {
-    graphics_context_set_fill_color(ctx, fg);
-    graphics_fill_rect(ctx, GRect(x - 1, y - 1, w + 2, h + 2), 0, GCornerNone);
-    return;
-  }
   if (!dither_50) {
     graphics_context_set_fill_color(ctx, fg);
     graphics_fill_rect(ctx, GRect(x, y, w, h), 0, GCornerNone);
@@ -89,21 +96,58 @@ static void fill_rect_opt(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_
   }
 }
 
+static void fill_rect_band_clip(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_t h,
+                                int16_t band_y0, int16_t band_y1, GColor fg, bool dither_50) {
+  int16_t y0 = (y > band_y0) ? y : band_y0;
+  int16_t y1 = ((int16_t)(y + h) < band_y1) ? (int16_t)(y + h) : band_y1;
+  if (y1 <= y0 || w <= 0) return;
+  fill_rect_raw(ctx, x, y0, w, (int16_t)(y1 - y0), fg, dither_50);
+}
+
+static void fill_rect_opt(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_t h,
+                          GColor fg, bool dither_50, bool is_outline, const SotBandStyle *bs) {
+  if (w <= 0 || h <= 0) return;
+  if (bs) {
+    const SotMetrics *m = bs->m;
+    int16_t hl_y0 = m->hl_y;
+    int16_t hl_y1 = (int16_t)(m->hl_y + m->hl_h);
+    if (is_outline) {
+      if (bs->center_outline) {
+        fill_rect_band_clip(ctx, (int16_t)(x - 1), (int16_t)(y - 1), (int16_t)(w + 2), (int16_t)(h + 2),
+                            hl_y0, hl_y1, bs->center_outline_color, false);
+      }
+      return;
+    }
+    fill_rect_band_clip(ctx, x, y, w, h, -32768, m->top_cut, bs->fg_dim, bs->dim_dither_50);
+    fill_rect_band_clip(ctx, x, y, w, h, m->top_cut, hl_y0, bs->fg_main, false);
+    fill_rect_band_clip(ctx, x, y, w, h, hl_y0, hl_y1, bs->fg_center, false);
+    fill_rect_band_clip(ctx, x, y, w, h, hl_y1, m->bot_cut, bs->fg_main, false);
+    fill_rect_band_clip(ctx, x, y, w, h, m->bot_cut, 32767, bs->fg_dim, bs->dim_dither_50);
+    return;
+  }
+  if (is_outline) {
+    fill_rect_raw(ctx, (int16_t)(x - 1), (int16_t)(y - 1), (int16_t)(w + 2), (int16_t)(h + 2), fg, false);
+    return;
+  }
+  fill_rect_raw(ctx, x, y, w, h, fg, dither_50);
+}
+
 static void draw_diag_opt(GContext *ctx, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
-                          int16_t thick, GColor fg, bool dither_50, bool is_outline) {
+                          int16_t thick, GColor fg, bool dither_50, bool is_outline, const SotBandStyle *bs) {
   int16_t steps = (y1 > y0) ? (int16_t)(y1 - y0) : (int16_t)(y0 - y1);
   if (steps <= 0) steps = 1;
   for (int16_t i = 0; i <= steps; i++) {
     int16_t px = (int16_t)(x0 + ((int32_t)(x1 - x0) * i) / steps);
     int16_t py = (int16_t)(y0 + ((int32_t)(y1 - y0) * i) / steps);
-    fill_rect_opt(ctx, px, py, thick, 1, fg, dither_50, is_outline);
+    fill_rect_opt(ctx, px, py, thick, 1, fg, dither_50, is_outline, bs);
   }
 }
 
 // Draws one geometric block glyph (pass is_outline=true first for B&W highlight 1px black border).
 static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
                             int16_t x, int16_t y, GColor fg,
-                            bool sans_serif_5, bool dither_50, bool is_outline) {
+                            bool sans_serif_5, bool dither_50, bool is_outline,
+                            const SotBandStyle *bs) {
   char ch = raw_ch;
   if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
 
@@ -121,19 +165,21 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
   const int16_t lh = (int16_t)(gh - bb - my - mb); // lower stem height
   const int16_t uy = (int16_t)(y + tb);
   const int16_t ly = (int16_t)(y + my + mb);
-  const int16_t serif_h = (uh <= 5) ? 2 : 3;
-  const int16_t serif7_h = (int16_t)((uh * 2) / 3);
+  const int16_t serif_h = (uh <= 5) ? 3 : 4;
+  const int16_t serif7_h = serif_h;
 
-  #define BAR_TOP()   fill_rect_opt(ctx, x, y, gw, tb, fg, dither_50, is_outline)
-  #define BAR_MID()   fill_rect_opt(ctx, x, (int16_t)(y + my), gw, mb, fg, dither_50, is_outline)
-  #define BAR_BOT()   fill_rect_opt(ctx, x, by, gw, bb, fg, dither_50, is_outline)
-  #define STEM_TL()   fill_rect_opt(ctx, x, uy, sw, uh, fg, dither_50, is_outline)
-  #define STEM_TR()   fill_rect_opt(ctx, rx, uy, sw, uh, fg, dither_50, is_outline)
-  #define STEM_BL()   fill_rect_opt(ctx, x, ly, sw, lh, fg, dither_50, is_outline)
-  #define STEM_BR()   fill_rect_opt(ctx, rx, ly, sw, lh, fg, dither_50, is_outline)
-  #define STEM_L()    fill_rect_opt(ctx, x, y, sw, gh, fg, dither_50, is_outline)
-  #define STEM_R()    fill_rect_opt(ctx, rx, y, sw, gh, fg, dither_50, is_outline)
-  #define STEM_C()    fill_rect_opt(ctx, cx, y, sw, gh, fg, dither_50, is_outline)
+  #define RECT(rx0, ry0, rw0, rh0) fill_rect_opt(ctx, (rx0), (ry0), (rw0), (rh0), fg, dither_50, is_outline, bs)
+  #define DIAG(dx0, dy0, dx1, dy1, dt) draw_diag_opt(ctx, (dx0), (dy0), (dx1), (dy1), (dt), fg, dither_50, is_outline, bs)
+  #define BAR_TOP()   RECT(x, y, gw, tb)
+  #define BAR_MID()   RECT(x, (int16_t)(y + my), gw, mb)
+  #define BAR_BOT()   RECT(x, by, gw, bb)
+  #define STEM_TL()   RECT(x, uy, sw, uh)
+  #define STEM_TR()   RECT(rx, uy, sw, uh)
+  #define STEM_BL()   RECT(x, ly, sw, lh)
+  #define STEM_BR()   RECT(rx, ly, sw, lh)
+  #define STEM_L()    RECT(x, y, sw, gh)
+  #define STEM_R()    RECT(rx, y, sw, gh)
+  #define STEM_C()    RECT(cx, y, sw, gh)
 
   switch (ch) {
     case ' ':
@@ -145,32 +191,35 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
       break;
 
     case '1': {
-      // Exact match to Big 1 in shot_3.png
-      int16_t top_w = (int16_t)(cx - x + sw);
-      fill_rect_opt(ctx, x, y, top_w, tb, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, cx, uy, sw, (int16_t)(gh - tb - bb), fg, dither_50, is_outline);
-      BAR_BOT();
+      // Exact match to res_011 (1px left indent on top flag & bottom bar)
+      int16_t top_w = (int16_t)(cx - x + sw - 1);
+      RECT((int16_t)(x + 1), y, top_w, tb);
+      RECT(cx, uy, sw, (int16_t)(gh - tb - bb));
+      RECT((int16_t)(x + 1), by, (int16_t)(gw - 1), bb);
       break;
     }
 
     case '2':
       BAR_TOP(); BAR_MID(); BAR_BOT(); STEM_TR(); STEM_BL();
-      fill_rect_opt(ctx, x, uy, sw, serif_h, fg, dither_50, is_outline);
+      RECT(x, uy, sw, serif_h);
       break;
 
     case '3':
       BAR_TOP(); BAR_BOT(); STEM_TR(); STEM_BR();
-      fill_rect_opt(ctx, (int16_t)(x + sw), (int16_t)(y + my), (int16_t)(gw - sw), mb, fg, dither_50, is_outline);
+      RECT((int16_t)(x + (gw / 8)), (int16_t)(y + my), (int16_t)(gw - (gw / 8)), mb);
       break;
 
     case '4':
-      BAR_MID(); STEM_TL(); STEM_R();
+      // Exact match to res_014: left vertical stem starts at top y (NOT y + tb)!
+      RECT(x, y, sw, my);
+      BAR_MID();
+      STEM_R();
       break;
 
     case '5':
       BAR_TOP(); BAR_MID(); BAR_BOT(); STEM_TL(); STEM_BR();
       if (!sans_serif_5) {
-        fill_rect_opt(ctx, x, (int16_t)(by - serif_h), sw, serif_h, fg, dither_50, is_outline);
+        RECT(x, (int16_t)(by - serif_h), sw, serif_h);
       }
       break;
 
@@ -180,7 +229,7 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
 
     case '7':
       BAR_TOP(); STEM_R();
-      fill_rect_opt(ctx, x, uy, sw, serif7_h, fg, dither_50, is_outline);
+      RECT(x, uy, sw, serif7_h);
       break;
 
     case '8':
@@ -197,8 +246,8 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
 
     case 'B':
       BAR_TOP(); BAR_MID(); BAR_BOT(); STEM_L();
-      fill_rect_opt(ctx, rx, uy, sw, uh, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, rx, ly, sw, lh, fg, dither_50, is_outline);
+      RECT(rx, uy, sw, uh);
+      RECT(rx, ly, sw, lh);
       break;
 
     case 'C':
@@ -206,10 +255,10 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
       break;
 
     case 'D':
-      fill_rect_opt(ctx, x, y, (int16_t)(gw - 2), tb, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, x, by, (int16_t)(gw - 2), bb, fg, dither_50, is_outline);
+      RECT(x, y, (int16_t)(gw - 2), tb);
+      RECT(x, by, (int16_t)(gw - 2), bb);
       STEM_L();
-      fill_rect_opt(ctx, rx, (int16_t)(y + 2), sw, (int16_t)(gh - 4), fg, dither_50, is_outline);
+      RECT(rx, (int16_t)(y + 2), sw, (int16_t)(gh - 4));
       break;
 
     case 'E':
@@ -218,12 +267,12 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
 
     case 'F':
       BAR_TOP(); STEM_L();
-      fill_rect_opt(ctx, x, (int16_t)(y + my), (int16_t)(gw - sw / 2), mb, fg, dither_50, is_outline);
+      RECT(x, (int16_t)(y + my), (int16_t)(gw - sw / 2), mb);
       break;
 
     case 'G':
       BAR_TOP(); BAR_BOT(); STEM_L(); STEM_BR();
-      fill_rect_opt(ctx, cx, (int16_t)(y + my), (int16_t)(gw - (cx - x)), mb, fg, dither_50, is_outline);
+      RECT(cx, (int16_t)(y + my), (int16_t)(gw - (cx - x)), mb);
       break;
 
     case 'H':
@@ -231,21 +280,20 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
       break;
 
     case 'I':
-      // Exact match to Normal I in shot_1.png
       BAR_TOP();
-      fill_rect_opt(ctx, cx, uy, sw, (int16_t)(gh - tb - bb), fg, dither_50, is_outline);
+      RECT(cx, uy, sw, (int16_t)(gh - tb - bb));
       BAR_BOT();
       break;
 
     case 'J':
       BAR_TOP(); BAR_BOT(); STEM_R();
-      fill_rect_opt(ctx, x, (int16_t)(by - serif_h), sw, serif_h, fg, dither_50, is_outline);
+      RECT(x, (int16_t)(by - serif_h), sw, serif_h);
       break;
 
     case 'K':
       STEM_L();
-      draw_diag_opt(ctx, (int16_t)(x + sw), (int16_t)(y + my), rx, y, sw, fg, dither_50, is_outline);
-      draw_diag_opt(ctx, (int16_t)(x + sw), (int16_t)(y + my), rx, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
+      DIAG((int16_t)(x + sw), (int16_t)(y + my), rx, y, sw);
+      DIAG((int16_t)(x + sw), (int16_t)(y + my), rx, (int16_t)(y + gh - 1), sw);
       break;
 
     case 'L':
@@ -255,14 +303,14 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
     case 'M': {
       int16_t m_sw = (sw > 3) ? (int16_t)(sw - 2) : 2;
       STEM_L(); STEM_R();
-      draw_diag_opt(ctx, (int16_t)(x + sw / 2), y, (int16_t)(cx + (sw - m_sw) / 2), (int16_t)(y + my + mb / 2), m_sw, fg, dither_50, is_outline);
-      draw_diag_opt(ctx, (int16_t)(rx - sw / 2), y, (int16_t)(cx + (sw - m_sw) / 2), (int16_t)(y + my + mb / 2), m_sw, fg, dither_50, is_outline);
+      DIAG((int16_t)(x + sw / 2), y, (int16_t)(cx + (sw - m_sw) / 2), (int16_t)(y + my + mb / 2), m_sw);
+      DIAG((int16_t)(rx - sw / 2), y, (int16_t)(cx + (sw - m_sw) / 2), (int16_t)(y + my + mb / 2), m_sw);
       break;
     }
 
     case 'N':
       STEM_L(); STEM_R();
-      draw_diag_opt(ctx, x, y, rx, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
+      DIAG(x, y, rx, (int16_t)(y + gh - 1), sw);
       break;
 
     case 'O':
@@ -275,19 +323,18 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
 
     case 'Q':
       BAR_TOP(); BAR_BOT(); STEM_L(); STEM_R();
-      fill_rect_opt(ctx, (int16_t)(rx - sw / 2), (int16_t)(by - serif_h), sw, serif_h, fg, dither_50, is_outline);
+      RECT((int16_t)(rx - sw / 2), (int16_t)(by - serif_h), sw, serif_h);
       break;
 
     case 'R':
-      // Exact match to Big R in shot_3.png
       BAR_TOP(); BAR_MID(); STEM_L(); STEM_TR();
-      draw_diag_opt(ctx, (int16_t)(x + sw), ly, rx, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
+      DIAG((int16_t)(x + sw), ly, rx, (int16_t)(y + gh - 1), sw);
       break;
 
     case 'S':
       BAR_TOP(); BAR_MID(); BAR_BOT(); STEM_TL(); STEM_BR();
-      fill_rect_opt(ctx, rx, uy, sw, serif_h, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, x, (int16_t)(by - serif_h), sw, serif_h, fg, dither_50, is_outline);
+      RECT(rx, uy, sw, serif_h);
+      RECT(x, (int16_t)(by - serif_h), sw, serif_h);
       break;
 
     case 'T':
@@ -299,39 +346,38 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
       break;
 
     case 'V':
-      draw_diag_opt(ctx, x, y, cx, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
-      draw_diag_opt(ctx, rx, y, cx, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
+      DIAG(x, y, cx, (int16_t)(y + gh - 1), sw);
+      DIAG(rx, y, cx, (int16_t)(y + gh - 1), sw);
       break;
 
     case 'W':
       STEM_L(); STEM_R();
-      draw_diag_opt(ctx, cx, (int16_t)(y + my - 2), (int16_t)(x + sw / 2), (int16_t)(y + gh - 1), (int16_t)(sw - 1), fg, dither_50, is_outline);
-      draw_diag_opt(ctx, cx, (int16_t)(y + my - 2), (int16_t)(rx - sw / 2), (int16_t)(y + gh - 1), (int16_t)(sw - 1), fg, dither_50, is_outline);
+      DIAG(cx, (int16_t)(y + my - 2), (int16_t)(x + sw / 2), (int16_t)(y + gh - 1), (int16_t)(sw - 1));
+      DIAG(cx, (int16_t)(y + my - 2), (int16_t)(rx - sw / 2), (int16_t)(y + gh - 1), (int16_t)(sw - 1));
       break;
 
     case 'X':
-      draw_diag_opt(ctx, x, y, rx, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
-      draw_diag_opt(ctx, rx, y, x, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
+      DIAG(x, y, rx, (int16_t)(y + gh - 1), sw);
+      DIAG(rx, y, x, (int16_t)(y + gh - 1), sw);
       break;
 
     case 'Y':
-      draw_diag_opt(ctx, x, y, cx, (int16_t)(y + my), sw, fg, dither_50, is_outline);
-      draw_diag_opt(ctx, rx, y, cx, (int16_t)(y + my), sw, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, cx, (int16_t)(y + my), sw, (int16_t)(gh - my), fg, dither_50, is_outline);
+      DIAG(x, y, cx, (int16_t)(y + my), sw);
+      DIAG(rx, y, cx, (int16_t)(y + my), sw);
+      RECT(cx, (int16_t)(y + my), sw, (int16_t)(gh - my));
       break;
 
     case 'Z':
       BAR_TOP(); BAR_BOT();
-      draw_diag_opt(ctx, rx, uy, x, by, sw, fg, dither_50, is_outline);
+      DIAG(rx, uy, x, by, sw);
       break;
 
     case '\'':
-      // Exact apostrophe in shot_1.png ("IT'S")
-      fill_rect_opt(ctx, (int16_t)(x + gw / 3), y, (int16_t)(sw - 1), (int16_t)(tb + 1), fg, dither_50, is_outline);
+      RECT((int16_t)(x + gw / 3), y, (int16_t)(sw - 1), (int16_t)(tb + 1));
       break;
 
     case '.':
-      fill_rect_opt(ctx, cx, by, sw, bb, fg, dither_50, is_outline);
+      RECT(cx, by, sw, bb);
       break;
 
     case '-':
@@ -340,44 +386,43 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
 
     case '+':
       BAR_MID();
-      fill_rect_opt(ctx, cx, (int16_t)(y + tb / 2), sw, (int16_t)(gh - tb), fg, dither_50, is_outline);
+      RECT(cx, (int16_t)(y + tb / 2), sw, (int16_t)(gh - tb));
       break;
 
     case '!':
-      fill_rect_opt(ctx, cx, y, sw, (int16_t)(gh - bb - mb / 2 - 2), fg, dither_50, is_outline);
-      fill_rect_opt(ctx, cx, by, sw, bb, fg, dither_50, is_outline);
+      RECT(cx, y, sw, (int16_t)(gh - bb - mb / 2 - 2));
+      RECT(cx, by, sw, bb);
       break;
 
     case '?':
       BAR_TOP(); STEM_TR();
-      fill_rect_opt(ctx, cx, (int16_t)(y + my), (int16_t)(gw - (cx - x)), mb, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, cx, ly, sw, (int16_t)(lh / 2), fg, dither_50, is_outline);
-      fill_rect_opt(ctx, cx, by, sw, bb, fg, dither_50, is_outline);
+      RECT(cx, (int16_t)(y + my), (int16_t)(gw - (cx - x)), mb);
+      RECT(cx, ly, sw, (int16_t)(lh / 2));
+      RECT(cx, by, sw, bb);
       break;
 
     case '/':
-      draw_diag_opt(ctx, rx, y, x, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
+      DIAG(rx, y, x, (int16_t)(y + gh - 1), sw);
       break;
 
     case '\\':
-      draw_diag_opt(ctx, x, y, rx, (int16_t)(y + gh - 1), sw, fg, dither_50, is_outline);
+      DIAG(x, y, rx, (int16_t)(y + gh - 1), sw);
       break;
 
     case '*':
       BAR_MID();
-      draw_diag_opt(ctx, (int16_t)(x + 2), (int16_t)(y + 3), (int16_t)(rx - 2), (int16_t)(by - 1), (int16_t)(sw - 1), fg, dither_50, is_outline);
-      draw_diag_opt(ctx, (int16_t)(rx - 2), (int16_t)(y + 3), (int16_t)(x + 2), (int16_t)(by - 1), (int16_t)(sw - 1), fg, dither_50, is_outline);
+      DIAG((int16_t)(x + 2), (int16_t)(y + 3), (int16_t)(rx - 2), (int16_t)(by - 1), (int16_t)(sw - 1));
+      DIAG((int16_t)(rx - 2), (int16_t)(y + 3), (int16_t)(x + 2), (int16_t)(by - 1), (int16_t)(sw - 1));
       break;
 
     case '#': {
-      // Heart symbol (exact Slides of Time '#' -> heart!)
       int16_t h2 = (int16_t)(gh / 5);
-      fill_rect_opt(ctx, (int16_t)(x + 1), (int16_t)(y + h2), (int16_t)(gw / 2 - 2), (int16_t)(h2 + 2), fg, dither_50, is_outline);
-      fill_rect_opt(ctx, (int16_t)(x + gw / 2 + 1), (int16_t)(y + h2), (int16_t)(gw / 2 - 2), (int16_t)(h2 + 2), fg, dither_50, is_outline);
-      fill_rect_opt(ctx, x, (int16_t)(y + h2 + 2), gw, (int16_t)(h2 + 2), fg, dither_50, is_outline);
-      fill_rect_opt(ctx, (int16_t)(x + gw / 8), (int16_t)(y + h2 * 2 + 3), (int16_t)(gw - gw / 4), h2, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, (int16_t)(x + gw / 4), (int16_t)(y + h2 * 3 + 2), (int16_t)(gw / 2), h2, fg, dither_50, is_outline);
-      fill_rect_opt(ctx, cx, (int16_t)(y + h2 * 4), sw, (int16_t)(gh - h2 * 4 - 1), fg, dither_50, is_outline);
+      RECT((int16_t)(x + 1), (int16_t)(y + h2), (int16_t)(gw / 2 - 2), (int16_t)(h2 + 2));
+      RECT((int16_t)(x + gw / 2 + 1), (int16_t)(y + h2), (int16_t)(gw / 2 - 2), (int16_t)(h2 + 2));
+      RECT(x, (int16_t)(y + h2 + 2), gw, (int16_t)(h2 + 2));
+      RECT((int16_t)(x + gw / 8), (int16_t)(y + h2 * 2 + 3), (int16_t)(gw - gw / 4), h2);
+      RECT((int16_t)(x + gw / 4), (int16_t)(y + h2 * 3 + 2), (int16_t)(gw / 2), h2);
+      RECT(cx, (int16_t)(y + h2 * 4), sw, (int16_t)(gh - h2 * 4 - 1));
       break;
     }
 
@@ -385,6 +430,8 @@ static void draw_glyph_pass(GContext *ctx, const SotMetrics *m, char raw_ch,
       break;
   }
 
+  #undef RECT
+  #undef DIAG
   #undef BAR_TOP
   #undef BAR_MID
   #undef BAR_BOT
@@ -401,9 +448,29 @@ void sot_draw_glyph(GContext *ctx, const SotMetrics *m, char ch, int16_t x, int1
                     GColor fg, bool sans_serif_5, bool dither_50,
                     bool outline, GColor outline_color) {
   if (outline && ch != ' ' && ch != '\0') {
-    draw_glyph_pass(ctx, m, ch, x, y, outline_color, sans_serif_5, false, true);
+    draw_glyph_pass(ctx, m, ch, x, y, outline_color, sans_serif_5, false, true, NULL);
   }
-  draw_glyph_pass(ctx, m, ch, x, y, fg, sans_serif_5, dither_50, false);
+  draw_glyph_pass(ctx, m, ch, x, y, fg, sans_serif_5, dither_50, false, NULL);
+}
+
+void sot_draw_glyph_banded(GContext *ctx, const SotMetrics *m, char ch, int16_t x, int16_t y,
+                           GColor fg_main, GColor fg_dim, GColor fg_center,
+                           bool sans_serif_5, bool dim_dither_50,
+                           bool center_outline, GColor center_outline_color) {
+  if (ch == ' ' || ch == '\0') return;
+  SotBandStyle bs = {
+    .m = m,
+    .fg_main = fg_main,
+    .fg_dim = fg_dim,
+    .fg_center = fg_center,
+    .dim_dither_50 = dim_dither_50,
+    .center_outline = center_outline,
+    .center_outline_color = center_outline_color,
+  };
+  if (center_outline && y < (int16_t)(m->hl_y + m->hl_h) && (int16_t)(y + m->glyph_h) > m->hl_y) {
+    draw_glyph_pass(ctx, m, ch, x, y, center_outline_color, sans_serif_5, false, true, &bs);
+  }
+  draw_glyph_pass(ctx, m, ch, x, y, fg_main, sans_serif_5, false, false, &bs);
 }
 
 void sot_draw_hint(GContext *ctx, const SotMetrics *m, uint8_t hint,

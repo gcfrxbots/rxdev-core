@@ -2,10 +2,24 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include "config.h"
 #include "glyphs.h"
 #include "highlight.h"
 #include "rows.h"
+
+#define MAX_TAPE_STEPS 11
+#define MAX_TAPE_LEN   (MAX_TAPE_STEPS + 5)
+
+typedef struct {
+  bool animating;
+  int8_t dir;              // +1 = slide down, -1 = slide up
+  uint8_t steps;           // 6..11 rows traveled
+  char tape[MAX_TAPE_LEN]; // continuous Enigma strip of 5 + steps glyphs
+  uint32_t start_ms;       // relative start offset
+  uint32_t duration_ms;    // steps * animationspeed (or override)
+  int16_t progress;        // eased 0..1000
+} ColAnim;
 
 static Window *s_window = NULL;
 static Layer *s_layer = NULL;
@@ -21,20 +35,33 @@ static SotRowContent s_cur_rows[5];
 static SotRowContent s_target_rows[5];
 static SotRowContent s_from_rows[5];
 
-// Per-column vertical slide animation state (0..1000)
-static bool s_col_animating[4] = { false, false, false, false };
-static int16_t s_col_dir[4] = { 1, 1, 1, 1 };
-static int16_t s_anim_progress = 1000;
+static ColAnim s_col_anim[4];
 static Animation *s_slide_anim = NULL;
+static uint32_t s_master_dur_ms = 0;
 
 static bool s_showing_splash = false;
 static bool s_showing_hints = false;
+static bool s_scrambled = false;
+static bool s_pending_mode_timer = false;
 static AppTimer *s_mode_timer = NULL;
 static bool s_is_focused = true;
 static int s_last_hour = -1;
 static uint32_t s_seed = 1337;
 static int16_t s_last_weather_min = -999;
 static int16_t s_last_hearts_min = -999;
+
+static void mode_timer_cb(void *ctx);
+static void trigger_update(bool is_startup, bool is_tap, bool force_all_cols,
+                           bool scramble_all, uint32_t step_speed_override_ms);
+
+static uint32_t next_rand(void) {
+  s_seed = s_seed * 1664525UL + 1013904223UL;
+  return (s_seed >> 16) & 0x7FFF;
+}
+
+static char rand_digit(void) {
+  return (char)('0' + (next_rand() % 10));
+}
 
 static int16_t apply_easing(int16_t t, uint8_t type) {
   if (t <= 0) return 0;
@@ -59,21 +86,121 @@ static int16_t apply_easing(int16_t t, uint8_t type) {
   }
 }
 
-static void compute_target_grid(const struct tm *t, time_t now_utc, SotRowContent out[5]) {
-  s_seed = (uint32_t)(now_utc * 2654435761UL) ^ (uint32_t)(rand());
-  for (int r = 0; r < 5; r++) {
-    if (s_showing_splash) {
-      sot_compute_splash_row(&s_cfg, r, s_seed, &out[r]);
-    } else {
-      sot_compute_row(&s_cfg, &s_cache, s_cfg.rows[r], r, t, now_utc, s_bat_pct, s_seed, &out[r]);
+static void schedule_mode_end(uint32_t ms) {
+  if (s_mode_timer) {
+    app_timer_cancel(s_mode_timer);
+    s_mode_timer = NULL;
+  }
+  s_mode_timer = app_timer_register(ms, mode_timer_cb, NULL);
+}
+
+static void cancel_mode_timer(void) {
+  if (s_mode_timer) {
+    app_timer_cancel(s_mode_timer);
+    s_mode_timer = NULL;
+  }
+  s_pending_mode_timer = false;
+}
+
+static void compute_target_grid(const struct tm *t, time_t now_utc,
+                                const SotRowContent *prev_rows,
+                                bool force_all_cols, bool scramble_all,
+                                SotRowContent out[5]) {
+  s_seed ^= (uint32_t)(now_utc * 2654435761UL) ^ (uint32_t)rand();
+
+  if (scramble_all) {
+    for (int r = 0; r < 5; r++) {
+      memset(&out[r], 0, sizeof(out[r]));
+      for (int c = 0; c < 4; c++) {
+        out[r].chars[c] = rand_digit();
+      }
     }
+    return;
+  }
+
+  if (s_showing_splash) {
+    for (int r = 0; r < 5; r++) {
+      sot_compute_splash_row(&s_cfg, r, next_rand(), &out[r]);
+    }
+    return;
+  }
+
+  // First compute all non-ROW_RAND rows
+  for (int r = 0; r < 5; r++) {
+    if (s_cfg.rows[r] != ROW_RAND) {
+      sot_compute_row(&s_cfg, &s_cache, s_cfg.rows[r], r, t, now_utc, s_bat_pct, next_rand(), &out[r]);
+    } else {
+      memset(&out[r], 0, sizeof(out[r]));
+    }
+  }
+
+  // Determine which columns actually changed on non-RAND rows
+  bool col_changed[4] = { force_all_cols || !prev_rows, force_all_cols || !prev_rows,
+                          force_all_cols || !prev_rows, force_all_cols || !prev_rows };
+  if (prev_rows && !force_all_cols) {
+    for (int c = 0; c < 4; c++) {
+      for (int r = 0; r < 5; r++) {
+        if (s_cfg.rows[r] != ROW_RAND && out[r].chars[c] != prev_rows[r].chars[c]) {
+          col_changed[c] = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // Populate ROW_RAND rows: randomize only columns that changed; preserve untouched columns!
+  for (int r = 0; r < 5; r++) {
+    if (s_cfg.rows[r] == ROW_RAND) {
+      for (int c = 0; c < 4; c++) {
+        if (col_changed[c]) {
+          out[r].chars[c] = rand_digit();
+        } else {
+          out[r].chars[c] = prev_rows[r].chars[c];
+        }
+      }
+    }
+  }
+}
+
+static void build_col_tape(int c, const SotRowContent from_rows[5], const SotRowContent to_rows[5],
+                           uint32_t step_speed_ms) {
+  ColAnim *ca = &s_col_anim[c];
+  ca->animating = true;
+  ca->dir = (next_rand() & 1) ? 1 : -1;
+  ca->steps = (uint8_t)(6 + (next_rand() % 6)); // 6..11 rows for natural staggered finishes
+  ca->start_ms = (uint32_t)((next_rand() % 4) * 35); // 0..105ms staggered start
+  ca->duration_ms = (uint32_t)ca->steps * step_speed_ms;
+  if (ca->duration_ms < 80) ca->duration_ms = 80;
+  ca->progress = 0;
+
+  if (ca->dir > 0) {
+    // Sliding DOWN: target enters from top, filler in middle, from exits at bottom
+    for (int r = 0; r < 5; r++) ca->tape[r] = to_rows[r].chars[c];
+    for (int k = 5; k < ca->steps; k++) ca->tape[k] = rand_digit();
+    for (int r = 0; r < 5; r++) ca->tape[ca->steps + r] = from_rows[r].chars[c];
+  } else {
+    // Sliding UP: from exits at top, filler in middle, target enters from bottom
+    for (int r = 0; r < 5; r++) ca->tape[r] = from_rows[r].chars[c];
+    for (int k = 5; k < ca->steps; k++) ca->tape[k] = rand_digit();
+    for (int r = 0; r < 5; r++) ca->tape[ca->steps + r] = to_rows[r].chars[c];
   }
 }
 
 static void anim_update(Animation *anim, const AnimationProgress progress) {
   (void)anim;
-  int16_t raw = (int16_t)((progress * 1000) / ANIMATION_NORMALIZED_MAX);
-  s_anim_progress = apply_easing(raw, s_cfg.animation_type);
+  uint32_t elapsed_ms = (uint32_t)(((uint64_t)progress * s_master_dur_ms) / ANIMATION_NORMALIZED_MAX);
+  for (int c = 0; c < 4; c++) {
+    ColAnim *ca = &s_col_anim[c];
+    if (!ca->animating) continue;
+    if (elapsed_ms <= ca->start_ms) {
+      ca->progress = 0;
+    } else if (elapsed_ms >= ca->start_ms + ca->duration_ms) {
+      ca->progress = 1000;
+    } else {
+      int16_t raw = (int16_t)(((uint64_t)(elapsed_ms - ca->start_ms) * 1000) / ca->duration_ms);
+      ca->progress = apply_easing(raw, s_cfg.animation_type);
+    }
+  }
   if (s_layer && s_is_focused) {
     layer_mark_dirty(s_layer);
   }
@@ -82,12 +209,18 @@ static void anim_update(Animation *anim, const AnimationProgress progress) {
 static void anim_teardown(Animation *anim) {
   (void)anim;
   s_slide_anim = NULL;
-  s_anim_progress = 1000;
   for (int r = 0; r < 5; r++) {
     s_cur_rows[r] = s_target_rows[r];
   }
   for (int c = 0; c < 4; c++) {
-    s_col_animating[c] = false;
+    s_col_anim[c].animating = false;
+    s_col_anim[c].progress = 1000;
+  }
+  if (s_pending_mode_timer && (s_scrambled || s_showing_splash)) {
+    s_pending_mode_timer = false;
+    uint32_t wait_ms = s_showing_splash ? 850 : (uint32_t)s_cfg.tapping_timeout;
+    if (wait_ms < 100) wait_ms = 100;
+    schedule_mode_end(wait_ms);
   }
   if (s_layer && s_is_focused) {
     layer_mark_dirty(s_layer);
@@ -99,25 +232,35 @@ static const AnimationImplementation s_slide_impl = {
   .teardown = anim_teardown,
 };
 
-static void trigger_update(bool is_startup, bool is_tap, uint32_t duration_override_ms) {
+static bool is_any_col_animating(void) {
+  for (int c = 0; c < 4; c++) {
+    if (s_col_anim[c].animating && s_col_anim[c].progress < 1000) return true;
+  }
+  return false;
+}
+
+static void trigger_update(bool is_startup, bool is_tap, bool force_all_cols,
+                           bool scramble_all, uint32_t step_speed_override_ms) {
   time_t now_utc = time(NULL);
   struct tm *lt = localtime(&now_utc);
   if (!lt) return;
 
   SotRowContent next_rows[5];
-  compute_target_grid(lt, now_utc, next_rows);
+  compute_target_grid(lt, now_utc, s_cur_rows, force_all_cols, scramble_all, next_rows);
 
+  bool col_diff[4] = { false, false, false, false };
   int changed_cols = 0;
   for (int c = 0; c < 4; c++) {
-    bool diff = false;
-    for (int r = 0; r < 5; r++) {
-      if (next_rows[r].chars[c] != s_cur_rows[r].chars[c]) {
-        diff = true;
-        break;
+    bool diff = force_all_cols || scramble_all;
+    if (!diff) {
+      for (int r = 0; r < 5; r++) {
+        if (next_rows[r].chars[c] != s_cur_rows[r].chars[c]) {
+          diff = true;
+          break;
+        }
       }
     }
-    s_col_animating[c] = diff;
-    s_col_dir[c] = (c & 1) ? -1 : 1;
+    col_diff[c] = diff;
     if (diff) changed_cols++;
   }
 
@@ -134,14 +277,27 @@ static void trigger_update(bool is_startup, bool is_tap, uint32_t duration_overr
     }
   }
   if (s_cfg.animation_threshold == ANIM_NONE) allow_anim = false;
+  if (scramble_all && s_cfg.animation_threshold != ANIM_NONE) allow_anim = true;
 
   if (!allow_anim || changed_cols == 0 || !s_is_focused) {
+    if (s_slide_anim) {
+      animation_unschedule(s_slide_anim);
+      s_slide_anim = NULL;
+    }
     for (int r = 0; r < 5; r++) {
       s_cur_rows[r] = next_rows[r];
       s_target_rows[r] = next_rows[r];
     }
-    for (int c = 0; c < 4; c++) s_col_animating[c] = false;
-    s_anim_progress = 1000;
+    for (int c = 0; c < 4; c++) {
+      s_col_anim[c].animating = false;
+      s_col_anim[c].progress = 1000;
+    }
+    if (s_pending_mode_timer && (s_scrambled || s_showing_splash)) {
+      s_pending_mode_timer = false;
+      uint32_t wait_ms = s_showing_splash ? 850 : (uint32_t)s_cfg.tapping_timeout;
+      if (wait_ms < 100) wait_ms = 100;
+      schedule_mode_end(wait_ms);
+    }
     if (s_layer && s_is_focused) layer_mark_dirty(s_layer);
     return;
   }
@@ -154,12 +310,26 @@ static void trigger_update(bool is_startup, bool is_tap, uint32_t duration_overr
     s_from_rows[r] = s_cur_rows[r];
     s_target_rows[r] = next_rows[r];
   }
-  s_anim_progress = 0;
+
+  uint32_t step_ms = step_speed_override_ms > 0 ? step_speed_override_ms : (uint32_t)s_cfg.animation_speed;
+  if (step_ms < 50) step_ms = 50;
+
+  s_master_dur_ms = 0;
+  for (int c = 0; c < 4; c++) {
+    if (col_diff[c]) {
+      build_col_tape(c, s_from_rows, s_target_rows, step_ms);
+      uint32_t end_ms = s_col_anim[c].start_ms + s_col_anim[c].duration_ms;
+      if (end_ms > s_master_dur_ms) s_master_dur_ms = end_ms;
+    } else {
+      s_col_anim[c].animating = false;
+      s_col_anim[c].progress = 1000;
+    }
+  }
+  if (s_master_dur_ms < 50) s_master_dur_ms = 50;
+
   s_slide_anim = animation_create();
   if (s_slide_anim) {
-    uint32_t dur = duration_override_ms > 0 ? duration_override_ms : (uint32_t)s_cfg.animation_speed;
-    if (dur < 50) dur = 50;
-    animation_set_duration(s_slide_anim, dur);
+    animation_set_duration(s_slide_anim, s_master_dur_ms);
     animation_set_implementation(s_slide_anim, &s_slide_impl);
     animation_schedule(s_slide_anim);
   }
@@ -196,33 +366,19 @@ static void request_hearts_if_due(const struct tm *lt, bool force) {
 static void mode_timer_cb(void *ctx) {
   (void)ctx;
   s_mode_timer = NULL;
+  s_pending_mode_timer = false;
+
+  bool was_splash = s_showing_splash;
+  bool was_scrambled = s_scrambled;
   s_showing_splash = false;
   s_showing_hints = false;
-  trigger_update(false, false, 0);
-}
+  s_scrambled = false;
 
-static void schedule_mode_end(uint32_t ms) {
-  if (s_mode_timer) {
-    app_timer_cancel(s_mode_timer);
+  if (was_splash || was_scrambled) {
+    trigger_update(was_splash, was_scrambled, true, false, 0);
+  } else if (s_layer) {
+    layer_mark_dirty(s_layer);
   }
-  s_mode_timer = app_timer_register(ms, mode_timer_cb, NULL);
-}
-
-static void draw_sliding_glyph(GContext *ctx, const SotMetrics *m, const SotPalette *pal,
-                               char ch, int16_t x, int16_t y, int16_t screen_h) {
-  if (ch == ' ' || ch == '\0') return;
-  if (y + m->glyph_h < 0 || y >= screen_h) return;
-
-  int16_t cy = (int16_t)(y + m->glyph_h / 2);
-  bool in_hl = (cy >= m->hl_y && cy < (m->hl_y + m->hl_h));
-  bool is_dim = (cy < (m->row_y[1] - m->row_pitch / 2) ||
-                 cy > (m->row_y[3] + m->glyph_h + m->row_pitch / 2));
-
-  GColor fg = in_hl ? pal->fg_center : (is_dim ? pal->fg_dim : pal->fg_main);
-  bool dither_50 = !in_hl && is_dim && pal->dim_dither_50;
-  bool outline = in_hl && pal->center_outline;
-  sot_draw_glyph(ctx, m, ch, x, y, fg, s_cfg.sans_serif != 0, dither_50,
-                 outline, pal->center_outline_color);
 }
 
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
@@ -247,62 +403,60 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     int16_t lx = (int16_t)(m.col_x[0] - m.col_pitch);
     int16_t rx = (int16_t)(m.col_x[3] + m.col_pitch);
     for (int r = 0; r < 5; r++) {
-      GColor rfg = (r == 2) ? pal.fg_center : side_fg;
       char c1 = (char)('0' + ((r * 3 + 7 + (s_seed & 0xF)) % 10));
       char c2 = (char)('0' + ((r * 5 + 2 + ((s_seed >> 4) & 0xF)) % 10));
-      sot_draw_glyph(ctx, &m, c1, lx, m.row_y[r], rfg, s_cfg.sans_serif != 0, false,
-                     (r == 2) && pal.center_outline, pal.center_outline_color);
-      sot_draw_glyph(ctx, &m, c2, rx, m.row_y[r], rfg, s_cfg.sans_serif != 0, false,
-                     (r == 2) && pal.center_outline, pal.center_outline_color);
+      sot_draw_glyph_banded(ctx, &m, c1, lx, m.row_y[r], side_fg, pal.fg_dim, pal.fg_center,
+                            s_cfg.sans_serif != 0, false, pal.center_outline, pal.center_outline_color);
+      sot_draw_glyph_banded(ctx, &m, c2, rx, m.row_y[r], side_fg, pal.fg_dim, pal.fg_center,
+                            s_cfg.sans_serif != 0, false, pal.center_outline, pal.center_outline_color);
     }
   }
 #endif
 
-  // Draw the 5x4 grid (with continuous 5-row strip vertical slide animation per column)
-  bool animating = (s_anim_progress < 1000);
-  if (animating) {
-    for (int c = 0; c < 4; c++) {
-      if (s_col_animating[c]) {
-        int16_t travel = (int16_t)(5 * m.row_pitch * s_col_dir[c]);
-        int16_t off_out = (int16_t)((travel * s_anim_progress) / 1000);
-        int16_t off_in = (int16_t)(off_out - travel);
-        for (int r = 0; r < 5; r++) {
-          draw_sliding_glyph(ctx, &m, &pal, s_from_rows[r].chars[c],
-                             m.col_x[c], (int16_t)(m.row_y[r] + off_out), bounds.size.h);
-          draw_sliding_glyph(ctx, &m, &pal, s_target_rows[r].chars[c],
-                             m.col_x[c], (int16_t)(m.row_y[r] + off_in), bounds.size.h);
+  bool any_anim = is_any_col_animating();
+
+  // Draw each column using per-pixel banded shading so sliding glyphs smoothly
+  // transition into/out of top gray (y < top_cut), bottom gray (y >= bot_cut),
+  // and center highlight band!
+  for (int c = 0; c < 4; c++) {
+    ColAnim *ca = &s_col_anim[c];
+    if (ca->animating && ca->progress < 1000) {
+      int16_t total_px = (int16_t)(ca->steps * m.row_pitch);
+      int16_t shift_px = (int16_t)(((int32_t)total_px * ca->progress) / 1000);
+      int tape_len = ca->steps + 5;
+      for (int s = 0; s < tape_len; s++) {
+        int16_t gy;
+        if (ca->dir > 0) {
+          gy = (int16_t)(m.row_y[0] + (s - (int)ca->steps) * m.row_pitch + shift_px);
+        } else {
+          gy = (int16_t)(m.row_y[0] + s * m.row_pitch - shift_px);
         }
-      } else {
-        for (int r = 0; r < 5; r++) {
-          bool is_dim = (r == 0 || r == 4);
-          bool is_center = (r == 2);
-          GColor fg = is_center ? pal.fg_center : (is_dim ? pal.fg_dim : pal.fg_main);
-          sot_draw_glyph(ctx, &m, s_target_rows[r].chars[c], m.col_x[c], m.row_y[r],
-                         fg, s_cfg.sans_serif != 0, is_dim && pal.dim_dither_50,
-                         is_center && pal.center_outline, pal.center_outline_color);
-        }
+        if ((int16_t)(gy + m.glyph_h) <= 0 || gy >= bounds.size.h) continue;
+        sot_draw_glyph_banded(ctx, &m, ca->tape[s], m.col_x[c], gy,
+                              pal.fg_main, pal.fg_dim, pal.fg_center,
+                              s_cfg.sans_serif != 0, pal.dim_dither_50,
+                              pal.center_outline, pal.center_outline_color);
+      }
+    } else {
+      for (int r = 0; r < 5; r++) {
+        sot_draw_glyph_banded(ctx, &m, s_target_rows[r].chars[c], m.col_x[c], m.row_y[r],
+                              pal.fg_main, pal.fg_dim, pal.fg_center,
+                              s_cfg.sans_serif != 0, pal.dim_dither_50,
+                              pal.center_outline, pal.center_outline_color);
       }
     }
-  } else {
+  }
+
+  // Hints (matching shot_4.png: :, /, %, °, etc.)
+  if ((s_cfg.permanent_hints || s_showing_hints) && !s_showing_splash && !s_scrambled && !any_anim) {
     for (int r = 0; r < 5; r++) {
       bool is_dim = (r == 0 || r == 4);
       bool is_center = (r == 2);
       GColor fg = is_center ? pal.fg_center : (is_dim ? pal.fg_dim : pal.fg_main);
-      bool dither_50 = is_dim && pal.dim_dither_50;
-      bool outline = is_center && pal.center_outline;
-
-      for (int c = 0; c < 4; c++) {
-        sot_draw_glyph(ctx, &m, s_target_rows[r].chars[c], m.col_x[c], m.row_y[r],
-                       fg, s_cfg.sans_serif != 0, dither_50, outline, pal.center_outline_color);
-      }
-
-      // Hints (matching shot_4.png: :, /, %, °, etc.)
-      if ((s_cfg.permanent_hints || s_showing_hints) && !s_showing_splash) {
-        for (int slot = 0; slot < 4; slot++) {
-          uint8_t h = s_target_rows[r].hints[slot];
-          if (h != HINT_NONE) {
-            sot_draw_hint(ctx, &m, h, slot, m.row_y[r], fg);
-          }
+      for (int slot = 0; slot < 4; slot++) {
+        uint8_t h = s_target_rows[r].hints[slot];
+        if (h != HINT_NONE) {
+          sot_draw_hint(ctx, &m, h, slot, m.row_y[r], fg);
         }
       }
     }
@@ -330,8 +484,8 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   }
   s_last_hour = tick_time->tm_hour;
 
-  if (!s_showing_splash) {
-    trigger_update(false, false, 0);
+  if (!s_showing_splash && !s_scrambled) {
+    trigger_update(false, false, false, false, 0);
   }
   request_weather_if_due(tick_time, false);
   request_hearts_if_due(tick_time, false);
@@ -349,24 +503,41 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
   if (s_cfg.tapping_effect == TAP_NONE) return;
   switch (s_cfg.tapping_effect) {
     case TAP_SCRAMBLE:
-      for (int c = 0; c < 4; c++) s_col_animating[c] = true;
-      trigger_update(false, true, 0);
+      cancel_mode_timer();
+      s_showing_splash = false;
+      if (!s_scrambled) {
+        s_scrambled = true;
+        s_pending_mode_timer = true;
+        trigger_update(false, true, true, true, 0);
+      } else {
+        s_scrambled = false;
+        trigger_update(false, true, true, false, 0);
+      }
       break;
     case TAP_SHOW_HINTS:
+      cancel_mode_timer();
       s_showing_hints = true;
       if (s_layer) layer_mark_dirty(s_layer);
-      schedule_mode_end((uint32_t)s_cfg.tapping_timeout);
+      schedule_mode_end((uint32_t)(s_cfg.tapping_timeout > 0 ? s_cfg.tapping_timeout : 5000));
       break;
     case TAP_SHORT_ANIM:
-      trigger_update(false, true, 120);
+      cancel_mode_timer();
+      s_scrambled = false;
+      s_showing_splash = false;
+      trigger_update(false, true, true, false, 70);
       break;
     case TAP_LONG_ANIM:
-      trigger_update(false, true, 650);
+      cancel_mode_timer();
+      s_scrambled = false;
+      s_showing_splash = false;
+      trigger_update(false, true, true, false, 300);
       break;
     case TAP_SHOW_SPLASH:
+      cancel_mode_timer();
+      s_scrambled = false;
       s_showing_splash = true;
-      trigger_update(false, true, 0);
-      schedule_mode_end((uint32_t)s_cfg.tapping_timeout);
+      s_pending_mode_timer = true;
+      trigger_update(false, true, true, false, 0);
       break;
     default:
       break;
@@ -407,8 +578,8 @@ static void bt_handler(bool connected) {
 static void health_handler(HealthEventType event, void *context) {
   (void)context;
   if (event == HealthEventSignificantUpdate || event == HealthEventMovementUpdate) {
-    if (s_cfg.health_update == 1 && !s_showing_splash) {
-      trigger_update(false, false, 0);
+    if (s_cfg.health_update == 1 && !s_showing_splash && !s_scrambled) {
+      trigger_update(false, false, false, false, 0);
     }
   }
 }
@@ -444,7 +615,11 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
       if (needs_weather) request_weather_if_due(lt, true);
       request_hearts_if_due(lt, false);
     }
-    trigger_update(false, false, 0);
+    if (!s_showing_splash && !s_scrambled) {
+      trigger_update(false, false, false, false, 0);
+    } else if (s_layer) {
+      layer_mark_dirty(s_layer);
+    }
   }
 }
 
@@ -458,25 +633,27 @@ static void window_load(Window *window) {
   struct tm *lt = localtime(&now);
   if (lt) s_last_hour = lt->tm_hour;
 
+  for (int c = 0; c < 4; c++) {
+    s_col_anim[c].animating = false;
+    s_col_anim[c].progress = 1000;
+  }
+
   if (!s_cfg.skip_splash) {
     s_showing_splash = true;
-    compute_target_grid(lt, now, s_cur_rows);
+    compute_target_grid(lt, now, NULL, true, false, s_cur_rows);
     for (int r = 0; r < 5; r++) s_target_rows[r] = s_cur_rows[r];
-    schedule_mode_end(1600);
+    schedule_mode_end(850);
   } else {
     s_showing_splash = false;
-    compute_target_grid(lt, now, s_cur_rows);
+    compute_target_grid(lt, now, NULL, true, false, s_cur_rows);
     for (int r = 0; r < 5; r++) s_target_rows[r] = s_cur_rows[r];
-    trigger_update(true, false, 0);
+    trigger_update(true, false, true, false, 0);
   }
 }
 
 static void window_unload(Window *window) {
   (void)window;
-  if (s_mode_timer) {
-    app_timer_cancel(s_mode_timer);
-    s_mode_timer = NULL;
-  }
+  cancel_mode_timer();
   if (s_slide_anim) {
     animation_unschedule(s_slide_anim);
     s_slide_anim = NULL;
@@ -489,6 +666,7 @@ static void window_unload(Window *window) {
 
 static void init(void) {
   sot_config_init(&s_cfg, &s_cache);
+  s_seed = (uint32_t)time(NULL) ^ 0xA5A55A5AUL;
 
   BatteryChargeState bs = battery_state_service_peek();
   s_bat_pct = bs.charge_percent;

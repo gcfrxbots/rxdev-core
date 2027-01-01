@@ -20,6 +20,8 @@ typedef struct {
   int16_t row_y[5];
   int16_t hl_y;
   int16_t hl_h;
+  int16_t top_cut;
+  int16_t bot_cut;
   int16_t scale_x_100; // 100 on 144x168
   int16_t scale_y_100;
 } SotMetrics;
@@ -50,6 +52,11 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *out)
 void sot_draw_glyph(GContext *ctx, const SotMetrics *m, char ch, int16_t x, int16_t y,
                     GColor fg, bool sans_serif_5, bool dither_50,
                     bool outline, GColor outline_color);
+
+void sot_draw_glyph_banded(GContext *ctx, const SotMetrics *m, char ch, int16_t x, int16_t y,
+                           GColor fg_main, GColor fg_dim, GColor fg_center,
+                           bool sans_serif_5, bool dim_dither_50,
+                           bool center_outline, GColor center_outline_color);
 
 void sot_draw_hint(GContext *ctx, const SotMetrics *m, uint8_t hint,
                    int16_t slot, int16_t row_y, GColor fg);
