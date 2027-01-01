@@ -3,6 +3,7 @@
 #include <pebble.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "config.h"
 
 typedef struct {
   int16_t glyph_w;
@@ -61,7 +62,7 @@ enum {
   HINT_HR = 16
 };
 
-void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *out);
+void sot_compute_metrics(int16_t w, int16_t h, const SotConfig *cfg, SotMetrics *out);
 
 void sot_draw_glyph(GContext *ctx, const SotMetrics *m, char ch, int16_t x, int16_t y,
                     GColor fg, bool sans_serif_5, bool dither_50,

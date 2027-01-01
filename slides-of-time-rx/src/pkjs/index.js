@@ -123,7 +123,13 @@ function defaultConfig() {
     hu: 0,
     hi: 0,
     ho: 0,
-    hs: 0
+    hs: 0,
+    rv_c: 100,
+    rv_m: 96,
+    rv_e: 88,
+    rs_c: 8,
+    rs_m: 14,
+    rs_e: 14
   };
 }
 
@@ -300,6 +306,12 @@ function sendConfigToPebble(c) {
   d[keys.APP_MSG_KEY_HEALTH_UNITS] = parseInt(c.hi, 10) || 0;
   d[keys.APP_MSG_KEY_HEALTH_OVERFLOW] = parseInt(c.ho, 10) || 0;
   d[keys.APP_MSG_KEY_HEALTH_SLEEP] = parseInt(c.hs, 10) || 0;
+  d[keys.APP_MSG_KEY_CENTER_ROW_VSIZE] = (c.rv_c !== undefined) ? parseInt(c.rv_c, 10) : 100;
+  d[keys.APP_MSG_KEY_MID_ROW_VSIZE] = (c.rv_m !== undefined) ? parseInt(c.rv_m, 10) : 96;
+  d[keys.APP_MSG_KEY_EDGE_ROW_VSIZE] = (c.rv_e !== undefined) ? parseInt(c.rv_e, 10) : 88;
+  d[keys.APP_MSG_KEY_CENTER_ROW_VSPACE] = (c.rs_c !== undefined) ? parseInt(c.rs_c, 10) : 8;
+  d[keys.APP_MSG_KEY_MID_ROW_VSPACE] = (c.rs_m !== undefined) ? parseInt(c.rs_m, 10) : 14;
+  d[keys.APP_MSG_KEY_EDGE_ROW_VSPACE] = (c.rs_e !== undefined) ? parseInt(c.rs_e, 10) : 14;
 
   Pebble.sendAppMessage(d, function() {}, function() {
     setTimeout(function() { Pebble.sendAppMessage(d); }, 1000);

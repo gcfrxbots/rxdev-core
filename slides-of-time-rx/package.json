@@ -1,7 +1,7 @@
 {
   "name": "slides-of-time-rx",
   "author": "RxDev",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "keywords": [
     "watchface",
     "slides-of-time",
@@ -84,7 +84,13 @@
       "APP_MSG_KEY_HEALTH_UPDATE": 53,
       "APP_MSG_KEY_HEALTH_UNITS": 54,
       "APP_MSG_KEY_HEALTH_OVERFLOW": 55,
-      "APP_MSG_KEY_HEALTH_SLEEP": 56
+      "APP_MSG_KEY_HEALTH_SLEEP": 56,
+      "APP_MSG_KEY_CENTER_ROW_VSIZE": 57,
+      "APP_MSG_KEY_MID_ROW_VSIZE": 58,
+      "APP_MSG_KEY_EDGE_ROW_VSIZE": 59,
+      "APP_MSG_KEY_CENTER_ROW_VSPACE": 60,
+      "APP_MSG_KEY_MID_ROW_VSPACE": 61,
+      "APP_MSG_KEY_EDGE_ROW_VSPACE": 62
     },
     "resources": {
       "media": [

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define SOT_CONFIG_MAGIC   0x534F5432UL  // "SOT2"
-#define SOT_CONFIG_VERSION 1
+#define SOT_CONFIG_VERSION 2
 
 // Row data type indices (exact match to Slides of Time config.html)
 enum {
@@ -249,6 +249,14 @@ typedef struct {
   uint8_t no_vibe_start_m;
   uint8_t no_vibe_stop_h;
   uint8_t no_vibe_stop_m;
+
+  // Row Vertical Sizing (%) & Spacing (px at 228px height)
+  uint8_t row_vsize_center;   // 50..130, default 100
+  uint8_t row_vsize_mid;      // 50..130, default 96
+  uint8_t row_vsize_edge;     // 50..130, default 88
+  uint8_t row_vspace_center;  // 0..30, default 8 (highlight pad above/below center row)
+  uint8_t row_vspace_mid;     // 0..30, default 14 (gap between highlight band & mid rows)
+  uint8_t row_vspace_edge;    // 0..30, default 14 (gap between mid & edge rows)
 } SotConfig;
 
 typedef struct {

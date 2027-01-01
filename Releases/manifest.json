@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-01T22:45:09Z",
+    "updatedAtUtc":  "2027-01-01T23:02:28Z",
     "core":  {
                  "versionCode":  73,
                  "versionName":  "2.7.0",
@@ -130,15 +130,15 @@
                           "id":  "slides-of-time-rx",
                           "name":  "Slides of Time RX",
                           "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
-                          "version":  "1.3.1",
+                          "version":  "1.4.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "slides-of-time-rx.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
-                          "sha256":  "0858fd85876733becae96056929d0b2fd3cf48b9106118cbf10f7f426ff7ba5f",
-                          "sizeBytes":  285580,
-                          "notes":  "Tighter line spacing, larger bordering/outer rows, 6% edge crop (emery)"
+                          "sha256":  "11114898923220b12fb636cd6058162dde19e96308ed2bb70e997aa693fbf6e9",
+                          "sizeBytes":  300198,
+                          "notes":  "Add Center/Mid/Edge row vertical size and vertical spacing settings (emery)"
                       }
                   ]
 }

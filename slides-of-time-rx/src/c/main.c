@@ -465,7 +465,7 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
 
   // Compute full-size metrics ALWAYS from full_bounds so Timeline Quick View NEVER squashes digits!
   SotMetrics m;
-  sot_compute_metrics(full_bounds.size.w, full_bounds.size.h, s_cfg.skin == SKIN_LARGE, &m);
+  sot_compute_metrics(full_bounds.size.w, full_bounds.size.h, &s_cfg, &m);
 
   // Shift vertically upward by half the obstructed height so rows 1-3 sit cleanly centered above Quick View.
   if (ub.size.h > 0 && ub.size.h < full_bounds.size.h) {

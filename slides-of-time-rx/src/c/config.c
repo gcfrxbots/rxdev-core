@@ -116,15 +116,38 @@ static void set_defaults(SotConfig *cfg) {
   cfg->no_vibe_start_m = 0;
   cfg->no_vibe_stop_h = 6;
   cfg->no_vibe_stop_m = 0;
+
+  cfg->row_vsize_center = 100;
+  cfg->row_vsize_mid = 96;
+  cfg->row_vsize_edge = 88;
+  cfg->row_vspace_center = 8;
+  cfg->row_vspace_mid = 14;
+  cfg->row_vspace_edge = 14;
 }
 
 void sot_config_init(SotConfig *cfg, SotRuntimeCache *cache) {
   set_defaults(cfg);
   if (persist_exists(PERSIST_KEY_CONFIG)) {
-    SotConfig saved;
-    if (persist_read_data(PERSIST_KEY_CONFIG, &saved, sizeof(saved)) == (int)sizeof(saved) &&
-        saved.magic == SOT_CONFIG_MAGIC && saved.version == SOT_CONFIG_VERSION) {
-      *cfg = saved;
+    int psize = persist_get_size(PERSIST_KEY_CONFIG);
+    if (psize > 0 && psize <= (int)sizeof(SotConfig)) {
+      SotConfig saved;
+      memcpy(&saved, cfg, sizeof(saved));
+      int rd = persist_read_data(PERSIST_KEY_CONFIG, &saved, (size_t)psize);
+      if (rd == psize && saved.magic == SOT_CONFIG_MAGIC) {
+        if (saved.version == SOT_CONFIG_VERSION && psize == (int)sizeof(SotConfig)) {
+          *cfg = saved;
+        } else if (saved.version < SOT_CONFIG_VERSION) {
+          saved.version = SOT_CONFIG_VERSION;
+          saved.row_vsize_center = 100;
+          saved.row_vsize_mid = 96;
+          saved.row_vsize_edge = 88;
+          saved.row_vspace_center = 8;
+          saved.row_vspace_mid = 14;
+          saved.row_vspace_edge = 14;
+          *cfg = saved;
+          sot_config_save(cfg);
+        }
+      }
     }
   }
 
@@ -264,6 +287,45 @@ bool sot_config_apply_inbox(DictionaryIterator *iter, SotConfig *cfg, SotRuntime
   if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_HEALTH_UNITS)) != NULL) { cfg->health_units = (uint8_t)tuple_u32(t); cfg_changed = true; }
   if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_HEALTH_OVERFLOW)) != NULL) { cfg->health_overflow = (uint8_t)tuple_u32(t); cfg_changed = true; }
   if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_HEALTH_SLEEP)) != NULL) { cfg->health_sleep = (uint8_t)tuple_u32(t); cfg_changed = true; }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_CENTER_ROW_VSIZE)) != NULL) {
+    uint32_t v = tuple_u32(t);
+    if (v < 50) { v = 50; }
+    if (v > 130) { v = 130; }
+    cfg->row_vsize_center = (uint8_t)v;
+    cfg_changed = true;
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_MID_ROW_VSIZE)) != NULL) {
+    uint32_t v = tuple_u32(t);
+    if (v < 50) { v = 50; }
+    if (v > 130) { v = 130; }
+    cfg->row_vsize_mid = (uint8_t)v;
+    cfg_changed = true;
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_EDGE_ROW_VSIZE)) != NULL) {
+    uint32_t v = tuple_u32(t);
+    if (v < 50) { v = 50; }
+    if (v > 130) { v = 130; }
+    cfg->row_vsize_edge = (uint8_t)v;
+    cfg_changed = true;
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_CENTER_ROW_VSPACE)) != NULL) {
+    uint32_t v = tuple_u32(t);
+    if (v > 30) v = 30;
+    cfg->row_vspace_center = (uint8_t)v;
+    cfg_changed = true;
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_MID_ROW_VSPACE)) != NULL) {
+    uint32_t v = tuple_u32(t);
+    if (v > 30) v = 30;
+    cfg->row_vspace_mid = (uint8_t)v;
+    cfg_changed = true;
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_EDGE_ROW_VSPACE)) != NULL) {
+    uint32_t v = tuple_u32(t);
+    if (v > 30) v = 30;
+    cfg->row_vspace_edge = (uint8_t)v;
+    cfg_changed = true;
+  }
 
   if (cfg_changed) sot_config_save(cfg);
   if (cache_changed) sot_cache_save(cache);

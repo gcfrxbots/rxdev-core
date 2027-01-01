@@ -5,24 +5,35 @@ static int16_t scale_px(int16_t base, int16_t num, int16_t den) {
   return (int16_t)((base * num + den / 2) / den);
 }
 
-static void fill_glyph_size(SotGlyphSize *gs,
-                            int16_t w, int16_t h, int16_t sw,
-                            int16_t tb, int16_t mb, int16_t bb, int16_t my,
-                            int16_t wn, int16_t wd, int16_t hn, int16_t hd) {
-  gs->glyph_w = scale_px(w, wn, wd);
-  gs->glyph_h = scale_px(h, hn, hd);
-  gs->stroke = scale_px(sw, wn, wd);
-  gs->top_bar = scale_px(tb, hn, hd);
-  gs->mid_bar = scale_px(mb, hn, hd);
-  gs->bot_bar = scale_px(bb, hn, hd);
-  gs->mid_y = scale_px(my, hn, hd);
+static void fill_glyph_size_scaled(SotGlyphSize *gs,
+                                   int16_t base_w, int16_t base_sw,
+                                   int16_t base_h, int16_t base_bar,
+                                   uint8_t vsize_pct,
+                                   int16_t wn, int16_t wd) {
+  uint8_t pct = vsize_pct;
+  if (pct < 50) pct = 50;
+  if (pct > 130) pct = 130;
+
+  gs->glyph_w = scale_px(base_w, wn, wd);
+  gs->stroke = scale_px(base_sw, wn, wd);
   if (gs->stroke < 2) gs->stroke = 2;
-  if (gs->top_bar < 2) gs->top_bar = 2;
-  if (gs->mid_bar < 2) gs->mid_bar = 2;
-  if (gs->bot_bar < 2) gs->bot_bar = 2;
+
+  gs->glyph_h = (int16_t)((base_h * pct + 50) / 100);
+  if (gs->glyph_h < 10) gs->glyph_h = 10;
+
+  int16_t bar = (int16_t)((base_bar * pct + 50) / 100);
+  int16_t max_bar = (int16_t)(gs->glyph_h / 4);
+  if (max_bar < 2) max_bar = 2;
+  if (bar < 2) bar = 2;
+  if (bar > max_bar) bar = max_bar;
+
+  gs->top_bar = bar;
+  gs->mid_bar = bar;
+  gs->bot_bar = bar;
+  gs->mid_y = (int16_t)((gs->glyph_h - gs->mid_bar) / 2);
 }
 
-void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
+void sot_compute_metrics(int16_t w, int16_t h, const SotConfig *cfg, SotMetrics *m) {
   memset(m, 0, sizeof(*m));
   m->screen_w = w;
   m->screen_h = h;
@@ -33,20 +44,28 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
   int16_t use_w_num = (w == h) ? h : w;
   int16_t use_w_den = (w == h) ? ref_h : ref_w;
 
+  bool large_skin = cfg && (cfg->skin == SKIN_LARGE);
+  uint8_t vc = cfg ? cfg->row_vsize_center : 100;
+  uint8_t vm = cfg ? cfg->row_vsize_mid : 96;
+  uint8_t ve = cfg ? cfg->row_vsize_edge : 88;
+  uint8_t sc = cfg ? cfg->row_vspace_center : 8;
+  uint8_t sm = cfg ? cfg->row_vspace_mid : 14;
+  uint8_t se = cfg ? cfg->row_vspace_edge : 14;
+
   if (!large_skin) {
-    // Perspective tiers: center=100% original (16x25), bordering=(16x24), outer=(15x22)
-    fill_glyph_size(&m->tier[0], 16, 25, 5, 5, 5, 5, 10, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[1], 16, 24, 5, 5, 5, 5,  9, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[2], 15, 22, 4, 4, 4, 4,  9, use_w_num, use_w_den, h, ref_h);
+    int16_t base_h = scale_px(25, h, ref_h);
+    int16_t base_bar = scale_px(5, h, ref_h);
+    fill_glyph_size_scaled(&m->tier[0], 16, 5, base_h, base_bar, vc, use_w_num, use_w_den);
+    fill_glyph_size_scaled(&m->tier[1], 16, 5, base_h, base_bar, vm, use_w_num, use_w_den);
+    fill_glyph_size_scaled(&m->tier[2], 15, 4, base_h, base_bar, ve, use_w_num, use_w_den);
     m->col_pitch = scale_px(34, use_w_num, use_w_den);
-    m->hl_h = scale_px(37, h, ref_h);
   } else {
-    // Large (Enigma) perspective tiers: center=100% original (21x29), bordering=(20x26), outer=(19x23)
-    fill_glyph_size(&m->tier[0], 21, 29, 6, 6, 6, 6, 11, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[1], 20, 26, 5, 5, 5, 5, 10, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[2], 19, 23, 5, 4, 5, 4,  9, use_w_num, use_w_den, h, ref_h);
+    int16_t base_h = scale_px(29, h, ref_h);
+    int16_t base_bar = scale_px(6, h, ref_h);
+    fill_glyph_size_scaled(&m->tier[0], 21, 6, base_h, base_bar, vc, use_w_num, use_w_den);
+    fill_glyph_size_scaled(&m->tier[1], 20, 5, base_h, base_bar, vm, use_w_num, use_w_den);
+    fill_glyph_size_scaled(&m->tier[2], 19, 5, base_h, base_bar, ve, use_w_num, use_w_den);
     m->col_pitch = scale_px(36, use_w_num, use_w_den);
-    m->hl_h = scale_px(41, h, ref_h);
   }
 
   // Keep primary fields mirroring tier[0] for backwards compatibility.
@@ -71,23 +90,26 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
     m->col_cx[c] = (int16_t)(m->col_x[c] + m->glyph_w / 2);
   }
 
-  // Exact ~6% crop on top/bottom outer rows (rows 0 & 4)
-  int16_t outer_cut = (int16_t)((m->tier[2].glyph_h * 6 + 50) / 100);
-  m->row_y[0] = (int16_t)(-outer_cut);
-  m->row_y[4] = (int16_t)(h - m->tier[2].glyph_h + outer_cut);
+  // Position rows directly from user-configured Center/Mid/Edge vertical spacing (px at 228h).
+  int16_t center_pad = scale_px((int16_t)sc, h, 228);
+  int16_t mid_gap    = scale_px((int16_t)sm, h, 228);
+  int16_t edge_gap   = scale_px((int16_t)se, h, 228);
+
   m->row_y[2] = (int16_t)((h - m->tier[0].glyph_h) / 2);
+  m->hl_h = (int16_t)(m->tier[0].glyph_h + 2 * center_pad);
   m->hl_y = (int16_t)((h - m->hl_h) / 2);
 
-  int16_t r0_bot = (int16_t)(m->row_y[0] + m->tier[2].glyph_h);
-  m->row_y[1] = (int16_t)(r0_bot + (m->hl_y - r0_bot - m->tier[1].glyph_h) / 2);
+  m->row_y[1] = (int16_t)(m->hl_y - mid_gap - m->tier[1].glyph_h);
+  m->row_y[3] = (int16_t)((m->hl_y + m->hl_h) + mid_gap);
 
-  int16_t hl_bot = (int16_t)(m->hl_y + m->hl_h);
-  m->row_y[3] = (int16_t)(hl_bot + (m->row_y[4] - hl_bot - m->tier[1].glyph_h) / 2);
+  m->row_y[0] = (int16_t)(m->row_y[1] - edge_gap - m->tier[2].glyph_h);
+  m->row_y[4] = (int16_t)((m->row_y[3] + m->tier[1].glyph_h) + edge_gap);
 
   for (int r = 0; r < 5; r++) {
     m->row_cy[r] = (int16_t)(m->row_y[r] + m->tier[m->row_tier[r]].glyph_h / 2);
   }
 
+  int16_t r0_bot = (int16_t)(m->row_y[0] + m->tier[2].glyph_h);
   m->top_cut = (int16_t)(r0_bot + (m->row_y[1] - r0_bot) / 2);
   int16_t r3_bot = (int16_t)(m->row_y[3] + m->tier[1].glyph_h);
   m->bot_cut = (int16_t)(r3_bot + (m->row_y[4] - r3_bot) / 2);
