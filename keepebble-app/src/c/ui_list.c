@@ -32,7 +32,7 @@ static Layer *s_pusheen_layer = NULL;
 
 #define BACKLIGHT_EST_WINDOW_MS 4500
 #define SHAKE_DEBOUNCE_MS 700
-#define AS_SCROLL_TICK_MS 29
+#define AS_SCROLL_TICK_MS 23
 #define AS_SCROLL_STEP_PX 1
 #define AS_PAUSE_MS 380
 #define AS_LOOP_TICK_MS 24
