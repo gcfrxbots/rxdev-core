@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-01T21:40:26Z",
+    "updatedAtUtc":  "2027-01-01T21:47:47Z",
     "core":  {
                  "versionCode":  73,
                  "versionName":  "2.7.0",
@@ -130,7 +130,7 @@
                           "id":  "slides-of-time-rx",
                           "name":  "Slides of Time RX",
                           "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
-                          "version":  "1.1.0",
+                          "version":  "1.2.0",
                           "platforms":  [
                                             "basalt",
                                             "chalk",
@@ -141,9 +141,9 @@
                                         ],
                           "file":  "slides-of-time-rx.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
-                          "sha256":  "7b33e5c48a65c93f10ed1f13e7613d3438c2702b06a42d17836cd78482b8ac8d",
-                          "sizeBytes":  423947,
-                          "notes":  "Fix \u00274\u0027 glyph pixel parity and replicate original Enigma tape animations \u0026 tap/shake scramble"
+                          "sha256":  "ebc2df274972b8216884330014b9141d4de7d1f07183b6b096ec7ba65a8b57d0",
+                          "sizeBytes":  426745,
+                          "notes":  "Fix Timeline Quick View layout (no squashing) and match exact tapping animation speeds \u0026 debounce"
                       }
                   ]
 }

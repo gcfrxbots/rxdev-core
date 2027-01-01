@@ -97,9 +97,13 @@ static void fill_rect_raw(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_
 }
 
 static void fill_rect_band_clip(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_t h,
-                                int16_t band_y0, int16_t band_y1, GColor fg, bool dither_50) {
-  int16_t y0 = (y > band_y0) ? y : band_y0;
-  int16_t y1 = ((int16_t)(y + h) < band_y1) ? (int16_t)(y + h) : band_y1;
+                                int16_t band_y0, int16_t band_y1, int16_t scr_h,
+                                GColor fg, bool dither_50) {
+  int16_t b0 = (band_y0 > 0) ? band_y0 : 0;
+  int16_t b1 = (band_y1 < scr_h) ? band_y1 : scr_h;
+  if (b1 <= b0) return;
+  int16_t y0 = (y > b0) ? y : b0;
+  int16_t y1 = ((int16_t)(y + h) < b1) ? (int16_t)(y + h) : b1;
   if (y1 <= y0 || w <= 0) return;
   fill_rect_raw(ctx, x, y0, w, (int16_t)(y1 - y0), fg, dither_50);
 }
@@ -109,20 +113,21 @@ static void fill_rect_opt(GContext *ctx, int16_t x, int16_t y, int16_t w, int16_
   if (w <= 0 || h <= 0) return;
   if (bs) {
     const SotMetrics *m = bs->m;
+    int16_t scr_h = m->screen_h;
     int16_t hl_y0 = m->hl_y;
     int16_t hl_y1 = (int16_t)(m->hl_y + m->hl_h);
     if (is_outline) {
       if (bs->center_outline) {
         fill_rect_band_clip(ctx, (int16_t)(x - 1), (int16_t)(y - 1), (int16_t)(w + 2), (int16_t)(h + 2),
-                            hl_y0, hl_y1, bs->center_outline_color, false);
+                            hl_y0, hl_y1, scr_h, bs->center_outline_color, false);
       }
       return;
     }
-    fill_rect_band_clip(ctx, x, y, w, h, -32768, m->top_cut, bs->fg_dim, bs->dim_dither_50);
-    fill_rect_band_clip(ctx, x, y, w, h, m->top_cut, hl_y0, bs->fg_main, false);
-    fill_rect_band_clip(ctx, x, y, w, h, hl_y0, hl_y1, bs->fg_center, false);
-    fill_rect_band_clip(ctx, x, y, w, h, hl_y1, m->bot_cut, bs->fg_main, false);
-    fill_rect_band_clip(ctx, x, y, w, h, m->bot_cut, 32767, bs->fg_dim, bs->dim_dither_50);
+    fill_rect_band_clip(ctx, x, y, w, h, 0, m->top_cut, scr_h, bs->fg_dim, bs->dim_dither_50);
+    fill_rect_band_clip(ctx, x, y, w, h, m->top_cut, hl_y0, scr_h, bs->fg_main, false);
+    fill_rect_band_clip(ctx, x, y, w, h, hl_y0, hl_y1, scr_h, bs->fg_center, false);
+    fill_rect_band_clip(ctx, x, y, w, h, hl_y1, m->bot_cut, scr_h, bs->fg_main, false);
+    fill_rect_band_clip(ctx, x, y, w, h, m->bot_cut, scr_h, scr_h, bs->fg_dim, bs->dim_dither_50);
     return;
   }
   if (is_outline) {
