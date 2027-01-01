@@ -18,29 +18,29 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
   int16_t use_w_den = (w == h) ? ref_h : ref_w;
 
   if (!large_skin) {
-    // Normal: 16x25 on 144x168, col_x = 13,47,81,115 (pitch 34), row_pitch = 40, hl y=65..103 (h=39)
+    // Normal: scaled slightly vertically so only ~15% of rows 0 & 4 clip off top/bottom
     m->glyph_w = scale_px(16, use_w_num, use_w_den);
-    m->glyph_h = scale_px(25, h, ref_h);
+    m->glyph_h = scale_px(23, h, ref_h);
     m->stroke = scale_px(5, use_w_num, use_w_den);
+    m->top_bar = scale_px(4, h, ref_h);
+    m->mid_bar = scale_px(5, h, ref_h);
+    m->bot_bar = scale_px(4, h, ref_h);
+    m->mid_y = scale_px(9, h, ref_h);
+    m->row_pitch = scale_px(38, h, ref_h);
+    m->col_pitch = scale_px(34, use_w_num, use_w_den);
+    m->hl_h = scale_px(37, h, ref_h);
+  } else {
+    // Large (Enigma): scaled slightly vertically so only ~15% of rows 0 & 4 clip off top/bottom
+    m->glyph_w = scale_px(21, use_w_num, use_w_den);
+    m->glyph_h = scale_px(27, h, ref_h);
+    m->stroke = scale_px(6, use_w_num, use_w_den);
     m->top_bar = scale_px(5, h, ref_h);
     m->mid_bar = scale_px(5, h, ref_h);
     m->bot_bar = scale_px(5, h, ref_h);
-    m->mid_y = scale_px(10, h, ref_h);
-    m->row_pitch = scale_px(40, h, ref_h);
-    m->col_pitch = scale_px(34, use_w_num, use_w_den);
-    m->hl_h = scale_px(39, h, ref_h);
-  } else {
-    // Large (Enigma): 21x29 on 144x168, col_x = 8,44,80,116 (pitch 36), row_pitch = 44, hl y=63..105 (h=43)
-    m->glyph_w = scale_px(21, use_w_num, use_w_den);
-    m->glyph_h = scale_px(29, h, ref_h);
-    m->stroke = scale_px(6, use_w_num, use_w_den);
-    m->top_bar = scale_px(6, h, ref_h);
-    m->mid_bar = scale_px(6, h, ref_h);
-    m->bot_bar = scale_px(6, h, ref_h);
     m->mid_y = scale_px(11, h, ref_h);
-    m->row_pitch = scale_px(44, h, ref_h);
+    m->row_pitch = scale_px(37, h, ref_h);
     m->col_pitch = scale_px(36, use_w_num, use_w_den);
-    m->hl_h = scale_px(43, h, ref_h);
+    m->hl_h = scale_px(36, h, ref_h);
   }
 
   if (m->stroke < 3) m->stroke = 3;
