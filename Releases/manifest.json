@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-01T21:58:55Z",
+    "updatedAtUtc":  "2027-01-01T22:45:09Z",
     "core":  {
                  "versionCode":  73,
                  "versionName":  "2.7.0",
@@ -130,20 +130,15 @@
                           "id":  "slides-of-time-rx",
                           "name":  "Slides of Time RX",
                           "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
-                          "version":  "1.3.0",
+                          "version":  "1.3.1",
                           "platforms":  [
-                                            "basalt",
-                                            "chalk",
-                                            "diorite",
-                                            "emery",
-                                            "flint",
-                                            "gabbro"
+                                            "emery"
                                         ],
                           "file":  "slides-of-time-rx.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
-                          "sha256":  "c46baade589ea2e438748c434bf1810328ff15f32ce4b17da91043da52cfaf16",
-                          "sizeBytes":  433619,
-                          "notes":  "Perspective-tiered row scaling (full-size center time, scaled bordering \u0026 outer rows, ~8% edge crop)"
+                          "sha256":  "0858fd85876733becae96056929d0b2fd3cf48b9106118cbf10f7f426ff7ba5f",
+                          "sizeBytes":  285580,
+                          "notes":  "Tighter line spacing, larger bordering/outer rows, 6% edge crop (emery)"
                       }
                   ]
 }

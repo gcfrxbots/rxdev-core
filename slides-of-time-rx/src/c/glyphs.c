@@ -34,19 +34,19 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
   int16_t use_w_den = (w == h) ? ref_h : ref_w;
 
   if (!large_skin) {
-    // Perspective tiers: center=100% original (16x25), bordering=(15x21), outer=(14x18)
+    // Perspective tiers: center=100% original (16x25), bordering=(16x24), outer=(15x22)
     fill_glyph_size(&m->tier[0], 16, 25, 5, 5, 5, 5, 10, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[1], 15, 21, 4, 4, 4, 4,  8, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[2], 14, 18, 4, 3, 4, 3,  7, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[1], 16, 24, 5, 5, 5, 5,  9, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[2], 15, 22, 4, 4, 4, 4,  9, use_w_num, use_w_den, h, ref_h);
     m->col_pitch = scale_px(34, use_w_num, use_w_den);
-    m->hl_h = scale_px(39, h, ref_h);
+    m->hl_h = scale_px(37, h, ref_h);
   } else {
-    // Large (Enigma) perspective tiers: center=100% original (21x29), bordering=(19x23), outer=(17x19)
+    // Large (Enigma) perspective tiers: center=100% original (21x29), bordering=(20x26), outer=(19x23)
     fill_glyph_size(&m->tier[0], 21, 29, 6, 6, 6, 6, 11, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[1], 19, 23, 5, 4, 5, 4,  9, use_w_num, use_w_den, h, ref_h);
-    fill_glyph_size(&m->tier[2], 17, 19, 4, 4, 4, 4,  7, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[1], 20, 26, 5, 5, 5, 5, 10, use_w_num, use_w_den, h, ref_h);
+    fill_glyph_size(&m->tier[2], 19, 23, 5, 4, 5, 4,  9, use_w_num, use_w_den, h, ref_h);
     m->col_pitch = scale_px(36, use_w_num, use_w_den);
-    m->hl_h = scale_px(43, h, ref_h);
+    m->hl_h = scale_px(41, h, ref_h);
   }
 
   // Keep primary fields mirroring tier[0] for backwards compatibility.
@@ -71,8 +71,8 @@ void sot_compute_metrics(int16_t w, int16_t h, bool large_skin, SotMetrics *m) {
     m->col_cx[c] = (int16_t)(m->col_x[c] + m->glyph_w / 2);
   }
 
-  // Exact ~8% crop on top/bottom outer rows (rows 0 & 4)
-  int16_t outer_cut = (int16_t)((m->tier[2].glyph_h * 8 + 50) / 100);
+  // Exact ~6% crop on top/bottom outer rows (rows 0 & 4)
+  int16_t outer_cut = (int16_t)((m->tier[2].glyph_h * 6 + 50) / 100);
   m->row_y[0] = (int16_t)(-outer_cut);
   m->row_y[4] = (int16_t)(h - m->tier[2].glyph_h + outer_cut);
   m->row_y[2] = (int16_t)((h - m->tier[0].glyph_h) / 2);
