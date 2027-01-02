@@ -2,13 +2,13 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-02T00:07:38Z",
+    "updatedAtUtc":  "2027-01-02T00:21:24Z",
     "core":  {
-                 "versionCode":  74,
-                 "versionName":  "2.7.1",
+                 "versionCode":  75,
+                 "versionName":  "2.7.2",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "446f1e3bce5b9806af67fc5efd1759df6161f498f9f0be714709cfd9412fd57a",
+                 "sha256":  "e6801d514328edeb6e4fe6699451592a0ba51ba3cfb6449369f49f53b5a92f93",
                  "sizeBytes":  13430794,
                  "notes":  "RxDev Core release"
              },
@@ -130,14 +130,14 @@
                           "id":  "slides-of-time-rx",
                           "name":  "Slides of Time RX",
                           "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
-                          "version":  "1.5.0",
+                          "version":  "1.5.1",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "slides-of-time-rx.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
-                          "sha256":  "4f0951a4b8422843cb72361f13b4fe103375628e806c09507b1ff6af9a85b745",
-                          "sizeBytes":  304877,
+                          "sha256":  "33403be7c4b1976033f47e98e2c55719b91d7c66a949223f2282d3748040811b",
+                          "sizeBytes":  308796,
                           "notes":  "Slides of Time RX exact watchface replica with all 57 options"
                       }
                   ]

@@ -337,6 +337,50 @@ function hasHeartsRow(c) {
   return false;
 }
 
+function hasRxCoreRow(c) {
+  if (!c) return false;
+  var rows = [c.row1, c.row2, c.row3, c.row4, c.row5];
+  for (var i = 0; i < rows.length; i++) {
+    var rv = parseInt(rows[i], 10);
+    if (rv >= 27 && rv <= 30) return true;
+  }
+  return false;
+}
+
+function fetchRxCoreData() {
+  xhrGet("http://127.0.0.1:41937/sot-data", function(resp) {
+    try {
+      var d = JSON.parse(resp);
+      if (!d) return;
+      var dict = {};
+      var any = false;
+      if (d.has_foodvisor) {
+        dict[keys.APP_MSG_KEY_FOODVISOR_KCAL] = parseInt(d.foodvisor_kcal, 10) || 0;
+        any = true;
+      }
+      if (d.hl_stress && parseInt(d.hl_stress, 10) > 0) {
+        dict[keys.APP_MSG_KEY_HL_STRESS] = parseInt(d.hl_stress, 10);
+        any = true;
+      }
+      if (d.hl_resting_hr && parseInt(d.hl_resting_hr, 10) > 0) {
+        dict[keys.APP_MSG_KEY_HL_RESTING_HR] = parseInt(d.hl_resting_hr, 10);
+        any = true;
+      }
+      if (d.hl_sensitivity !== undefined) {
+        dict[keys.APP_MSG_KEY_HL_SENSITIVITY] = parseInt(d.hl_sensitivity, 10) || 0;
+        any = true;
+      }
+      if (any) {
+        Pebble.sendAppMessage(dict, function() {}, function() {
+          setTimeout(function() { Pebble.sendAppMessage(dict); }, 1000);
+        });
+      }
+    } catch (err) {
+      console.log("RxCore fetch error: " + err);
+    }
+  });
+}
+
 Pebble.addEventListener('ready', function() {
   if (Pebble.getActiveWatchInfo) {
     try { current_watch = Pebble.getActiveWatchInfo(); } catch (err) { current_watch = { platform: "basalt" }; }
@@ -348,6 +392,7 @@ Pebble.addEventListener('ready', function() {
   console.log("Slides of Time RX v" + APP_VERSION + " ready on " + current_watch.platform);
   if (hasTempRow(current_config)) getWeather();
   if (hasHeartsRow(current_config) && current_config.heartsappid) getHearts();
+  if (hasRxCoreRow(current_config)) fetchRxCoreData();
 });
 
 Pebble.addEventListener('showConfiguration', function() {
@@ -369,6 +414,7 @@ Pebble.addEventListener('webviewclosed', function(e) {
     sendConfigToPebble(cfg);
     if (prevHearts !== cfg.heartsappid) getHearts();
     if (hasTempRow(cfg)) getWeather();
+    if (hasRxCoreRow(cfg)) setTimeout(fetchRxCoreData, 1200);
   } catch (err) {
     console.log("Config parse error: " + err);
   }
@@ -381,5 +427,8 @@ Pebble.addEventListener('appmessage', function(e) {
   }
   if (e.payload.APP_MSG_KEY_HEARTS_VALUE !== undefined || e.payload[keys.APP_MSG_KEY_HEARTS_VALUE] !== undefined) {
     getHearts();
+  }
+  if (e.payload.APP_MSG_KEY_FOODVISOR_KCAL !== undefined || e.payload[keys.APP_MSG_KEY_FOODVISOR_KCAL] !== undefined) {
+    fetchRxCoreData();
   }
 });

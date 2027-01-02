@@ -253,6 +253,7 @@ class KeepebbleApplication : Application() {
         pebbleCoreRouter.registerModule(foodvisorModule)
         pebbleCoreRouter.registerModule(obeliskModule)
         pebbleCoreRouter.registerModule(slidesOfTimeModule, showInDashboard = false)
+        slidesOfTimeModule.startBridge()
 
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)
         emulatorBridgeClient.attachRouter(pebbleCoreRouter)
