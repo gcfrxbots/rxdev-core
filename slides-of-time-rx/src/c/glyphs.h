@@ -59,7 +59,10 @@ enum {
   HINT_M = 13,
   HINT_YD = 14,
   HINT_STEPS = 15,
-  HINT_HR = 16
+  HINT_HR = 16,
+  HINT_STRESS = 17,
+  HINT_ACTIVITY = 18,
+  HINT_KCAL = 19
 };
 
 void sot_compute_metrics(int16_t w, int16_t h, const SotConfig *cfg, SotMetrics *out);

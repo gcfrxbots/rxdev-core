@@ -2,13 +2,13 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-01T23:02:28Z",
+    "updatedAtUtc":  "2027-01-02T00:07:38Z",
     "core":  {
-                 "versionCode":  73,
-                 "versionName":  "2.7.0",
+                 "versionCode":  74,
+                 "versionName":  "2.7.1",
                  "file":  "rxdev-core.apk",
                  "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/rxdev-core.apk",
-                 "sha256":  "2f72edddd74054bfcc43232220ae6b1fcdc172584c018364740b92629c80d04f",
+                 "sha256":  "446f1e3bce5b9806af67fc5efd1759df6161f498f9f0be714709cfd9412fd57a",
                  "sizeBytes":  13430794,
                  "notes":  "RxDev Core release"
              },
@@ -130,15 +130,15 @@
                           "id":  "slides-of-time-rx",
                           "name":  "Slides of Time RX",
                           "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
-                          "version":  "1.4.0",
+                          "version":  "1.5.0",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "slides-of-time-rx.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
-                          "sha256":  "11114898923220b12fb636cd6058162dde19e96308ed2bb70e997aa693fbf6e9",
-                          "sizeBytes":  300198,
-                          "notes":  "Add Center/Mid/Edge row vertical size and vertical spacing settings (emery)"
+                          "sha256":  "4f0951a4b8422843cb72361f13b4fe103375628e806c09507b1ff6af9a85b745",
+                          "sizeBytes":  304877,
+                          "notes":  "Slides of Time RX exact watchface replica with all 57 options"
                       }
                   ]
 }

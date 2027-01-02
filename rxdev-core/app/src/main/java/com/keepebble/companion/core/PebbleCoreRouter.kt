@@ -34,21 +34,25 @@ class PebbleCoreRouter(
     private val _activeWatchSessions = MutableStateFlow<Set<UUID>>(emptySet())
     val activeWatchSessions: StateFlow<Set<UUID>> = _activeWatchSessions.asStateFlow()
 
-    fun registerModule(module: PebbleAppModule) {
+    fun registerModule(module: PebbleAppModule, showInDashboard: Boolean = true) {
         synchronized(registryLock) {
             modulesByUuid[module.watchappUuid] = module
-            if (module.id !in orderedIds) {
-                orderedIds.add(module.id)
+            if (showInDashboard) {
+                if (module.id !in orderedIds) {
+                    orderedIds.add(module.id)
+                }
+                latestSummaries[module.id] = module.summaryFlow.value
+                rebuildModulesSnapshotLocked()
             }
-            latestSummaries[module.id] = module.summaryFlow.value
-            rebuildModulesSnapshotLocked()
         }
 
-        scope.launch {
-            module.summaryFlow.collect { summary ->
-                synchronized(registryLock) {
-                    latestSummaries[module.id] = summary
-                    rebuildModulesSnapshotLocked()
+        if (showInDashboard) {
+            scope.launch {
+                module.summaryFlow.collect { summary ->
+                    synchronized(registryLock) {
+                        latestSummaries[module.id] = summary
+                        rebuildModulesSnapshotLocked()
+                    }
                 }
             }
         }

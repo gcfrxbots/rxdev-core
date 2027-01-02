@@ -11,6 +11,15 @@
 #define MAX_TAPE_STEPS 20
 #define MAX_TAPE_LEN   (MAX_TAPE_STEPS + 5)
 
+#if PBL_API_EXISTS(touch_service_subscribe)
+#define SOT_HAS_TOUCH 1
+#else
+#define SOT_HAS_TOUCH 0
+#endif
+
+#define SOT_HOLD_THRESHOLD_MS   450
+#define SOT_HOLD_MOVE_TOL_PX    24
+
 typedef struct {
   bool animating;
   int8_t dir;              // +1 = slide down, -1 = slide up
@@ -52,6 +61,15 @@ static int s_last_hour = -1;
 static uint32_t s_seed = 1337;
 static int16_t s_last_weather_min = -999;
 static int16_t s_last_hearts_min = -999;
+static int16_t s_last_rxcore_min = -999;
+static AppTimer *s_rxcore_init_timer = NULL;
+
+#if SOT_HAS_TOUCH
+static bool s_touch_down = false;
+static int16_t s_touch_start_x = 0;
+static int16_t s_touch_start_y = 0;
+static AppTimer *s_hold_timer = NULL;
+#endif
 
 static void mode_timer_cb(void *ctx);
 static void tap_cooldown_cb(void *ctx);
@@ -394,6 +412,79 @@ static void request_hearts_if_due(const struct tm *lt, bool force) {
   }
 }
 
+static void request_rxcore_sync_if_due(const struct tm *lt, bool force) {
+  if (!(sot_has_foodvisor_row(&s_cfg) || sot_has_healthlog_row(&s_cfg)) || !s_bt_connected) return;
+  int min_of_day = lt->tm_hour * 60 + lt->tm_min;
+  if (!force && s_last_rxcore_min >= 0 && (min_of_day - s_last_rxcore_min + 1440) % 1440 < 15) return;
+  s_last_rxcore_min = min_of_day;
+
+  DictionaryIterator *iter = NULL;
+  if (app_message_outbox_begin(&iter) == APP_MSG_OK && iter) {
+    dict_write_uint8(iter, MESSAGE_KEY_APP_MSG_KEY_FOODVISOR_KCAL, 1);
+    app_message_outbox_send();
+  }
+}
+
+static void rxcore_init_timer_cb(void *ctx) {
+  (void)ctx;
+  s_rxcore_init_timer = NULL;
+  time_t now = time(NULL);
+  struct tm *lt = localtime(&now);
+  if (lt) {
+    request_rxcore_sync_if_due(lt, true);
+  }
+}
+
+#if SOT_HAS_TOUCH
+static void cancel_hold_timer(void) {
+  if (s_hold_timer) {
+    app_timer_cancel(s_hold_timer);
+    s_hold_timer = NULL;
+  }
+}
+
+static void hold_timer_cb(void *ctx) {
+  (void)ctx;
+  s_hold_timer = NULL;
+  if (!s_touch_down) return;
+  s_showing_hints = true;
+  if (s_layer && s_is_focused) {
+    layer_mark_dirty(s_layer);
+  }
+  schedule_mode_end(5000);
+}
+
+static void touch_handler(const TouchEvent *event, void *context) {
+  (void)context;
+  if (!event) return;
+  switch (event->type) {
+    case TouchEvent_Touchdown:
+      s_touch_down = true;
+      s_touch_start_x = event->x;
+      s_touch_start_y = event->y;
+      cancel_hold_timer();
+      s_hold_timer = app_timer_register(SOT_HOLD_THRESHOLD_MS, hold_timer_cb, NULL);
+      break;
+    case TouchEvent_PositionUpdate:
+      if (s_touch_down) {
+        int dx = (int)event->x - (int)s_touch_start_x;
+        int dy = (int)event->y - (int)s_touch_start_y;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx > SOT_HOLD_MOVE_TOL_PX || dy > SOT_HOLD_MOVE_TOL_PX) {
+          cancel_hold_timer();
+        }
+      }
+      break;
+    case TouchEvent_Liftoff:
+    default:
+      s_touch_down = false;
+      cancel_hold_timer();
+      break;
+  }
+}
+#endif
+
 static void mode_timer_cb(void *ctx) {
   (void)ctx;
   s_mode_timer = NULL;
@@ -594,6 +685,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   }
   request_weather_if_due(tick_time, false);
   request_hearts_if_due(tick_time, false);
+  request_rxcore_sync_if_due(tick_time, false);
 }
 
 static void resync_tick_units(void) {
@@ -726,6 +818,9 @@ static void inbox_received_cb(DictionaryIterator *iter, void *context) {
     if (lt) {
       if (needs_weather) request_weather_if_due(lt, true);
       request_hearts_if_due(lt, false);
+      if (dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_ROWS_CONFIG) != NULL) {
+        request_rxcore_sync_if_due(lt, true);
+      }
     }
     if (!s_showing_splash && !s_scrambled) {
       trigger_update(false, false, false, false, 8, 12);
@@ -763,12 +858,27 @@ static void window_load(Window *window) {
     for (int r = 0; r < 5; r++) s_target_rows[r] = s_cur_rows[r];
     trigger_update(true, false, true, false, 8, 12);
   }
+
+  if (sot_has_foodvisor_row(&s_cfg) || sot_has_healthlog_row(&s_cfg)) {
+    if (s_rxcore_init_timer) {
+      app_timer_cancel(s_rxcore_init_timer);
+    }
+    s_rxcore_init_timer = app_timer_register(1200, rxcore_init_timer_cb, NULL);
+  }
 }
 
 static void window_unload(Window *window) {
   (void)window;
   cancel_mode_timer();
   cancel_tap_cooldown();
+  if (s_rxcore_init_timer) {
+    app_timer_cancel(s_rxcore_init_timer);
+    s_rxcore_init_timer = NULL;
+  }
+#if SOT_HAS_TOUCH
+  cancel_hold_timer();
+  s_touch_down = false;
+#endif
   if (s_slide_anim) {
     animation_unschedule(s_slide_anim);
     s_slide_anim = NULL;
@@ -796,10 +906,13 @@ static void init(void) {
   window_stack_push(s_window, true);
 
   app_message_register_inbox_received(inbox_received_cb);
-  app_message_open(1024, 128);
+  app_message_open(1536, 128);
 
   resync_tick_units();
   accel_tap_service_subscribe(tap_handler);
+#if SOT_HAS_TOUCH
+  touch_service_subscribe(touch_handler, NULL);
+#endif
   battery_state_service_subscribe(battery_handler);
   connection_service_subscribe((ConnectionHandlers) {
     .pebble_app_connection_handler = bt_handler,
@@ -819,6 +932,10 @@ static void init(void) {
 static void deinit(void) {
   tick_timer_service_unsubscribe();
   accel_tap_service_unsubscribe();
+#if SOT_HAS_TOUCH
+  cancel_hold_timer();
+  touch_service_unsubscribe();
+#endif
   battery_state_service_unsubscribe();
   connection_service_unsubscribe();
   app_focus_service_unsubscribe();

@@ -49,6 +49,8 @@ class HealthLogModule(
     @Volatile
     private var activeWatch: WatchIdentifier? = null
 
+    var onHealthLogUpdated: (() -> Unit)? = null
+
     override val id: String = MODULE_ID
     override val watchappUuid: UUID = HealthLogProtocol.WATCHAPP_UUID
 
@@ -97,6 +99,7 @@ class HealthLogModule(
                 )
             }
             pushConfigToWatch(watch ?: activeWatch)
+            onHealthLogUpdated?.invoke()
         }
     }
 
@@ -125,12 +128,14 @@ class HealthLogModule(
         updateAndPush("Sensitivity: ${HealthLogProtocol.sensitivityLabel(clamped)}") {
             it.copy(sensitivity = clamped)
         }
+        onHealthLogUpdated?.invoke()
     }
 
     fun setRestingHrOverride(bpm: Int) {
         val clamped = HealthLogProtocol.clampRestingHrOverride(bpm)
         val label = if (clamped == 0) "Auto-calibrate" else "$clamped bpm"
         updateAndPush("Resting HR baseline: $label") { it.copy(restingHrOverride = clamped) }
+        onHealthLogUpdated?.invoke()
     }
 
     fun setBaselineRmssdOverride(ms: Int) {

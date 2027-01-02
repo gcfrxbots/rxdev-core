@@ -36,7 +36,11 @@ enum {
   ROW_DISTANCE = 24,
   ROW_ACTIVE_TIME = 25,
   ROW_ACTIVE_HR = 26,
-  ROW_TYPE_COUNT = 27
+  ROW_HL_STRESS = 27,
+  ROW_HL_HR = 28,
+  ROW_HL_ACTIVITY = 29,
+  ROW_FOODVISOR = 30,
+  ROW_TYPE_COUNT = 31
 };
 
 // Highlight modes (Color platforms)
@@ -266,6 +270,14 @@ typedef struct {
   int32_t hearts_value;
   uint32_t hearts_timestamp;
   bool has_hearts;
+  int32_t foodvisor_kcal;
+  uint32_t foodvisor_timestamp;
+  bool has_foodvisor;
+  uint8_t hl_stress;
+  uint32_t hl_stress_timestamp;
+  bool has_hl_stress;
+  uint8_t hl_resting_hr;
+  uint8_t hl_sensitivity;
 } SotRuntimeCache;
 
 void sot_config_init(SotConfig *cfg, SotRuntimeCache *cache);
@@ -283,3 +295,5 @@ bool sot_has_seconds_row(const SotConfig *cfg);
 bool sot_has_temp_row(const SotConfig *cfg);
 bool sot_has_hearts_row(const SotConfig *cfg);
 bool sot_has_health_row(const SotConfig *cfg);
+bool sot_has_foodvisor_row(const SotConfig *cfg);
+bool sot_has_healthlog_row(const SotConfig *cfg);

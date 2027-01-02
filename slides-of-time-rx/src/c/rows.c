@@ -237,6 +237,84 @@ static void format_distance(const SotConfig *cfg, uint32_t meters, SotRowContent
   put_4d(out->chars, (int)val);
   out->hints[3] = unit_hint;
 }
+
+static void sot_hl_recent_stats(uint8_t *out_act, uint8_t *out_hr_fallback, uint8_t *out_avg_delta) {
+  if (out_act) *out_act = 0;
+  if (out_hr_fallback) *out_hr_fallback = 0;
+  if (out_avg_delta) *out_avg_delta = 0;
+
+  HealthMinuteData buf[15];
+  time_t t1 = time(NULL);
+  time_t t0 = t1 - 15 * 60;
+  uint32_t got = health_service_get_minute_history(buf, 15, &t0, &t1);
+  if (got == 0) return;
+
+  uint32_t total_steps = 0;
+  uint32_t total_vmc = 0;
+  uint8_t last_hr = 0;
+  uint8_t prev_hr = 0;
+  uint32_t delta_sum = 0;
+  uint16_t delta_cnt = 0;
+
+  for (uint32_t i = 0; i < got; i++) {
+    if (!buf[i].is_invalid) {
+      total_steps += buf[i].steps;
+      total_vmc += buf[i].vmc;
+      if (buf[i].heart_rate_bpm > 0) {
+        if (prev_hr > 0) {
+          int d = (int)buf[i].heart_rate_bpm - (int)prev_hr;
+          if (d < 0) d = -d;
+          delta_sum += (uint32_t)d;
+          delta_cnt++;
+        }
+        prev_hr = buf[i].heart_rate_bpm;
+        last_hr = buf[i].heart_rate_bpm;
+      }
+    }
+  }
+
+  uint32_t avg_steps = total_steps / got;
+  uint32_t avg_vmc = total_vmc / got;
+  int32_t score = (int32_t)((avg_steps * 55) / 60 + (avg_vmc * 45) / 1800);
+  if (score == 0 && (total_steps > 0 || total_vmc > 60)) {
+    score = 2;
+  }
+  if (score < 0) score = 0;
+  if (score > 100) score = 100;
+
+  if (out_act) *out_act = (uint8_t)score;
+  if (out_hr_fallback) *out_hr_fallback = last_hr;
+  if (out_avg_delta && delta_cnt > 0) *out_avg_delta = (uint8_t)(delta_sum / delta_cnt);
+}
+
+static uint8_t sot_hl_compute_stress(uint8_t hr_bpm, uint8_t activity,
+                                     uint8_t avg_delta, uint8_t resting_hr,
+                                     uint8_t sensitivity) {
+  int32_t rhr = (resting_hr >= 45 && resting_hr <= 95) ? (int32_t)resting_hr : 65;
+  int32_t expected_hr = rhr + ((int32_t)activity * 45) / 100;
+  int32_t excess_hr = (int32_t)hr_bpm - expected_hr;
+  int32_t base = 18 + (excess_hr * 24) / 10;
+
+  if (activity < 30 && avg_delta > 0) {
+    if (avg_delta >= 7) {
+      base += 8;
+    } else if (avg_delta >= 4) {
+      base += 4;
+    } else if (avg_delta <= 1 && excess_hr <= 2) {
+      base -= 4;
+    }
+  }
+
+  if (activity >= 55) {
+    base = (base * 45 + 22 * 55) / 100;
+  }
+
+  int32_t scale = (sensitivity == 0) ? 85 : ((sensitivity == 2) ? 118 : 100);
+  base = (base * scale) / 100;
+  if (base < 1) base = 1;
+  if (base > 100) base = 100;
+  return (uint8_t)base;
+}
 #endif
 
 void sot_compute_row(const SotConfig *cfg, const SotRuntimeCache *cache,
@@ -482,6 +560,98 @@ void sot_compute_row(const SotConfig *cfg, const SotRuntimeCache *cache,
 #else
       out->chars[0] = '-'; out->chars[1] = '-'; out->chars[2] = '-'; out->chars[3] = '-';
 #endif
+      break;
+    }
+
+    case ROW_HL_STRESS: {
+      bool used_cache = false;
+      if (cache->has_hl_stress && cache->hl_stress > 0 &&
+          now_utc >= (time_t)cache->hl_stress_timestamp &&
+          (now_utc - (time_t)cache->hl_stress_timestamp) <= 2700) {
+        put_4d(out->chars, (int)cache->hl_stress);
+        used_cache = true;
+      }
+      if (!used_cache) {
+#if defined(PBL_HEALTH)
+        uint8_t act = 0, hr_fb = 0, avg_delta = 0;
+        sot_hl_recent_stats(&act, &hr_fb, &avg_delta);
+        uint8_t hr = 0;
+#if defined(PBL_PLATFORM_DIORITE) || defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_FLINT) || defined(PBL_PLATFORM_GABBRO)
+        HealthValue cur_hr = health_service_peek_current_value(HealthMetricHeartRateBPM);
+        if (cur_hr <= 0) {
+          cur_hr = health_service_peek_current_value(HealthMetricHeartRateRawBPM);
+        }
+        if (cur_hr > 0) {
+          hr = (uint8_t)(cur_hr > 255 ? 255 : cur_hr);
+        }
+#endif
+        if (hr == 0) {
+          hr = hr_fb;
+        }
+        if (hr > 0) {
+          uint8_t stress = sot_hl_compute_stress(hr, act, avg_delta, cache->hl_resting_hr, cache->hl_sensitivity);
+          put_4d(out->chars, (int)stress);
+        } else {
+          out->chars[0] = '-'; out->chars[1] = '-'; out->chars[2] = '-'; out->chars[3] = '-';
+        }
+#else
+        out->chars[0] = '-'; out->chars[1] = '-'; out->chars[2] = '-'; out->chars[3] = '-';
+#endif
+      }
+      out->hints[3] = HINT_STRESS;
+      break;
+    }
+
+    case ROW_HL_HR: {
+#if defined(PBL_HEALTH)
+      uint8_t hr = 0;
+#if defined(PBL_PLATFORM_DIORITE) || defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_FLINT) || defined(PBL_PLATFORM_GABBRO)
+      HealthValue cur_hr = health_service_peek_current_value(HealthMetricHeartRateBPM);
+      if (cur_hr <= 0) {
+        cur_hr = health_service_peek_current_value(HealthMetricHeartRateRawBPM);
+      }
+      if (cur_hr > 0) {
+        hr = (uint8_t)(cur_hr > 255 ? 255 : cur_hr);
+      }
+#endif
+      if (hr == 0) {
+        uint8_t hr_fb = 0;
+        sot_hl_recent_stats(NULL, &hr_fb, NULL);
+        hr = hr_fb;
+      }
+      if (hr > 0) {
+        put_4d(out->chars, (int)hr);
+      } else {
+        out->chars[0] = '-'; out->chars[1] = '-'; out->chars[2] = '-'; out->chars[3] = '-';
+      }
+#else
+      out->chars[0] = '-'; out->chars[1] = '-'; out->chars[2] = '-'; out->chars[3] = '-';
+#endif
+      out->hints[3] = HINT_HR;
+      break;
+    }
+
+    case ROW_HL_ACTIVITY: {
+#if defined(PBL_HEALTH)
+      uint8_t act = 0;
+      sot_hl_recent_stats(&act, NULL, NULL);
+      put_4d(out->chars, (int)act);
+#else
+      out->chars[0] = '-'; out->chars[1] = '-'; out->chars[2] = '-'; out->chars[3] = '-';
+#endif
+      out->hints[3] = HINT_ACTIVITY;
+      break;
+    }
+
+    case ROW_FOODVISOR: {
+      if (cache->has_foodvisor) {
+        int v = (cache->foodvisor_kcal < 0) ? 0 :
+                ((cache->foodvisor_kcal > 9999) ? 9999 : (int)cache->foodvisor_kcal);
+        put_4d(out->chars, v);
+      } else {
+        out->chars[0] = '-'; out->chars[1] = '-'; out->chars[2] = '-'; out->chars[3] = '-';
+      }
+      out->hints[3] = HINT_KCAL;
       break;
     }
 

@@ -563,6 +563,9 @@ void sot_draw_hint(GContext *ctx, const SotMetrics *m, uint8_t hint,
     hx = (int16_t)(m->col_x[slot] + m->glyph_w + (m->col_x[slot + 1] - (m->col_x[slot] + m->glyph_w)) / 2);
   } else {
     hx = (int16_t)(m->col_x[3] + m->glyph_w + 5);
+    if (hx + 8 > m->screen_w) {
+      hx = (int16_t)(m->screen_w - 8);
+    }
   }
   int16_t gh = row_h > 0 ? row_h : m->glyph_h;
   int16_t st = (gh >= 32) ? 5 : 4;
@@ -656,10 +659,25 @@ void sot_draw_hint(GContext *ctx, const SotMetrics *m, uint8_t hint,
       break;
 
     case HINT_HR:
-      graphics_draw_text(ctx, "hr", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                         GRect(hx - 8, row_y + gh - 8, 16, 14),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    case HINT_STRESS:
+    case HINT_ACTIVITY:
+    case HINT_KCAL: {
+      const char *lbl = (hint == HINT_HR) ? "hr" :
+                        (hint == HINT_STRESS) ? "ST" :
+                        (hint == HINT_ACTIVITY) ? "AC" : "kc";
+      int16_t hy = (int16_t)(row_y + gh - 12);
+      if (hy + 14 > m->screen_h) {
+        hy = (int16_t)(m->screen_h - 16);
+      }
+      if (hy < 0) {
+        hy = 0;
+      }
+      GRect r = (slot == 3) ? GRect((int16_t)(m->screen_w - 18), hy, 17, 14) : GRect((int16_t)(hx - 9), hy, 18, 14);
+      GTextAlignment align = (slot == 3) ? GTextAlignmentRight : GTextAlignmentCenter;
+      graphics_draw_text(ctx, lbl, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                         r, GTextOverflowModeTrailingEllipsis, align, NULL);
       break;
+    }
 
     default:
       break;

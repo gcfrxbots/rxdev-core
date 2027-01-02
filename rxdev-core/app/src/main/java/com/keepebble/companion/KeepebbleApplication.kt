@@ -12,6 +12,7 @@ import com.keepebble.companion.core.ObeliskModule
 import com.keepebble.companion.core.PebbleCoreRouter
 import com.keepebble.companion.core.QuestLogModule
 import com.keepebble.companion.core.ShutterbeamModule
+import com.keepebble.companion.core.SlidesOfTimeModule
 import com.keepebble.companion.data.CredentialStore
 import com.keepebble.companion.data.KeepRepository
 import com.keepebble.companion.foodvisor.FoodvisorPreferences
@@ -96,6 +97,9 @@ class KeepebbleApplication : Application() {
         private set
 
     lateinit var foodvisorModule: FoodvisorModule
+        private set
+
+    lateinit var slidesOfTimeModule: SlidesOfTimeModule
         private set
 
     lateinit var obeliskModule: ObeliskModule
@@ -203,6 +207,16 @@ class KeepebbleApplication : Application() {
             widgetBridge = foodvisorWidgetBridge,
             scope = applicationScope,
         )
+        slidesOfTimeModule = SlidesOfTimeModule(
+            context = this,
+            foodvisorPrefs = foodvisorPreferences,
+            foodvisorWidgetBridge = foodvisorWidgetBridge,
+            healthLogPrefs = healthLogPreferences,
+            healthLogUiStateProvider = { healthLogModule.uiState.value },
+            scope = applicationScope,
+        )
+        foodvisorModule.onCaloriesUpdated = { slidesOfTimeModule.pushDataToWatchAsync() }
+        healthLogModule.onHealthLogUpdated = { slidesOfTimeModule.pushDataToWatchAsync() }
         RxShutterAccessibilityService.onFoodvisorNodesCaptured = { nodes ->
             foodvisorModule.onJournalNodesCaptured(nodes)
         }
@@ -238,6 +252,7 @@ class KeepebbleApplication : Application() {
         pebbleCoreRouter.registerModule(healthLogModule)
         pebbleCoreRouter.registerModule(foodvisorModule)
         pebbleCoreRouter.registerModule(obeliskModule)
+        pebbleCoreRouter.registerModule(slidesOfTimeModule, showInDashboard = false)
 
         emulatorBridgeClient.attachProcessor(watchMessageProcessor)
         emulatorBridgeClient.attachRouter(pebbleCoreRouter)

@@ -322,9 +322,40 @@ bool sot_config_apply_inbox(DictionaryIterator *iter, SotConfig *cfg, SotRuntime
   }
   if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_EDGE_ROW_VSPACE)) != NULL) {
     uint32_t v = tuple_u32(t);
-    if (v > 30) v = 30;
+    if (v > 30) {
+      v = 30;
+    }
     cfg->row_vspace_edge = (uint8_t)v;
     cfg_changed = true;
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_FOODVISOR_KCAL)) != NULL) {
+    cache->foodvisor_kcal = tuple_i32(t);
+    cache->foodvisor_timestamp = (uint32_t)time(NULL);
+    cache->has_foodvisor = true;
+    cache_changed = true;
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_HL_STRESS)) != NULL) {
+    uint32_t sv = tuple_u32(t);
+    if (sv > 0 && sv <= 100) {
+      cache->hl_stress = (uint8_t)sv;
+      cache->hl_stress_timestamp = (uint32_t)time(NULL);
+      cache->has_hl_stress = true;
+      cache_changed = true;
+    }
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_HL_RESTING_HR)) != NULL) {
+    uint32_t rhr = tuple_u32(t);
+    if (rhr <= 120) {
+      cache->hl_resting_hr = (uint8_t)rhr;
+      cache_changed = true;
+    }
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_APP_MSG_KEY_HL_SENSITIVITY)) != NULL) {
+    uint32_t sens = tuple_u32(t);
+    if (sens <= 2) {
+      cache->hl_sensitivity = (uint8_t)sens;
+      cache_changed = true;
+    }
   }
 
   if (cfg_changed) sot_config_save(cfg);
@@ -432,7 +463,29 @@ bool sot_has_hearts_row(const SotConfig *cfg) {
 bool sot_has_health_row(const SotConfig *cfg) {
   for (int i = 0; i < 5; i++) {
     uint8_t r = cfg->rows[i];
-    if (r == ROW_STEPS || r == ROW_DISTANCE || r == ROW_ACTIVE_TIME || r == ROW_ACTIVE_HR) return true;
+    if (r == ROW_STEPS || r == ROW_DISTANCE || r == ROW_ACTIVE_TIME || r == ROW_ACTIVE_HR ||
+        r == ROW_HL_STRESS || r == ROW_HL_HR || r == ROW_HL_ACTIVITY) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool sot_has_foodvisor_row(const SotConfig *cfg) {
+  for (int i = 0; i < 5; i++) {
+    if (cfg->rows[i] == ROW_FOODVISOR) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool sot_has_healthlog_row(const SotConfig *cfg) {
+  for (int i = 0; i < 5; i++) {
+    uint8_t r = cfg->rows[i];
+    if (r == ROW_HL_STRESS || r == ROW_HL_HR || r == ROW_HL_ACTIVITY) {
+      return true;
+    }
   }
   return false;
 }

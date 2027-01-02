@@ -53,6 +53,8 @@ class FoodvisorModule(
     @Volatile
     private var activeWatch: WatchIdentifier? = null
 
+    var onCaloriesUpdated: (() -> Unit)? = null
+
     override val id: String = MODULE_ID
     override val watchappUuid: UUID = FoodvisorProtocol.WATCHAPP_UUID
 
@@ -189,6 +191,7 @@ class FoodvisorModule(
             )
         }
         scope.launch(Dispatchers.IO) { pushCaloriesToWatch(activeWatch) }
+        onCaloriesUpdated?.invoke()
     }
 
     fun setAutoResetAtMidnight(enabled: Boolean) {
@@ -200,6 +203,7 @@ class FoodvisorModule(
             )
         }
         scope.launch(Dispatchers.IO) { pushCaloriesToWatch(activeWatch) }
+        onCaloriesUpdated?.invoke()
     }
 
     fun setManualRemaining(remainingKcal: Int) {
@@ -251,6 +255,7 @@ class FoodvisorModule(
         }
         if (changed) {
             scope.launch(Dispatchers.IO) { pushCaloriesToWatch(activeWatch) }
+            onCaloriesUpdated?.invoke()
         }
     }
 
