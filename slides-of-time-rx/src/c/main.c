@@ -11,14 +11,7 @@
 #define MAX_TAPE_STEPS 20
 #define MAX_TAPE_LEN   (MAX_TAPE_STEPS + 5)
 
-#if PBL_API_EXISTS(touch_service_subscribe)
-#define SOT_HAS_TOUCH 1
-#else
-#define SOT_HAS_TOUCH 0
-#endif
-
-#define SOT_HOLD_THRESHOLD_MS   450
-#define SOT_HOLD_MOVE_TOL_PX    50
+#define SOT_BL_SETTLE_MS 350ULL
 
 typedef struct {
   bool animating;
@@ -64,13 +57,8 @@ static int16_t s_last_hearts_min = -999;
 static int16_t s_last_rxcore_min = -999;
 static AppTimer *s_rxcore_init_timer = NULL;
 
-#if SOT_HAS_TOUCH
-static bool s_touch_down = false;
-static bool s_hold_triggered = false;
-static int16_t s_touch_start_x = 0;
-static int16_t s_touch_start_y = 0;
-static AppTimer *s_hold_timer = NULL;
-#endif
+static bool s_backlight_on = false;
+static uint64_t s_backlight_on_ms = 0;
 
 static void mode_timer_cb(void *ctx);
 static void tap_cooldown_cb(void *ctx);
@@ -437,65 +425,19 @@ static void rxcore_init_timer_cb(void *ctx) {
   }
 }
 
-#if SOT_HAS_TOUCH
-static void cancel_hold_timer(void) {
-  if (s_hold_timer) {
-    app_timer_cancel(s_hold_timer);
-    s_hold_timer = NULL;
-  }
+static uint64_t now_epoch_ms(void) {
+  time_t s = 0;
+  uint16_t ms = 0;
+  time_ms(&s, &ms);
+  return (uint64_t)s * 1000ULL + (uint64_t)ms;
 }
 
-static void hold_timer_cb(void *ctx) {
-  (void)ctx;
-  s_hold_timer = NULL;
-  if (!s_touch_down) return;
-  s_hold_triggered = true;
-  s_showing_hints = true;
-  s_showing_splash = false;
-  s_scrambled = false;
-  vibes_short_pulse();
-  if (s_layer) {
-    layer_mark_dirty(s_layer);
+#if PBL_API_EXISTS(backlight_service_subscribe)
+static void backlight_handler(bool on) {
+  if (on && !s_backlight_on) {
+    s_backlight_on_ms = now_epoch_ms();
   }
-  schedule_mode_end(5000);
-}
-
-static void touch_handler(const TouchEvent *event, void *context) {
-  (void)context;
-  if (!event) return;
-  switch (event->type) {
-    case TouchEvent_Touchdown:
-      s_touch_down = true;
-      s_hold_triggered = false;
-      s_touch_start_x = event->x;
-      s_touch_start_y = event->y;
-      cancel_hold_timer();
-      s_hold_timer = app_timer_register(SOT_HOLD_THRESHOLD_MS, hold_timer_cb, NULL);
-      break;
-    case TouchEvent_PositionUpdate:
-      if (!s_touch_down && !s_hold_triggered) {
-        s_touch_down = true;
-        s_touch_start_x = event->x;
-        s_touch_start_y = event->y;
-        cancel_hold_timer();
-        s_hold_timer = app_timer_register(SOT_HOLD_THRESHOLD_MS, hold_timer_cb, NULL);
-      } else if (s_touch_down && s_hold_timer) {
-        int dx = (int)event->x - (int)s_touch_start_x;
-        int dy = (int)event->y - (int)s_touch_start_y;
-        if (dx < 0) dx = -dx;
-        if (dy < 0) dy = -dy;
-        if (dx > SOT_HOLD_MOVE_TOL_PX || dy > SOT_HOLD_MOVE_TOL_PX) {
-          cancel_hold_timer();
-        }
-      }
-      break;
-    case TouchEvent_Liftoff:
-    default:
-      s_touch_down = false;
-      s_hold_triggered = false;
-      cancel_hold_timer();
-      break;
-  }
+  s_backlight_on = on;
 }
 #endif
 
@@ -711,12 +653,32 @@ static void resync_tick_units(void) {
 static void tap_handler(AccelAxisType axis, int32_t direction) {
   (void)axis;
   (void)direction;
-  if (s_showing_hints) return;
-#if SOT_HAS_TOUCH
-  if (s_touch_down) return;
-#endif
-  if (s_cfg.tapping_effect == TAP_NONE) return;
   if (is_any_col_animating() || s_tap_cooldown) return;
+
+  bool bl_already_on = false;
+#if PBL_API_EXISTS(light_is_on) && PBL_API_EXISTS(backlight_service_subscribe)
+  uint64_t now_ms = now_epoch_ms();
+  if (light_is_on() && s_backlight_on && now_ms >= s_backlight_on_ms &&
+      (now_ms - s_backlight_on_ms) >= SOT_BL_SETTLE_MS) {
+    bl_already_on = true;
+  }
+#endif
+
+  if (bl_already_on) {
+    start_tap_cooldown(650);
+    cancel_mode_timer();
+    s_showing_splash = false;
+    s_splash_from_tap = false;
+    s_scrambled = false;
+    s_showing_hints = true;
+    vibes_short_pulse();
+    if (s_layer) layer_mark_dirty(s_layer);
+    schedule_mode_end(5000);
+    return;
+  }
+
+  if (s_showing_hints) return;
+  if (s_cfg.tapping_effect == TAP_NONE) return;
   start_tap_cooldown(650);
 
   switch (s_cfg.tapping_effect) {
@@ -889,26 +851,6 @@ static void window_load(Window *window) {
   }
 }
 
-static void window_appear(Window *window) {
-  (void)window;
-#if SOT_HAS_TOUCH
-  touch_service_subscribe(touch_handler, NULL);
-#if PBL_API_EXISTS(app_touch_navigation_enable)
-  app_touch_navigation_enable(false);
-#endif
-#endif
-}
-
-static void window_disappear(Window *window) {
-  (void)window;
-#if SOT_HAS_TOUCH
-  s_touch_down = false;
-  s_hold_triggered = false;
-  cancel_hold_timer();
-  touch_service_unsubscribe();
-#endif
-}
-
 static void window_unload(Window *window) {
   (void)window;
   cancel_mode_timer();
@@ -917,11 +859,6 @@ static void window_unload(Window *window) {
     app_timer_cancel(s_rxcore_init_timer);
     s_rxcore_init_timer = NULL;
   }
-#if SOT_HAS_TOUCH
-  cancel_hold_timer();
-  s_touch_down = false;
-  s_hold_triggered = false;
-#endif
   if (s_slide_anim) {
     animation_unschedule(s_slide_anim);
     s_slide_anim = NULL;
@@ -944,8 +881,6 @@ static void init(void) {
   s_window = window_create();
   window_set_window_handlers(s_window, (WindowHandlers) {
     .load = window_load,
-    .appear = window_appear,
-    .disappear = window_disappear,
     .unload = window_unload,
   });
   window_stack_push(s_window, true);
@@ -955,6 +890,13 @@ static void init(void) {
 
   resync_tick_units();
   accel_tap_service_subscribe(tap_handler);
+#if PBL_API_EXISTS(light_is_on)
+  s_backlight_on = light_is_on();
+  s_backlight_on_ms = 0;
+#endif
+#if PBL_API_EXISTS(backlight_service_subscribe)
+  backlight_service_subscribe(backlight_handler);
+#endif
   battery_state_service_subscribe(battery_handler);
   connection_service_subscribe((ConnectionHandlers) {
     .pebble_app_connection_handler = bt_handler,
@@ -974,9 +916,8 @@ static void init(void) {
 static void deinit(void) {
   tick_timer_service_unsubscribe();
   accel_tap_service_unsubscribe();
-#if SOT_HAS_TOUCH
-  cancel_hold_timer();
-  touch_service_unsubscribe();
+#if PBL_API_EXISTS(backlight_service_subscribe)
+  backlight_service_unsubscribe();
 #endif
   battery_state_service_unsubscribe();
   connection_service_unsubscribe();

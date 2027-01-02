@@ -2,7 +2,7 @@
     "schemaVersion":  1,
     "repo":  "gcfrxbots/rxdev-core",
     "branch":  "dev",
-    "updatedAtUtc":  "2027-01-02T00:21:24Z",
+    "updatedAtUtc":  "2027-01-02T01:10:25Z",
     "core":  {
                  "versionCode":  75,
                  "versionName":  "2.7.2",
@@ -130,14 +130,14 @@
                           "id":  "slides-of-time-rx",
                           "name":  "Slides of Time RX",
                           "watchappUuid":  "511de50f-71ae-4c0e-982b-d02500b5b43e",
-                          "version":  "1.5.1",
+                          "version":  "1.5.2",
                           "platforms":  [
                                             "emery"
                                         ],
                           "file":  "slides-of-time-rx.pbw",
                           "downloadUrl":  "https://raw.githubusercontent.com/gcfrxbots/rxdev-core/dev/Releases/slides-of-time-rx.pbw",
-                          "sha256":  "33403be7c4b1976033f47e98e2c55719b91d7c66a949223f2282d3748040811b",
-                          "sizeBytes":  308796,
+                          "sha256":  "34494ddb03a81accd569eda57d0929aa57ab076bd50e41abc575ccb90191a411",
+                          "sizeBytes":  308548,
                           "notes":  "Slides of Time RX exact watchface replica with all 57 options"
                       }
                   ]
